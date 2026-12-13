@@ -6,7 +6,14 @@ import { createCarMesh } from "./car-mesh.js";
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
-const ktx2Loader = new KTX2Loader().setTranscoderPath("/basis/");
+
+// Public assets are served from the deploy base, not the domain root: a project
+// Pages site lives at /<repo>/, so "/models/x.glb" would 404 in production.
+// BASE_URL is "/" in dev and "/TRAMAC/" for the Pages build, and always ends
+// with a slash.
+const assetUrl = (path) => `${import.meta.env.BASE_URL}${path.replace(/^\/+/, "")}`;
+
+const ktx2Loader = new KTX2Loader().setTranscoderPath(assetUrl("basis/"));
 loader.setKTX2Loader(ktx2Loader);
 
 // KTX2 textures need the renderer to choose a transcode target. The loader is
@@ -1149,7 +1156,7 @@ function loadPrepared(spec) {
 
   const promise = new Promise((resolve, reject) => {
     loader.load(
-      spec.file,
+      assetUrl(spec.file),
       (gltf) => {
         try {
           const prepared = buildPrepared(gltf, spec);
