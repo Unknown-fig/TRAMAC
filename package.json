@@ -1,0 +1,22 @@
+{
+  "name": "tarmac",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke.mjs",
+    "capture": "node scripts/capture.mjs",
+    "diag": "node scripts/diag.mjs",
+    "check:prod": "node scripts/prod-check.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "vite": "^8.4.2"
+  }
+}

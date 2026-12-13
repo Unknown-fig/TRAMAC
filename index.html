@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08090b" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2308090b'/%3E%3Cpath d='M5 24 16 6l11 18h-5.8L16 14.5 10.8 24z' fill='%23e10600'/%3E%3C/svg%3E"
+    />
+    <title>TARMAC — browser racing</title>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="hud">
+      <section class="race-panel">
+        <div class="race-meta">
+          <span class="badge">PRACTICE</span>
+          <span id="track-label" class="track-label">TARMADROME GP · DRY</span>
+        </div>
+        <div class="lap-line">
+          <span class="key">LAP</span>
+          <span id="lap" class="value">1</span>
+        </div>
+        <div id="lap-time" class="lap-time">0:00.000</div>
+        <div class="timing">
+          <div class="timing-row best"><span>BEST</span><b id="best">--:--.---</b></div>
+          <div class="timing-row"><span>LAST</span><b id="last">--:--.---</b></div>
+          <div class="timing-row"><span>DELTA</span><b id="delta">--.---</b></div>
+        </div>
+      </section>
+
+      <div id="start-lights" class="start-lights" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i>
+      </div>
+
+      <div id="rev-bar" class="rev-bar" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+
+      <section class="map-panel">
+        <canvas id="minimap" width="300" height="300"></canvas>
+        <div id="surface" class="surface">TRACK</div>
+      </section>
+
+      <section class="speed-panel">
+        <div class="speed-read">
+          <span id="speed">0</span><span class="unit">KM/H</span>
+        </div>
+        <div class="gear-read">
+          <span class="key">GEAR</span><span id="gear" class="value">N</span>
+        </div>
+        <div class="pedals" aria-hidden="true">
+          <div class="pedal"><i id="throttle-fill"></i></div>
+          <div class="pedal brake"><i id="brake-fill"></i></div>
+        </div>
+      </section>
+
+      <div class="help-bar">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> DRIVE</span>
+        <span><kbd>SPACE</kbd> HANDBRAKE</span>
+        <span><kbd>C</kbd> CAMERA</span>
+        <span><kbd>R</kbd> RESTART</span>
+        <span><kbd>M</kbd> MUTE</span>
+        <span><kbd>ESC</kbd> PAUSE</span>
+      </div>
+    </div>
+
+    <div id="overlay">
+      <div class="menu-view" id="menu-view">
+        <div class="garage-shell">
+          <header class="garage-top">
+            <div class="brand">
+              <span class="brand-mark" aria-hidden="true"></span>
+              <span>TARMAC</span>
+            </div>
+            <div class="garage-id">
+              <span>GARAGE</span>
+              <b>BAY / 01</b>
+            </div>
+            <div class="garage-tools">
+              <label class="volume-control" for="volume">
+                <span>VOL</span>
+                <input id="volume" type="range" min="0" max="100" step="1" value="80" />
+                <output id="volume-value" for="volume">80</output>
+              </label>
+              <button id="mute-button" class="tool-button" type="button">SOUND ON</button>
+              <button id="credits-button" class="tool-button" type="button">CREDITS</button>
+            </div>
+          </header>
+
+          <div class="garage-grid">
+            <aside class="car-rail" aria-label="Vehicle selection">
+              <div class="rail-head">
+                <span>VEHICLES</span>
+                <b id="car-count">12</b>
+              </div>
+              <div id="car-picker" class="car-list" role="group" aria-label="Car"></div>
+              <div class="rail-foot">
+                <span>MODEL YEARS 1969 — 2026</span>
+                <span>ALL BODIES LICENSED</span>
+              </div>
+            </aside>
+
+            <section class="stage" aria-label="Vehicle preview">
+              <div class="stage-frame">
+                <span class="stage-corner tl" aria-hidden="true"></span>
+                <span class="stage-corner tr" aria-hidden="true"></span>
+                <span class="stage-corner bl" aria-hidden="true"></span>
+                <span class="stage-corner br" aria-hidden="true"></span>
+
+                <div class="stage-meta">
+                  <span class="stage-live"><i></i>LIVE PREVIEW</span>
+                  <span id="stage-livery">FACTORY SPEC</span>
+                </div>
+
+                <div class="stage-heading">
+                  <p id="car-class" class="stage-kicker">FORMULA OPEN-WHEEL</p>
+                  <h1 id="car-name">LC26</h1>
+                  <p id="car-spec" class="stage-spec">Formula Open-Wheel · 2026 · 257 km/h</p>
+                </div>
+
+                <div class="stage-stats" aria-label="Performance">
+                  <div class="stat-row">
+                    <span class="stat-name">POWER</span>
+                    <i class="stat-track"><b id="stat-power"></b></i>
+                    <em id="stat-power-value">—</em>
+                  </div>
+                  <div class="stat-row">
+                    <span class="stat-name">GRIP</span>
+                    <i class="stat-track"><b id="stat-grip"></b></i>
+                    <em id="stat-grip-value">—</em>
+                  </div>
+                  <div class="stat-row">
+                    <span class="stat-name">BRAKES</span>
+                    <i class="stat-track"><b id="stat-brakes"></b></i>
+                    <em id="stat-brakes-value">—</em>
+                  </div>
+                  <div class="stat-row">
+                    <span class="stat-name">STEERING</span>
+                    <i class="stat-track"><b id="stat-steering"></b></i>
+                    <em id="stat-steering-value">—</em>
+                  </div>
+                </div>
+
+                <div class="stage-footer">
+                  <span>AUTO TURNTABLE · 1:18 SCALE VIEW</span>
+                  <span>STUDIO 04</span>
+                </div>
+              </div>
+            </section>
+
+            <aside class="config-panel" aria-label="Vehicle configuration">
+              <div class="config-head">
+                <div>
+                  <span>CONFIGURATION</span>
+                  <b id="config-car">LC26</b>
+                </div>
+                <span id="config-index" class="config-index">01 / 12</span>
+              </div>
+
+              <div class="config-tabs" role="tablist" aria-label="Configuration sections">
+                <button class="config-tab active" data-tab="paint" type="button" role="tab" aria-selected="true">PAINT</button>
+                <button class="config-tab" data-tab="wheels" type="button" role="tab" aria-selected="false">WHEELS</button>
+                <button class="config-tab" data-tab="tune" type="button" role="tab" aria-selected="false">TUNE</button>
+              </div>
+
+              <div class="config-scroll">
+                <div class="tab-panel" data-panel="paint">
+                  <section class="control-block">
+                    <header><span>LIVERY PRESET</span><em>01</em></header>
+                    <div id="livery-picker" class="preset-grid" role="group" aria-label="Livery"></div>
+                    <p id="livery-note" class="panel-note" hidden>FACTORY LIVERY</p>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>BODY PAINT</span><em>02</em></header>
+                    <label class="color-row" for="paint-primary">
+                      <span>PRIMARY</span>
+                      <input id="paint-primary" type="color" value="#d0122b" />
+                      <output id="hex-primary" for="paint-primary">#D0122B</output>
+                    </label>
+                    <label class="color-row" for="paint-secondary">
+                      <span>SECONDARY</span>
+                      <input id="paint-secondary" type="color" value="#f2f1ec" />
+                      <output id="hex-secondary" for="paint-secondary">#F2F1EC</output>
+                    </label>
+                    <label class="color-row" for="paint-accent">
+                      <span>ACCENT</span>
+                      <input id="paint-accent" type="color" value="#17191d" />
+                      <output id="hex-accent" for="paint-accent">#17191D</output>
+                    </label>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>PAINT FINISH</span><em>03</em></header>
+                    <div id="finish-picker" class="finish-grid" role="group" aria-label="Paint finish">
+                      <button class="finish active" data-finish="gloss" type="button">GLOSS</button>
+                      <button class="finish" data-finish="satin" type="button">SATIN</button>
+                      <button class="finish" data-finish="matte" type="button">MATTE</button>
+                      <button class="finish" data-finish="chrome" type="button">CHROME</button>
+                    </div>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>GLASS TINT</span><em>04</em></header>
+                    <div class="range-head">
+                      <label for="tint-range">WINDOW DARKNESS</label>
+                      <output id="tint-value" for="tint-range">12%</output>
+                    </div>
+                    <input id="tint-range" class="range" type="range" min="0" max="100" step="1" value="12" />
+                  </section>
+                </div>
+
+                <div class="tab-panel" data-panel="wheels" hidden>
+                  <section class="control-block">
+                    <header><span>WHEEL FINISH</span><em>01</em></header>
+                    <label class="color-row" for="rim-color">
+                      <span>RIM COLOUR</span>
+                      <input id="rim-color" type="color" value="#c9ced6" />
+                      <output id="hex-rim" for="rim-color">#C9CED6</output>
+                    </label>
+                    <label class="color-row" for="caliper-color">
+                      <span>CALIPERS</span>
+                      <input id="caliper-color" type="color" value="#d0122b" />
+                      <output id="hex-caliper" for="caliper-color">#D0122B</output>
+                    </label>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>FITMENT</span><em>02</em></header>
+                    <div class="range-head">
+                      <label for="wheel-size">WHEEL SIZE</label>
+                      <output id="wheel-size-value" for="wheel-size">100%</output>
+                    </div>
+                    <input id="wheel-size" class="range" type="range" min="90" max="112" step="1" value="100" />
+                    <div class="range-head">
+                      <label for="ride-height">RIDE HEIGHT</label>
+                      <output id="ride-height-value" for="ride-height">STOCK</output>
+                    </div>
+                    <input id="ride-height" class="range" type="range" min="-80" max="40" step="5" value="0" />
+                    <p class="panel-hint">
+                      Wheel size raises the hub to keep the tyre planted. Ride height
+                      moves the body over the wheels.
+                    </p>
+                  </section>
+                </div>
+
+                <div class="tab-panel" data-panel="tune" hidden>
+                  <section class="control-block">
+                    <header><span>PERFORMANCE</span><em>01</em></header>
+                    <div class="range-head">
+                      <label for="tune-power">POWER</label>
+                      <output id="tune-power-value" for="tune-power">100%</output>
+                    </div>
+                    <input id="tune-power" class="range" type="range" min="80" max="130" step="1" value="100" />
+                    <div class="range-head">
+                      <label for="tune-grip">GRIP</label>
+                      <output id="tune-grip-value" for="tune-grip">100%</output>
+                    </div>
+                    <input id="tune-grip" class="range" type="range" min="80" max="130" step="1" value="100" />
+                    <div class="range-head">
+                      <label for="tune-brakes">BRAKES</label>
+                      <output id="tune-brakes-value" for="tune-brakes">100%</output>
+                    </div>
+                    <input id="tune-brakes" class="range" type="range" min="80" max="130" step="1" value="100" />
+                    <div class="range-head">
+                      <label for="tune-steering">STEERING</label>
+                      <output id="tune-steering-value" for="tune-steering">100%</output>
+                    </div>
+                    <input id="tune-steering" class="range" type="range" min="80" max="125" step="1" value="100" />
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>SETUP</span><em>02</em></header>
+                    <p class="panel-hint">
+                      Tuning applies to this car only and is saved in your garage.
+                      The stat bars update live.
+                    </p>
+                    <button id="reset-tune-button" class="ghost-button" type="button">RESET TUNE</button>
+                  </section>
+                </div>
+              </div>
+
+              <div class="config-actions">
+                <button id="randomize-button" class="ghost-button" type="button">RANDOMIZE</button>
+                <button id="reset-custom-button" class="ghost-button danger" type="button">FULL RESET</button>
+              </div>
+            </aside>
+          </div>
+
+          <footer class="garage-bottom">
+            <div class="circuit-pick">
+              <span class="field-label">CIRCUIT</span>
+              <div class="circuit-copy">
+                <strong id="circuit-name">Tarmadrome Grand Prix</strong>
+                <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
+              </div>
+              <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout">
+                <button class="layout active" data-layout="gp" type="button" aria-pressed="true">GP</button>
+                <button class="layout" data-layout="club" type="button" aria-pressed="false">CLUB</button>
+              </div>
+            </div>
+
+            <div class="bottom-legal">
+              <span>FREE · NON-COMMERCIAL · NO ACCOUNT</span>
+              <span>12 CARS · 2 CIRCUITS · CC0 / CC BY / CC BY-NC-SA</span>
+            </div>
+
+            <div class="launch">
+              <span class="launch-state"><i></i>SYSTEMS READY</span>
+              <button id="start-button" class="start-button" type="button">
+                <span>START ENGINE</span>
+                <kbd>ENTER</kbd>
+              </button>
+            </div>
+          </footer>
+        </div>
+
+        <div id="credits-modal" class="credits-modal" hidden>
+          <div class="credits-card" role="dialog" aria-modal="true" aria-labelledby="credits-title">
+            <header>
+              <div>
+                <p class="eyebrow">ATTRIBUTION</p>
+                <h2 id="credits-title">Model credits</h2>
+              </div>
+              <button id="credits-close" class="tool-button" type="button">CLOSE</button>
+            </header>
+            <ul id="credits-list"></ul>
+            <p class="fine">
+              TARMAC code and circuits are original. Car bodies are used under CC0,
+              CC BY 4.0 and CC BY-NC-SA 4.0. This is a free, non-commercial project
+              and is not affiliated with any manufacturer or racing series.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="pause-view" id="pause-view" hidden>
+        <div class="pause-card">
+          <p class="eyebrow">SESSION PAUSED</p>
+          <h2>Take a breath.</h2>
+          <p class="lede">The clock is stopped. Resume when you're ready.</p>
+          <button id="resume-button" class="start-button" type="button">
+            <span>RESUME</span>
+            <kbd>ENTER</kbd>
+          </button>
+          <p class="fine">Press R to restart from the line.</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
