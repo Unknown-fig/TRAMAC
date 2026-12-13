@@ -28,7 +28,7 @@ import {
   statReadout,
   tunePercent,
 } from "./customization.js";
-import { createCarState, stepCar, SURFACES } from "./car-physics.js";
+import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
 import { createEngineAudio } from "./audio.js";
 
@@ -44,6 +44,7 @@ const menuView = $("menu-view");
 const pauseView = $("pause-view");
 const startButton = $("start-button");
 const resumeButton = $("resume-button");
+const quitButton = $("quit-button");
 const speedEl = $("speed");
 const gearEl = $("gear");
 const lapEl = $("lap");
@@ -129,12 +130,21 @@ const tuneBindings = [
   ["steering", tuneSteering, tuneSteeringValue],
 ];
 
+const MAX_RENDER_RATIO = 1.5;
+
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
+  antialias: (window.devicePixelRatio || 1) <= MAX_RENDER_RATIO,
   powerPreference: "high-performance",
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+// Cap the backing store at 1.5x. A 2x retina display quadruples fragment work
+// for a difference most players cannot see at racing speed; the adaptive scale
+// below can step further down on slower GPUs.
+let renderScale = 1;
+function applyRendererSize() {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_RENDER_RATIO) * renderScale);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+applyRendererSize();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -198,9 +208,9 @@ scene.add(new THREE.HemisphereLight(0xdcecff, 0x3c5036, 1.0));
 
 const sun = new THREE.DirectionalLight(0xfff1da, 2.9);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(1536, 1536);
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 480;
+sun.shadow.camera.far = 420;
 sun.shadow.camera.left = -80;
 sun.shadow.camera.right = 80;
 sun.shadow.camera.top = 80;
@@ -386,6 +396,29 @@ function showPause() {
 function hideOverlay() {
   overlay.classList.add("hidden");
   document.body.classList.add("racing");
+}
+
+// Leave a paused race and hand the car back to the garage stage without
+// reloading the page. All race-only state returns to its menu defaults so the
+// next Start Engine begins from the line.
+function quitToMenu() {
+  if (!running) return;
+  running = false;
+  paused = false;
+  countdown = 0;
+  goTimer = 0;
+  lastLights = -1;
+  startLightsEl.classList.remove("active", "go");
+  for (const dot of startLightDots) dot.classList.remove("on", "go");
+  track.setStartLights(0);
+  pauseView.hidden = true;
+  menuView.hidden = false;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing");
+  menuStage.visible = true;
+  resetCar();
+  placeMenuCamera();
+  updateMenuInfo();
 }
 
 function carFixedPaint(car) {
@@ -901,36 +934,40 @@ function updateCamera(dt, now) {
     lookTarget.lerp(camLook, 1 - Math.exp(-8 * dt));
     camera.fov += (52 + speedFactor * 12 - camera.fov) * (1 - Math.exp(-3.5 * dt));
   } else if (cameraMode === "cockpit") {
-    const shake = Math.sin(now * 47) * 0.008 * speedFactor;
+    // The cockpit is rigidly mounted to the shell. The old high-frequency
+    // synthetic shake plus a 30 Hz position lerp produced visible jitter on
+    // every bump; a slow, tiny vibration keeps speed feel without it.
+    const vibration =
+      (Math.sin(now * 8.3) * 0.0035 + Math.sin(now * 13.7) * 0.0018) * speedFactor;
     camPos.set(
       carState.x + sin * cockpit.z + cos * cockpit.x,
-      carY + cockpit.y + shake,
+      carY + cockpit.y + vibration,
       carState.z + cos * cockpit.z - sin * cockpit.x
     );
-    camera.position.lerp(camPos, 1 - Math.exp(-30 * dt));
+    camera.position.copy(camPos);
 
     camLook.set(
       carState.x + sin * 30 + cos * cockpit.x,
-      carY + cockpit.y + Math.tan(carPitch) * 30 + shake * 0.4,
+      carY + cockpit.y + Math.tan(carPitch) * 30 + vibration * 0.3,
       carState.z + cos * 30 - sin * cockpit.x
     );
-    lookTarget.lerp(camLook, 1 - Math.exp(-30 * dt));
+    lookTarget.copy(camLook);
     camera.fov +=
-      (cockpit.fov + 10 + speedFactor * 6 - camera.fov) * (1 - Math.exp(-4 * dt));
+      (cockpit.fov + 4 + speedFactor * 5 - camera.fov) * (1 - Math.exp(-5 * dt));
   } else {
     camPos.set(
       carState.x + sin * bumper.z + cos * bumper.x,
       carY + bumper.y,
       carState.z + cos * bumper.z - sin * bumper.x
     );
-    camera.position.lerp(camPos, 1 - Math.exp(-30 * dt));
+    camera.position.copy(camPos);
 
     camLook.set(
       carState.x + sin * (bumper.z + 32) + cos * bumper.x,
       carY + bumper.y + Math.tan(carPitch) * 32,
       carState.z + cos * (bumper.z + 32) - sin * bumper.x
     );
-    lookTarget.lerp(camLook, 1 - Math.exp(-30 * dt));
+    lookTarget.copy(camLook);
     camera.fov += (bumper.fov + 8 + speedFactor * 8 - camera.fov) * (1 - Math.exp(-4 * dt));
   }
 
@@ -1044,6 +1081,8 @@ function updateCountdown(dt) {
       dot.classList.add("go");
     }
     raceClock = 0;
+    // Grandstand reaction exactly as the lights go out.
+    audio.cheer(1);
   }
 }
 
@@ -1164,6 +1203,9 @@ const inputApi = createInput({
       hideOverlay();
     }
   },
+  onQuit() {
+    if (paused) quitToMenu();
+  },
   onReset() {
     startEngine();
   },
@@ -1184,6 +1226,21 @@ resumeButton.addEventListener("click", () => {
   pauseView.hidden = true;
   hideOverlay();
 });
+quitButton.addEventListener("click", quitToMenu);
+
+function buildLayouts() {
+  layoutPicker.innerHTML = "";
+  for (const [id, layout] of Object.entries(LAYOUTS)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "layout";
+    button.dataset.layout = id;
+    button.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-label", layout.label);
+    button.textContent = layout.abbr ?? id.toUpperCase();
+    layoutPicker.append(button);
+  }
+}
 
 function buildCarRail() {
   carPicker.innerHTML = "";
@@ -1413,11 +1470,11 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyRendererSize();
 });
 
 buildCarRail();
+buildLayouts();
 buildPresets();
 buildCredits();
 buildMinimap();
@@ -1448,6 +1505,12 @@ if (import.meta.env.DEV) {
     get cars() {
       return CAR_ORDER;
     },
+    get layouts() {
+      return Object.keys(LAYOUTS);
+    },
+    get renderScale() {
+      return renderScale;
+    },
     get carY() {
       return carY;
     },
@@ -1470,6 +1533,12 @@ if (import.meta.env.DEV) {
     selectLivery,
     selectLayout,
     selectTab,
+    cheer(intensity = 1) {
+      audio.cheer(intensity);
+    },
+    clap(intensity = 0.6) {
+      audio.clap(intensity);
+    },
     armLap() {
       const i = track.segments - 4;
       const p = track.points[i];
@@ -1575,6 +1644,12 @@ if (import.meta.env.DEV) {
 // -------------------------------------------------------------------- loop
 let last = performance.now() / 1000;
 let accumulator = 0;
+let sceneryClock = 0;
+let hudClock = 0;
+let mapClock = 0;
+let clapClock = 0;
+let frameAvg = 16.7;
+let qualityClock = 0;
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
@@ -1606,6 +1681,8 @@ function frame(nowMs) {
     accumulator = 0;
   }
   updateGoFlash(dt);
+  sceneryClock += dt;
+  track.animate(dt, sceneryClock);
 
   updateCarVisual(dt);
   if (running) {
@@ -1613,8 +1690,28 @@ function frame(nowMs) {
   } else {
     camera.lookAt(lookTarget);
   }
-  updateHud(input);
-  drawMinimap();
+
+  // HUD text and the minimap are DOM/canvas work that does not need to run at
+  // the full render rate. Capping them leaves the main thread free for physics.
+  hudClock += dt;
+  if (hudClock >= 1 / 30) {
+    updateHud(input);
+    hudClock = 0;
+  }
+  mapClock += dt;
+  if (mapClock >= 1 / 20) {
+    drawMinimap();
+    mapClock = 0;
+  }
+
+  const steerAngle =
+    (carState.steer * CAR.maxSteer * Math.sqrt(handling.steering ?? 1)) /
+    (1 + CAR.steerFalloff * Math.abs(carState.vF));
+  const cornerLoad = Math.min(
+    1,
+    Math.abs(carState.vF * carState.vF * Math.tan(steerAngle)) /
+      (CAR.wheelbase * CAR.maxLatRoad)
+  );
 
   const engineRpm = (() => {
     const kmh = carState.speed * 3.6;
@@ -1623,10 +1720,19 @@ function frame(nowMs) {
     return frac * 0.9 + (gear - 1) * 0.016;
   })();
 
-  if (running && !paused && countdown <= 0) {
+  if (running && !paused && countdown <= 0 && carState.speed > 10) {
     const gearNow = gearInfo(carState.speed * 3.6).gear;
     if (gearNow > lastGear && lastGear > 0) audio.shift();
     lastGear = gearNow;
+
+    // A sustained corner earns scattered claps from the nearest grandstand.
+    clapClock -= dt;
+    if (cornerLoad > 0.5 && clapClock <= 0) {
+      audio.clap(0.3 + cornerLoad * 0.55);
+      clapClock = 0.85 + Math.random() * 1.5;
+    }
+  } else {
+    clapClock = Math.min(clapClock, 0);
   }
 
   audio.update({
@@ -1634,7 +1740,23 @@ function frame(nowMs) {
     throttle: activeInput.throttle,
     speed: Math.min(carState.speed / MAX_SPEED, 1),
     slip: Math.min(Math.abs(carState.vR) / 11, 1),
+    corner: cornerLoad,
   });
+
+  // Adaptive resolution: one step down when the average frame misses 60 fps,
+  // one step back up when there is clear headroom.
+  qualityClock += dt;
+  frameAvg += (Math.min(dt * 1000, 80) - frameAvg) * 0.05;
+  if (qualityClock >= 1.5) {
+    qualityClock = 0;
+    if (frameAvg > 24 && renderScale > 0.72) {
+      renderScale = Math.max(0.72, renderScale - 0.1);
+      applyRendererSize();
+    } else if (frameAvg < 15.5 && renderScale < 1) {
+      renderScale = Math.min(1, renderScale + 0.05);
+      applyRendererSize();
+    }
+  }
 
   sky.position.copy(camera.position);
   sun.position.set(carState.x + 115, carY + 165, carState.z + 62);

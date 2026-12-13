@@ -299,15 +299,12 @@
                 <strong id="circuit-name">Tarmadrome Grand Prix</strong>
                 <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
               </div>
-              <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout">
-                <button class="layout active" data-layout="gp" type="button" aria-pressed="true">GP</button>
-                <button class="layout" data-layout="club" type="button" aria-pressed="false">CLUB</button>
-              </div>
+              <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
             </div>
 
             <div class="bottom-legal">
               <span>FREE · NON-COMMERCIAL · NO ACCOUNT</span>
-              <span>12 CARS · 2 CIRCUITS · CC0 / CC BY / CC BY-NC-SA</span>
+              <span>12 CARS · 5 CIRCUITS · CC0 / CC BY / CC BY-NC-SA</span>
             </div>
 
             <div class="launch">
@@ -343,11 +340,17 @@
         <div class="pause-card">
           <p class="eyebrow">SESSION PAUSED</p>
           <h2>Take a breath.</h2>
-          <p class="lede">The clock is stopped. Resume when you're ready.</p>
-          <button id="resume-button" class="start-button" type="button">
-            <span>RESUME</span>
-            <kbd>ENTER</kbd>
-          </button>
+          <p class="lede">The clock is stopped. Resume when you're ready, or head back to the garage.</p>
+          <div class="pause-actions">
+            <button id="resume-button" class="start-button" type="button">
+              <span>RESUME</span>
+              <kbd>ENTER</kbd>
+            </button>
+            <button id="quit-button" class="pause-quit" type="button">
+              <span>QUIT TO GARAGE</span>
+              <kbd>Q</kbd>
+            </button>
+          </div>
           <p class="fine">Press R to restart from the line.</p>
         </div>
       </div>

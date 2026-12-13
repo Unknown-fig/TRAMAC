@@ -11,13 +11,15 @@ const smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Two original layouts. RISE Motordrome is all rights reserved, so TARMAC
-// ships its own geometry at both club and grand-prix scale.
+// Five original layouts. RISE Motordrome is all rights reserved, so TARMAC
+// ships its own geometry at club, national, coast and grand-prix scale, plus a
+// wide-open test oval with two long straights.
 export const LAYOUTS = {
   gp: {
     id: "gp",
     name: "TARMADROME GP",
     label: "Tarmadrome Grand Prix",
+    abbr: "GP",
     spec: "5.34 km · 14 turns · Dry",
     segments: 760,
     terrainSize: 4400,
@@ -52,6 +54,7 @@ export const LAYOUTS = {
     id: "club",
     name: "TARMADROME CLUB",
     label: "Tarmadrome Club",
+    abbr: "CLUB",
     spec: "1.66 km · 12 turns · Dry",
     segments: 560,
     terrainSize: 3200,
@@ -78,6 +81,116 @@ export const LAYOUTS = {
         1.7 * Math.sin(3 * a + 3.4) +
         0.8 * Math.sin(5 * a + 0.7)
       );
+    },
+  },
+  national: {
+    id: "national",
+    name: "TARMADROME NATIONAL",
+    label: "Tarmadrome National",
+    abbr: "NAT",
+    spec: "2.96 km · 11 turns · Dry",
+    segments: 640,
+    terrainSize: 3600,
+    treeMax: 1080,
+    bushMax: 520,
+    ridgeScale: 1.35,
+    fogFar: 2800,
+    // Flowing medium circuit: a long back straight, a fast sweep and a tight
+    // technical infield.
+    radiusAt(t) {
+      const a = t * Math.PI * 2;
+      return (
+        431 +
+        96 * Math.sin(2 * a + 0.9) +
+        50 * Math.sin(3 * a + 2.4) +
+        24 * Math.cos(5 * a + 0.2) +
+        11 * Math.sin(7 * a + 1.1)
+      );
+    },
+    elevationAt(t) {
+      const a = t * Math.PI * 2;
+      return (
+        9.4 * Math.sin(a + 0.8) +
+        4.6 * Math.sin(2 * a + 2.7) +
+        2.1 * Math.sin(3 * a + 1.2) +
+        0.9 * Math.sin(6 * a + 0.3)
+      );
+    },
+  },
+  coast: {
+    id: "coast",
+    name: "TARMADROME COAST",
+    label: "Tarmadrome Coast",
+    abbr: "COAST",
+    spec: "4.31 km · 9 turns · Fast",
+    segments: 720,
+    terrainSize: 4200,
+    treeMax: 1250,
+    bushMax: 620,
+    ridgeScale: 1.7,
+    fogFar: 3400,
+    // Open, fast sweepers with a rising coastal section and one heavy braking
+    // corner before the pit straight.
+    radiusAt(t) {
+      const a = t * Math.PI * 2;
+      return (
+        641 +
+        134 * Math.sin(2 * a + 1.25) +
+        58 * Math.sin(3 * a + 0.25) +
+        21 * Math.cos(5 * a + 1.9) +
+        9 * Math.sin(7 * a + 0.6)
+      );
+    },
+    elevationAt(t) {
+      const a = t * Math.PI * 2;
+      return (
+        14.5 * Math.sin(a + 0.2) +
+        6.2 * Math.sin(2 * a + 1.4) +
+        2.8 * Math.sin(3 * a + 3.1) +
+        1.1 * Math.cos(6 * a)
+      );
+    },
+  },
+  straight: {
+    id: "straight",
+    name: "TARMADROME STRIP",
+    label: "Tarmadrome Strip",
+    abbr: "STRIP",
+    spec: "4.38 km · 1.5 km straights · Flat",
+    segments: 760,
+    terrainSize: 5200,
+    treeMax: 1350,
+    bushMax: 660,
+    ridgeScale: 1.85,
+    fogFar: 3600,
+    // Test-track oval: two 1.5 km straights joined by wide, flat-out bends.
+    // The lap starts halfway down the bottom straight so the pit lane is
+    // entirely straight and the return straight runs back past the garage.
+    straight: 1500,
+    bendRadius: 220,
+    pathAt(t) {
+      const half = this.straight / 2;
+      const radius = this.bendRadius;
+      const bend = Math.PI * radius;
+      const lap = this.straight * 2 + bend * 2;
+      const s = (((t % 1) + 1) % 1) * lap;
+      if (s < half) return { x: s, z: -radius };
+      if (s < half + bend) {
+        const a = -Math.PI / 2 + (s - half) / radius;
+        return { x: half + Math.cos(a) * radius, z: Math.sin(a) * radius };
+      }
+      if (s < half + bend + this.straight) {
+        return { x: half - (s - half - bend), z: radius };
+      }
+      const afterLeftBend = half + bend + this.straight + bend;
+      if (s < afterLeftBend) {
+        const a = Math.PI / 2 + (s - half - bend - this.straight) / radius;
+        return { x: -half + Math.cos(a) * radius, z: Math.sin(a) * radius };
+      }
+      return { x: -half + (s - afterLeftBend), z: -radius };
+    },
+    elevationAt() {
+      return 0;
     },
   },
 };
@@ -386,6 +499,32 @@ function makeCloudTexture() {
   return tex;
 }
 
+// A small clump of grass blades for verge detail. Alpha-tested quads keep the
+// verge from reading as a flat green carpet at cockpit height.
+function makeTuftTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, 128, 128);
+  const palette = [96, 122, 68, 78, 104, 54, 128, 148, 78, 142, 158, 92];
+  for (let i = 0; i < 26; i += 1) {
+    const baseX = 18 + Math.random() * 92;
+    const lean = (Math.random() - 0.5) * 44;
+    const height = 44 + Math.random() * 76;
+    const shade = Math.floor(Math.random() * 4) * 3;
+    g.strokeStyle = `rgb(${palette[shade]}, ${palette[shade + 1]}, ${palette[shade + 2]})`;
+    g.lineWidth = 1.4 + Math.random() * 1.8;
+    g.lineCap = "round";
+    g.beginPath();
+    g.moveTo(baseX, 128);
+    g.quadraticCurveTo(baseX + lean * 0.35, 128 - height * 0.55, baseX + lean, 128 - height);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeNumberTexture(number) {
   const c = document.createElement("canvas");
   c.width = c.height = 128;
@@ -414,11 +553,16 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   for (let i = 0; i < N; i += 1) {
     const t = i / N;
     const a = t * Math.PI * 2;
-    const r = layout.radiusAt(t);
+    const path = layout.pathAt
+      ? layout.pathAt(t)
+      : {
+          x: Math.cos(a) * layout.radiusAt(t),
+          z: Math.sin(a) * layout.radiusAt(t),
+        };
     points.push({
-      x: Math.cos(a) * r,
+      x: path.x,
       y: layout.elevationAt(t),
-      z: Math.sin(a) * r,
+      z: path.z,
     });
   }
 
@@ -1146,7 +1290,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
       placed += 1;
     }
     spectators.count = placed;
-    spectators.castShadow = true;
+    spectators.castShadow = false;
     stand.add(spectators);
 
     // Red / white front banner.
@@ -1300,7 +1444,10 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   trunk.count = crownLow.count = crownHigh.count = placed;
   for (const mesh of [trunk, crownLow, crownHigh]) {
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
+    // The forest bodies span the whole valley. Casting from an instanced mesh
+    // renders every distant tree into the shadow map even though the sun's
+    // shadow frustum only covers the car, so keep shadows for the near belt.
+    mesh.castShadow = false;
     group.add(mesh);
   }
 
@@ -1361,7 +1508,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   broadTrunk.count = broadCrownA.count = broadCrownB.count = placed;
   for (const mesh of [broadTrunk, broadCrownA, broadCrownB]) {
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     group.add(mesh);
   }
 
@@ -1465,8 +1612,50 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   }
   bushes.count = placed;
   bushes.instanceMatrix.needsUpdate = true;
-  bushes.castShadow = true;
+  bushes.castShadow = false;
   group.add(bushes);
+
+  // Grass tufts along the verge. One alpha-tested instanced mesh adds close-up
+  // detail without another draw call per clump.
+  const tuftCount = layout.tuftMax ?? 1100;
+  const tuftTex = makeTuftTexture();
+  const tuftGeo = new THREE.PlaneGeometry(1.9, 0.95);
+  tuftGeo.translate(0, 0.44, 0);
+  const tufts = new THREE.InstancedMesh(
+    tuftGeo,
+    new THREE.MeshStandardMaterial({
+      map: tuftTex,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 1,
+      color: 0xd7e4c4,
+    }),
+    tuftCount
+  );
+  // A single instanced mesh's bounding sphere covers the whole circuit, which
+  // is always partly on screen. Culling it as a unit would pop clumps in and
+  // out, so leave it visible.
+  tufts.frustumCulled = false;
+  placed = 0;
+  guard = 0;
+  while (placed < tuftCount && guard < tuftCount * 6) {
+    guard += 1;
+    const i = Math.floor(Math.random() * N);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    if (side === -1 && (i < pitI1 || i > N + pitI0)) continue;
+    const off = TRACK.halfWidth + 14 + Math.random() * 46;
+    const p = ringPoint(i, side * off);
+    const s = 0.55 + Math.random() * 0.95;
+    posVec.set(p.x, terrainHeight(p.x, p.z) - 0.05, p.z);
+    treeQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2);
+    scaleVec.set(s, s, s);
+    matrix.compose(posVec, treeQuat, scaleVec);
+    tufts.setMatrixAt(placed, matrix);
+    placed += 1;
+  }
+  tufts.count = placed;
+  tufts.instanceMatrix.needsUpdate = true;
+  group.add(tufts);
 
   // Distant mountain rings: three layers with height-graded colour so the
   // horizon reads as hazy ranges rather than flat cut-out walls.
@@ -1619,7 +1808,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   }
 
   // Flags near the start line.
-  const flagPoles = [];
+  const flags = [];
   for (const side of [-1, 1]) {
     const p = ringPoint(6, side * (TRACK.halfWidth + 6.2));
     const pole = new THREE.Mesh(
@@ -1639,7 +1828,11 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     cloth.position.set(p.x + (side === 1 ? 0.78 : -0.78), p.y + 6.9, p.z);
     cloth.rotation.y = startHeading + Math.PI / 2;
     group.add(cloth);
-    flagPoles.push(cloth);
+    flags.push({
+      cloth,
+      baseYaw: cloth.rotation.y,
+      phase: Math.random() * Math.PI * 2,
+    });
   }
 
   // --- sponsor bridge ------------------------------------------------------
@@ -1685,7 +1878,8 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
 
   // --- clouds --------------------------------------------------------------
   const cloudTex = makeCloudTexture();
-  for (let i = 0; i < 18; i += 1) {
+  const clouds = [];
+  for (let i = 0; i < 24; i += 1) {
     const mat = new THREE.SpriteMaterial({
       map: cloudTex,
       transparent: true,
@@ -1697,14 +1891,57 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     const sprite = new THREE.Sprite(mat);
     const angle = Math.random() * Math.PI * 2;
     const radius = 480 + Math.random() * 1150;
-    sprite.position.set(
-      Math.cos(angle) * radius,
-      165 + Math.random() * 205,
-      Math.sin(angle) * radius
-    );
+    const height = 165 + Math.random() * 205;
+    sprite.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
     sprite.scale.set(210 + Math.random() * 300, 74 + Math.random() * 96, 1);
     group.add(sprite);
+    clouds.push({
+      sprite,
+      angle,
+      radius,
+      height,
+      speed: (0.0035 + Math.random() * 0.005) * (Math.random() < 0.5 ? -1 : 1),
+    });
   }
+
+  // --- birds ---------------------------------------------------------------
+  // A distant circling flock is cheap (one instanced draw) and makes the sky
+  // feel alive between cloud banks.
+  const birdPositions = new Float32Array([
+    0.62, 0, 0, -0.36, 0, 0.86, -0.14, 0, 0.16,
+    0.62, 0, 0, -0.14, 0, -0.16, -0.36, 0, -0.86,
+  ]);
+  const birdGeo = new THREE.BufferGeometry();
+  birdGeo.setAttribute("position", new THREE.BufferAttribute(birdPositions, 3));
+  birdGeo.computeVertexNormals();
+  const birdCount = 16;
+  const birds = new THREE.InstancedMesh(
+    birdGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x2f353b,
+      side: THREE.DoubleSide,
+      fog: true,
+    }),
+    birdCount
+  );
+  birds.frustumCulled = false;
+  const birdData = [];
+  for (let i = 0; i < birdCount; i += 1) {
+    birdData.push({
+      radius: 170 + Math.random() * 300,
+      height: 92 + Math.random() * 78,
+      angle: Math.random() * Math.PI * 2,
+      speed: (0.035 + Math.random() * 0.03) * (Math.random() < 0.5 ? -1 : 1),
+      phase: Math.random() * Math.PI * 2,
+      size: 1.1 + Math.random() * 0.9,
+    });
+  }
+  group.add(birds);
+  const birdMatrix = new THREE.Matrix4();
+  const birdQuat = new THREE.Quaternion();
+  const birdPos = new THREE.Vector3();
+  const birdScale = new THREE.Vector3();
+  const birdAxis = new THREE.Vector3(0, 1, 0);
 
   return {
     group,
@@ -1713,6 +1950,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     name: layout.name,
     label: layout.label,
     spec: layout.spec,
+    abbr: layout.abbr,
     fogFar: layout.fogFar,
     points,
     tangents,
@@ -1722,6 +1960,42 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     halfWidth: TRACK.halfWidth,
     kerbWidth: TRACK.kerbWidth,
     barrierOffset,
+    animate(dt, elapsed) {
+      for (const cloud of clouds) {
+        cloud.angle += cloud.speed * dt;
+        cloud.sprite.position.set(
+          Math.cos(cloud.angle) * cloud.radius,
+          cloud.height,
+          Math.sin(cloud.angle) * cloud.radius
+        );
+      }
+      for (const flag of flags) {
+        flag.cloth.rotation.y =
+          flag.baseYaw + Math.sin(elapsed * 2.6 + flag.phase) * 0.22;
+        flag.cloth.rotation.z = Math.sin(elapsed * 3.7 + flag.phase * 1.7) * 0.055;
+      }
+      for (let i = 0; i < birdData.length; i += 1) {
+        const bird = birdData[i];
+        bird.angle += bird.speed * dt;
+        const flap = 0.78 + Math.sin(elapsed * 8.5 + bird.phase) * 0.22;
+        birdPos.set(
+          Math.cos(bird.angle) * bird.radius,
+          bird.height + Math.sin(elapsed * 0.4 + bird.phase) * 5,
+          Math.sin(bird.angle) * bird.radius
+        );
+        birdQuat.setFromAxisAngle(
+          birdAxis,
+          Math.atan2(
+            -Math.cos(bird.angle) * Math.sign(bird.speed),
+            -Math.sin(bird.angle) * Math.sign(bird.speed)
+          )
+        );
+        birdScale.set(bird.size, bird.size, bird.size * flap);
+        birdMatrix.compose(birdPos, birdQuat, birdScale);
+        birds.setMatrixAt(i, birdMatrix);
+      }
+      birds.instanceMatrix.needsUpdate = true;
+    },
     // Outer limit for a car corner. The pit wall sits closer to the track than
     // the barrier on the start straight, so the inner limit tightens there.
     wallLimit(index, side) {

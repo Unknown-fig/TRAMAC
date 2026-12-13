@@ -35,6 +35,9 @@ export function createInput(handlers = {}) {
       case "KeyM":
         handlers.onMute?.();
         break;
+      case "KeyQ":
+        handlers.onQuit?.();
+        break;
       default:
         break;
     }

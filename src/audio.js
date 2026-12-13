@@ -31,6 +31,9 @@ export function createEngineAudio() {
   let tyreOsc = null;
   let collisionBuffer = null;
   let shiftBuffer = null;
+  let clapBuffer = null;
+  let crowdGain = null;
+  let cheerGain = null;
   let voiceId = "v8";
   let volume = 0.8;
   let muted = false;
@@ -156,6 +159,30 @@ export function createEngineAudio() {
     tyreGain.connect(master);
     tyreOsc.start();
 
+    // Crowd bed: a separate noise stream keeps the murmur decorrelated from
+    // the exhaust and wind layers. Two gain stages let the ambient bed and a
+    // cheer swell move independently.
+    const crowdBuffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const crowdData = crowdBuffer.getChannelData(0);
+    for (let i = 0; i < crowdData.length; i += 1) crowdData[i] = Math.random() * 2 - 1;
+    const crowd = ctx.createBufferSource();
+    crowd.buffer = crowdBuffer;
+    crowd.loop = true;
+    const crowdFilter = ctx.createBiquadFilter();
+    crowdFilter.type = "bandpass";
+    crowdFilter.frequency.value = 640;
+    crowdFilter.Q.value = 0.55;
+    crowdGain = ctx.createGain();
+    crowdGain.gain.value = 0;
+    cheerGain = ctx.createGain();
+    cheerGain.gain.value = 0;
+    crowd.connect(crowdFilter);
+    crowdFilter.connect(crowdGain);
+    crowdFilter.connect(cheerGain);
+    crowdGain.connect(master);
+    cheerGain.connect(master);
+    crowd.start();
+
     collisionBuffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.32), ctx.sampleRate);
     const impactData = collisionBuffer.getChannelData(0);
     for (let i = 0; i < impactData.length; i += 1) {
@@ -170,6 +197,23 @@ export function createEngineAudio() {
       shiftData[i] = (Math.random() * 2 - 1) * fade;
     }
 
+    // A synthetic hand clap: three tight noise bursts followed by a short tail.
+    clapBuffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.24), ctx.sampleRate);
+    const clapData = clapBuffer.getChannelData(0);
+    const clapRate = ctx.sampleRate;
+    for (let i = 0; i < clapData.length; i += 1) {
+      const at = i / clapRate;
+      let env = 0;
+      for (const [start, amp, decay] of [
+        [0, 1, 110],
+        [0.013, 0.75, 95],
+        [0.027, 0.55, 30],
+      ]) {
+        if (at >= start) env = Math.max(env, amp * Math.exp(-(at - start) * decay));
+      }
+      clapData[i] = (Math.random() * 2 - 1) * env;
+    }
+
     applyVoiceType();
     master.gain.setTargetAtTime(muted ? 0 : volume, ctx.currentTime, 0.05);
   }
@@ -182,7 +226,7 @@ export function createEngineAudio() {
     oscHarm.type = ev ? "sine" : "sawtooth";
   }
 
-  function update({ rpm = 0, throttle = 0, speed = 0, slip = 0 } = {}) {
+  function update({ rpm = 0, throttle = 0, speed = 0, slip = 0, corner = 0 } = {}) {
     if (!ctx || !master) return;
     const t = ctx.currentTime;
     const rev = clamp(rpm, 0, 1.15);
@@ -220,6 +264,16 @@ export function createEngineAudio() {
 
     tyreGain.gain.setTargetAtTime(Math.min(slip, 1) * 0.055, t, 0.06);
     tyreOsc.frequency.setTargetAtTime(1080 + slip * 380, t, 0.08);
+
+    // The crowd murmur rises slightly with speed and cornering load, so
+    // grandstands feel connected to the car rather than a static loop.
+    if (crowdGain) {
+      crowdGain.gain.setTargetAtTime(
+        0.004 + clamp(speed, 0, 1) * 0.006 + clamp(corner, 0, 1) * 0.012,
+        t,
+        0.5
+      );
+    }
   }
 
   function setVoice(id) {
@@ -285,6 +339,51 @@ export function createEngineAudio() {
     source.stop(now + 0.32);
   }
 
+  function clap(intensity = 0.6, delay = 0) {
+    if (!ctx || !master || muted || !clapBuffer) return;
+    const amount = clamp(intensity, 0, 1);
+    const now = ctx.currentTime + delay;
+    const source = ctx.createBufferSource();
+    source.buffer = clapBuffer;
+    source.playbackRate.value = 0.88 + Math.random() * 0.36;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 900 + Math.random() * 1700;
+    filter.Q.value = 0.9 + Math.random() * 1.3;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.03 + amount * 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.22);
+    source.connect(filter);
+    filter.connect(gain);
+    if (typeof ctx.createStereoPanner === "function") {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.random() * 1.6 - 0.8;
+      gain.connect(panner);
+      panner.connect(master);
+    } else {
+      gain.connect(master);
+    }
+    source.start(now);
+    source.stop(now + 0.26);
+  }
+
+  // Crowd roar for the start lights: a swell of the filtered noise bed plus a
+  // scattered burst of individual claps.
+  function cheer(intensity = 1) {
+    if (!ctx || !master || muted) return;
+    const amount = clamp(intensity, 0, 1.2);
+    const now = ctx.currentTime;
+    if (cheerGain) {
+      cheerGain.gain.cancelScheduledValues(now);
+      cheerGain.gain.setTargetAtTime(0.015 + amount * 0.115, now, 0.1);
+      cheerGain.gain.setTargetAtTime(0.0001, now + 0.85, 0.75);
+    }
+    const claps = 16 + Math.round(amount * 14);
+    for (let i = 0; i < claps; i += 1) {
+      clap(0.3 + Math.random() * 0.6, 0.04 + Math.random() * 2.2);
+    }
+  }
+
   return {
     start,
     update,
@@ -295,6 +394,8 @@ export function createEngineAudio() {
     isMuted,
     shift,
     collide,
+    clap,
+    cheer,
     get ready() {
       return init();
     },

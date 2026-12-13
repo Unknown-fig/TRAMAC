@@ -50,6 +50,43 @@ const audioDefaultOk =
   initialAudio.input === "80" &&
   initialAudio.label === "80";
 
+// Circuit picker: every layout is built from LAYOUTS, the strip mode is a long
+// straight test oval, and switching circuits round-trips without reloading.
+const layoutButtons = await page.evaluate(() =>
+  Array.from(document.querySelectorAll("#layout-picker [data-layout]")).map(
+    (button) => button.dataset.layout
+  )
+);
+await page.click('[data-layout="straight"]');
+await page.waitForTimeout(800);
+const stripState = await page.evaluate(() => {
+  const t = window.__tarmac.track;
+  const xs = t.points.map((p) => p.x);
+  const zs = t.points.map((p) => p.z);
+  return {
+    id: t.id,
+    length: t.length,
+    xSpan: Math.max(...xs) - Math.min(...xs),
+    zSpan: Math.max(...zs) - Math.min(...zs),
+    spec: t.spec,
+    animate: typeof t.animate,
+  };
+});
+await page.screenshot({ path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-strip.png" });
+await page.click('[data-layout="gp"]');
+await page.waitForTimeout(800);
+const backToGp = await page.evaluate(() => window.__tarmac.track.id);
+const layoutsOk =
+  layoutButtons.join(",") === "gp,club,national,coast,straight" &&
+  stripState.id === "straight" &&
+  stripState.length > 4300 &&
+  stripState.length < 4450 &&
+  stripState.xSpan > 1900 &&
+  stripState.zSpan > 420 &&
+  stripState.zSpan < 460 &&
+  stripState.animate === "function" &&
+  backToGp === "gp";
+
 // Livery picker: every swatch selects, updates the active state and persists.
 await page.click('[data-livery="verde"]');
 await page.waitForTimeout(300);
@@ -233,6 +270,18 @@ const startState = await page.evaluate(() => ({
 await page.evaluate(() => window.__tarmac.skipCountdown());
 await page.waitForTimeout(300);
 
+// Exercise the synthesized crowd layer. The page-error collector makes this a
+// smoke test for the new audio nodes even though sound output is not captured.
+const audioFxOk = await page.evaluate(() => {
+  try {
+    window.__tarmac.cheer(1);
+    window.__tarmac.clap(0.7);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
 // Teleport just before the line, cross it under power. Wait on the game state
 // rather than wall-clock time: headless software rendering runs the loop far
 // slower than real time.
@@ -329,6 +378,33 @@ const wall = await page.evaluate(() => {
 });
 const wallOk = wall.maxLateral < 11.6 && wall.speed < 15 && Math.abs(wall.lateral) < 11.6;
 
+// Quit from the pause card must return the whole race state to the garage.
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await page.click("#quit-button");
+await page.waitForTimeout(700);
+await page.screenshot({ path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-quit.png" });
+const quitState = await page.evaluate(() => ({
+  snapshot: window.__tarmac.snapshot(),
+  menuVisible: !document.getElementById("menu-view").hidden,
+  pauseHidden: document.getElementById("pause-view").hidden,
+  overlayVisible: !document.getElementById("overlay").classList.contains("hidden"),
+  racingClass: document.body.classList.contains("racing"),
+  startButtonVisible: Boolean(document.getElementById("start-button")),
+  quitVisible: Boolean(document.getElementById("quit-button")),
+}));
+const quitOk =
+  quitState.snapshot.running === false &&
+  quitState.snapshot.paused === false &&
+  quitState.snapshot.speed < 0.5 &&
+  quitState.snapshot.lap === 1 &&
+  quitState.menuVisible &&
+  quitState.pauseHidden &&
+  quitState.overlayVisible &&
+  !quitState.racingClass &&
+  quitState.startButtonVisible &&
+  quitState.quitVisible;
+
 const startOk =
   startState.snapshot.running &&
   startState.snapshot.countdown > 0 &&
@@ -339,12 +415,15 @@ const cameraOk = cockpitMode === "cockpit" && bumperMode === "bumper";
 const ok =
   errors.length === 0 &&
   audioDefaultOk &&
+  layoutsOk &&
   startOk &&
+  audioFxOk &&
   lapOk &&
   cameraOk &&
   pauseOk &&
   resetOk &&
   wallOk &&
+  quitOk &&
   liveryOk &&
   carsOk &&
   customizeOk &&
@@ -355,17 +434,22 @@ console.log(
     {
       ok,
       audioDefaultOk,
+      layoutsOk,
       startOk,
+      audioFxOk,
       lapOk,
       cameraOk,
       pauseOk,
       resetOk,
       wallOk,
+      quitOk,
       liveryOk,
       carsOk,
       customizeOk,
       persistOk,
       resetCustomOk,
+      layoutButtons,
+      stripState,
       livery,
       initialAudio,
       customized,
@@ -375,6 +459,7 @@ console.log(
       lapShot,
       reset,
       wall,
+      quitState,
       errors,
     },
     null,
