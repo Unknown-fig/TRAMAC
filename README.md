@@ -1,8 +1,34 @@
 # TARMAC
 
-A small browser racing game: twelve car bodies, a full paint, wheel and tune studio, two original circuits and a lap clock. Built as a deliberately simpler take on [LibreCorsa](https://librecorsa.org), which is a full sim with 500 Hz physics, 24 circuits, career mode and multiplayer.
+**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, five original circuits and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
 
-No accounts, no backend, no external asset fetches. Three.js + Vite. The twelve car bodies are shipped as local GLB files: seven under CC0 (Porsche 911 GT3 RS, Ferrari 296 GT3, Maruti Omni, the TARMAC GT coupe, the VXR-12, the E-GT and the V8 '69), three under CC BY 4.0 (the open-wheel/prototype bodies) and two under CC BY-NC-SA 4.0 (the GT3 bodies). Everything else -- circuits, scenery, physics, HUD, audio -- is original. TARMAC is free and non-commercial.
+[![build](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml/badge.svg)](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml)
+[![demo](https://img.shields.io/badge/play-in%20browser-e10600)](https://unknown-fig.github.io/TRAMAC/)
+[![licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![three.js](https://img.shields.io/badge/three.js-r187-black)](https://threejs.org)
+[![vite](https://img.shields.io/badge/vite-8-646CFF)](https://vite.dev)
+
+**[Play in the browser](https://unknown-fig.github.io/TRAMAC/)** · [Architecture notes](ARCHITECTURE-NOTES.md) · [Credits](CREDITS.md)
+
+![TARMAC garage studio](docs/screenshots/garage.png)
+
+| Chase camera, Tarmadrome GP | Cockpit camera |
+| --- | --- |
+| ![Chase camera](docs/screenshots/drive.png) | ![Cockpit camera](docs/screenshots/cockpit.png) |
+
+![Start lights](docs/screenshots/start-lights.png)
+
+## At a glance
+
+| | |
+| --- | --- |
+| **What** | Single-page 3D racing game, desktop-first, keyboard and gamepad |
+| **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
+| **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
+| **Content** | 12 GLB car bodies, 5 spline-built circuits, 100% procedural scenery |
+| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps |
+| **Tests** | Node physics suite + headless Playwright flows + production build check |
+| **Deploy** | Static build to GitHub Pages via Actions |
 
 ## Run it
 
@@ -11,11 +37,9 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Production build:
-
 ```bash
-npm run build
-npm run preview    # http://localhost:4173
+npm run build      # production bundle to dist/
+npm run preview    # serve the build at http://localhost:4173
 ```
 
 ## Controls
@@ -36,50 +60,69 @@ Gamepad works through the Gamepad API: left stick steers, RT/LT throttle and bra
 
 ## What is in the box
 
-- Twelve car bodies, decoded at runtime with `GLTFLoader` + `MeshoptDecoder`:
-  - **LC26** -- open-wheel 2026 concept (CC BY 4.0).
-  - **LC25** -- open-wheel 2025 car (CC BY 4.0).
-  - **LC-LMDH** -- endurance prototype (CC BY 4.0).
-  - **M4 GT3** -- BMW M4 GT3 Evo (CC BY-NC-SA 4.0).
-  - **AMG GT3** -- Mercedes-AMG GT3 Evo with its factory Red Bull Racing livery (CC BY-NC-SA 4.0). Its paint swatches are disabled because the livery is baked into the body.
-  - **911 GT3 RS** -- Porsche 911 GT3 RS (992) (CC0).
-  - **296 GT3** -- Ferrari 296 GT3 (CC0).
-  - **VXR-12** -- mid-engine V12 supercar (CC0).
-  - **E-GT** -- electric grand tourer, with an EV engine voice (CC0).
-  - **V8 '69** -- fastback muscle car (CC0).
-  - **OMNI** -- Maruti Omni, from a Suzuki Every model (CC0). The body carries model paint, so its swatches are disabled.
-  - **TARMAC GT** -- the house sports coupe (CC0).
-- **Garage studio.** Every movable body gets three paint zones (where the mesh exposes them), four paint finishes, glass tint, rim and caliper colour, wheel size, ride height, and per-car power/grip/brake/steering tune. Five liveries -- Works, Tarmac, Azzurro, Verde and Notte -- are one-click presets on top of the same paint zones. Each car saves its own setup in `localStorage`; Randomize and Full Reset are one click away. The AMG's factory livery and the Omni's model paint stay fixed, and unavailable paint zones read `N/A` instead of silently doing nothing. Wheel and steering rigs are rebuilt at load time, and embedded cockpit/bumper/chase camera anchors are read from the GLB metadata.
-- A generic third-party GLB adapter handles unfamiliar wheel naming: it recognises LibreCorsa's `WHEEL_LF` nodes, descriptive hubs such as `wheel_front_L`, loose tyre meshes, and one baked low-poly mesh whose wheel discs are separate geometry islands (the Omni). Material roles for rims, calipers and glass are classified by name across all twelve bodies.
-- A procedural open-wheeler remains as a loading/error fallback, so the menu is never empty and the game still runs if a GLB fails to decode.
-- Two original closed circuits built from the same spline tool:
-  - **Tarmadrome GP** -- 5.34 km, 14 turns, long sweepers, esses and a hairpin. Default.
-  - **Tarmadrome Club** -- 1.66 km, 12 turns.
-- Circuit furniture scaled per layout: kerbs, edge lines, gravel traps, run-off aprons, barriers with posts, tyre walls, advertising boards, a start gantry with working lights and a sponsor bridge.
-- Pit lane, continuous pit wall, garage building, timing tower and three grandstands with tiered seating, roofs and instanced spectators.
+### Cars and studio
+
+- **Twelve bodies**, decoded at runtime with `GLTFLoader` + `MeshoptDecoder`:
+
+  | Car | Class | Licence |
+  | --- | --- | --- |
+  | LC26 | open-wheel 2026 concept | CC BY 4.0 |
+  | LC25 | open-wheel 2025 car | CC BY 4.0 |
+  | LC-LMDH | endurance prototype | CC BY 4.0 |
+  | M4 GT3 | BMW M4 GT3 Evo | CC BY-NC-SA 4.0 |
+  | AMG GT3 | Mercedes-AMG GT3 Evo, factory Red Bull livery | CC BY-NC-SA 4.0 |
+  | 911 GT3 RS | Porsche 911 GT3 RS (992) | CC0 |
+  | 296 GT3 | Ferrari 296 GT3 | CC0 |
+  | VXR-12 | mid-engine V12 supercar | CC0 |
+  | E-GT | electric grand tourer, EV engine voice | CC0 |
+  | V8 '69 | fastback muscle car | CC0 |
+  | OMNI | Maruti Omni, from a Suzuki Every model | CC0 |
+  | TARMAC GT | house sports coupe | CC0 |
+
+- **Garage studio.** Three paint zones on every body that exposes them, four finishes, glass tint, rim and caliper colour, wheel size, ride height, and per-car power/grip/brake/steering tune. Five one-click livery presets (Works, Tarmac, Azzurro, Verde, Notte). Each car saves its own setup; Randomize and Full Reset are one click away. Unavailable paint zones read `N/A` instead of silently doing nothing, and the AMG's baked livery and the Omni's model paint disable their swatches rather than pretending the recolour took effect.
+- **Generic GLB adapter.** The third-party bodies do not share a rig convention, so wheel resolution falls through `WHEEL_LF/RF/LR/RR` nodes, descriptive hubs such as `wheel_front_L`, loose tyre meshes, and finally a single baked low-poly mesh whose wheel discs are separate geometry islands. Material roles for rims, calipers and glass are classified by word token across all twelve bodies.
+- **Procedural fallback car** so the menu is never empty and the game still runs if a GLB fails to decode.
+
+### Circuits and world
+
+- **Five original layouts**, all generated by the same spline tool, plus one hand-built test oval:
+
+  | Layout | Length | Character | Segments |
+  | --- | --- | --- | --- |
+  | Tarmadrome GP | 5.34 km, 14 turns | long sweepers, fast esses, heavy-braking hairpin | 760 |
+  | Tarmadrome Coast | 4.31 km, 9 turns | open fast sweepers, rising coastal section | 720 |
+  | Tarmadrome Strip | 4.38 km, 1.5 km straights | flat test oval, wide flat-out bends | 760 |
+  | Tarmadrome National | 2.96 km, 11 turns | long back straight, tight technical infield | 640 |
+  | Tarmadrome Club | 1.66 km, 12 turns | smooth loop, two tighter corners | 560 |
+- Circuit furniture scaled per layout: kerbs, edge lines, gravel traps, run-off aprons, barriers with posts, tyre walls, advertising boards, a start gantry with working lights, and a sponsor bridge.
+- Pit lane, continuous pit wall, garage building, timing tower, and three grandstands with tiered seating, roofs and instanced spectators.
 - Environment: terrain heightfield blended into a flat verge, conifer and broadleaf tree belts, bushes, marshal posts, layered mountain ridges with snow caps, drifting sprite clouds and distance fog.
-- Arcade handling at a fixed 120 Hz: engine fade, braking, reverse, quadratic drag, lateral grip with a force cap, speed-sensitive steering, handbrake.
-- Road, kerb and grass surfaces with different grip and top speed.
-- Barrier collisions use four corner probes. The car is pushed back inside the outer barrier or pit wall instead of escaping into the scenery, with speed scrub, camera shake and a generated impact sound.
-- Start-light countdown, lap counting, per-layout best-lap records in `localStorage`, live delta and a minimap.
+
+### Driving
+
+- Arcade handling at a fixed 120 Hz: engine fade, braking, reverse, quadratic drag, lateral grip with a force cap, speed-sensitive steering and handbrake.
+- Road, kerb and grass surfaces with distinct grip and top speed.
+- Barrier collisions use four corner probes. The car is pushed back inside the outer barrier or pit wall, with speed scrub, camera shake and a generated impact sound.
+- Start-light countdown, lap counting, per-layout best-lap records, live delta and a minimap.
 - Chase, cockpit (model camera anchor) and bumper cameras with speed-based FOV.
-- HUD with lap/tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state, plus menu and pause screens.
-- A four-oscillator layered engine (V12, V10, V8, flat-six, kei and EV voices) with exhaust noise, a low-pass filter and a compressor, plus wind, tyre-scrub, gearshift and impact layers. Volume and mute live in the garage top bar. No audio files.
-- A garage-style menu with a scrollable vehicle rail, live 3D stage, paint/wheels/tune tabs, stat bars and a one-click race start. Car, setup, livery, volume and circuit choices persist in `localStorage`.
+- HUD with lap and tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state.
+- Four-oscillator layered engine (V12, V10, V8, flat-six, kei and EV voices) with exhaust noise, low-pass filter and compressor, plus wind, tyre-scrub, gearshift and impact layers. Volume and mute live in the garage top bar. **No audio files.**
 
-## What was cut on purpose
+## Engineering notes
 
-| LibreCorsa | TARMAC |
-| --- | --- |
-| 500 Hz physics, 2 kHz substeps, tyre thermodynamics | 120 Hz arcade model, one grip curve |
-| 24 circuits, 40 layouts, hosted GLB assets | two original spline circuits |
-| 20+ cars with per-car physics and cockpits | twelve bodies sharing one handling model, tuned per car |
-| Career, AI races, pit stops, flags, VSC | single car, open practice |
-| P2P and scheduled multiplayer | none |
-| Accounts, leaderboards, stats | local best lap per layout |
-| Wheel FFB, VR, triple screens, telemetry | keyboard and gamepad |
-| Rain, time of day, dynamic rubber | fixed dry afternoon |
-| Next.js static app + Cloudflare Worker | Vite static build, no server |
+The interesting problems were not rendering the cars. They were making twelve unrelated GLB exports behave as one system, and keeping a browser game frame-rate independent without a full rigid-body sim.
+
+- **Fixed timestep, variable render.** 120 Hz accumulator, render at display rate. Frame-rate independent without the cost of 2 kHz substeps.
+- **Lap validation.** Progress accumulates signed centreline distance, wrapped to the shorter side and clamped per step, so cutting across the infield cannot complete a lap.
+- **Cheap correctness.** A global nearest-point scan over 760 or 560 segments per layout at 120 Hz is ~67k-91k checks per second. That is affordable, and unlike windowed lookups it stays correct through spins and reversing.
+- **Out-of-bounds is explicit.** Each step tests the four car corners against the outer barrier and the closer inner pit wall, pushes the body back inside, cancels outward velocity, scrubs speed on a hard hit, and triggers shake plus a generated impact sound. Two passes settle a corner pinched between walls.
+- **Never sink through the world.** If the car leaves the flat track corridor, its visual height follows the terrain heightfield rather than the distant centreline, so it cannot fall through a hillside.
+- **Cockpit and bumper cameras** use anchors embedded in each GLB (`extras.cameras`), falling back to hand-tuned constants while the model decodes.
+- **Wheel spin sign.** Bodies rotated to face +Z roll about a local axis that may point backwards, so each wheel carries a spin sign derived from body orientation and forward motion always turns all four the same way in world space.
+- **The Omni is one baked mesh.** Its wheel faces are found by union-find over the index buffer, filtered to the common wheel height and radius, then cut into four meshes with their own geometry bounds. The only body whose geometry is edited at runtime.
+- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume.
+
+Full reasoning, including the reverse-engineering scope and the observed target, is in [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md).
 
 ## Code map
 
@@ -95,28 +138,51 @@ src/input.js          keyboard and gamepad
 src/audio.js          layered engine, wind, tyre and impact audio
 src/style.css         garage studio, HUD, pause and responsive layout
 src/fonts/            bundled Chakra Petch woff2 (OFL)
-public/models/        twelve GLB bodies: LC26, LC25, LC-LMDH, M4 GT3, AMG GT3, 911 GT3 RS, 296 GT3, VXR-12, E-GT, V8 '69, OMNI, TARMAC GT
+public/models/        twelve GLB bodies
 scripts/smoke.mjs     physics checks, no browser needed
 scripts/capture.mjs   headless browser checks and screenshots
 scripts/diag.mjs      loads the page and reports console/page errors
 scripts/prod-check.mjs production-build smoke check
+docs/screenshots/     README images, regenerated by npm run capture
+.github/workflows/    CI (physics + build) and GitHub Pages deployment
 ```
 
-## Tests
+## Verification
 
 ```bash
-npm run smoke      # acceleration, top speed, braking, steering, surfaces
+npm run smoke      # physics: acceleration, top speed, braking, steering, surfaces
 npm run capture    # headless browser flow + screenshots
 npm run diag       # page-error check against the dev server
+npm run check:prod # production build, driven for two seconds, errors asserted
 ```
 
-`npm run capture` drives the game in headless Edge through Playwright: it waits for the GLB to decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, checks livery persistence and that the AMG and Omni disable the swatches, then exercises the studio: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the setup and volume persist and a Full Reset. It starts the race, crosses the finish line, checks lap 2 and the best time, cycles the three cameras, verifies pause freezes the clock, verifies restart, and drives into the barrier to confirm the car is stopped instead of leaving the track. It also asserts a fresh profile opens at 80% volume. It needs the dev server running and Edge installed. Screenshots are written to the OS temp directory.
+`smoke.mjs` runs the vehicle model in plain Node, with no browser: 5 s full-throttle above 130 km/h, top speed inside 240-275 km/h (lands near 257), braking, steering direction, a slip bound at speed, the grass penalty, the reverse cap, and a ~64 m turning radius at 100 km/h.
 
-`npm run build && npm run preview`, then `npm run check:prod` loads the production build, drives for two seconds and confirms there are no errors and the dev-only test hook is absent.
+`capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It starts the race, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
+
+`check:prod` builds, serves, drives for two seconds and confirms there are no errors and that the dev-only `window.__tarmac` test hook is absent from the production bundle.
+
+## Scope decisions
+
+TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). The point was to keep the core loop (pick a car, drive out of a corner, chase a lap time) and cut everything that needs a years-long pipeline.
+
+| LibreCorsa | TARMAC |
+| --- | --- |
+| 500 Hz physics, 2 kHz substeps, tyre thermodynamics | 120 Hz arcade model, one grip curve |
+| 24 circuits, 40 layouts, hosted GLB assets | five original spline circuits |
+| 20+ cars with per-car physics and cockpits | twelve bodies sharing one handling model, tuned per car |
+| Career, AI races, pit stops, flags, VSC | single car, open practice |
+| P2P and scheduled multiplayer | none |
+| Accounts, leaderboards, stats | local best lap per layout |
+| Wheel FFB, VR, triple screens, telemetry | keyboard and gamepad |
+| Rain, time of day, dynamic rubber | fixed dry afternoon |
+| Next.js static app + Cloudflare Worker | Vite static build, no server |
 
 ## Licence and attribution
 
-The TARMAC code, circuits, liveries, customization studio and procedural art are original. The Porsche 911 GT3 RS, Ferrari 296 GT3, Maruti Omni, TARMAC GT, VXR-12, E-GT and V8 '69 meshes are reused under [CC0](https://creativecommons.org/publicdomain/zero/1.0/); the three open-wheel/prototype car meshes are reused under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the BMW and Mercedes-AMG meshes are reused under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Authors, source links and the changes made are listed in [CREDITS.md](CREDITS.md) and in the in-game credits panel. Chakra Petch is bundled under the SIL Open Font License.
+The TARMAC code, circuits, liveries, customization studio and procedural art are original and released under the [MIT licence](LICENSE). That applies to the source code only: the bundled 3D models keep their upstream licences.
+
+The Porsche 911 GT3 RS, Ferrari 296 GT3, Maruti Omni, TARMAC GT, VXR-12, E-GT and V8 '69 meshes are reused under [CC0](https://creativecommons.org/publicdomain/zero/1.0/); the three open-wheel and prototype meshes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the BMW and Mercedes-AMG meshes under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Authors, source links and the changes made are listed in [CREDITS.md](CREDITS.md) and in the in-game credits panel. Chakra Petch is bundled under the SIL Open Font License.
 
 TARMAC is a free, non-commercial project. The CC BY-NC-SA bodies may not be used in a commercial release; remove `public/models/bmw/` and `public/models/amg/` or obtain separate permission before monetising. See [CREDITS.md](CREDITS.md) for the full licence breakdown.
 
