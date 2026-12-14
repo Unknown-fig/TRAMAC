@@ -22,7 +22,7 @@
 
 | | |
 | --- | --- |
-| **What** | Single-page 3D racing game, desktop-first, keyboard and gamepad |
+| **What** | Single-page 3D racing game, desktop-first, keyboard, wheel/gamepad and phone controller |
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
 | **Content** | 12 GLB car bodies, 5 spline-built circuits, 100% procedural scenery |
@@ -34,13 +34,16 @@
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://localhost:5173, phone controller on :4174
 ```
 
 ```bash
 npm run build      # production bundle to dist/
 npm run preview    # serve the build at http://localhost:4173
+npm run controller # standalone phone-controller server, if you are not running Vite
 ```
+
+The static build stays fully static. The phone controller is an optional companion server that Vite starts on port `4174` for dev and preview; it is only reachable on your local network.
 
 ## Controls
 
@@ -57,7 +60,31 @@ npm run preview    # serve the build at http://localhost:4173
 | `C` | cycle chase / cockpit / bumper camera |
 | `M` | mute engine |
 
-Gamepad works through the Gamepad API: left stick steers, RT/LT throttle and brake, A handbrake, Start begins. Touch is not implemented; this is a desktop-first build.
+A standard gamepad works out of the box through the Gamepad API: left stick steers, RT/LT throttle and brake, A handbrake, Start begins. Everything is remappable in the Controls sheet.
+
+### Wheels and gamepads
+
+Open **Controls** in the garage top bar. The game auto-detects wheels (Logitech, Thrustmaster, Fanatec, Moza, Simucube and friends) and switches to separate steering, throttle and brake axes. Standard controllers use the left stick and analogue triggers.
+
+- Every axis and the handbrake, camera, start and pause buttons can be remapped from the panel.
+- Pedal rest points are measured on first use; **Recalibrate Pedals** re-samples them if a wheel reports a different idle value.
+- Invert flags cover wheels whose steering or pedals report backwards.
+- Deadzone, device pinning and the full mapping persist in `localStorage` (`tarmac.controls`).
+- **Reset Mapping** returns every device to automatic detection.
+- Keyboard, wheel/gamepad and phone input merge live: the strongest steering wins, the highest throttle and brake win, and handbrake is OR.
+
+Force feedback is not implemented: a wheel works as an input device, with no motor torque.
+
+### Phone as a controller
+
+1. Run `npm run dev` (or `npm run preview`, or `npm run controller` alongside a static build).
+2. Open **Controls** and press **Connect Phone**. A four-character room code, a QR code and a link appear.
+3. Scan the QR code, or open `http://<your-computer-lan-ip>:4174/controller` on the phone and type the code.
+4. Both devices must be on the same Wi-Fi network. The game lists Wi-Fi/Ethernet addresses ahead of VPN, Hyper-V and other virtual adapters, so the QR code points at the network the phone can actually reach. If the page still will not load, allow Node.js through the Windows firewall.
+
+The phone page has drag steering, optional tilt steering, throttle and brake pedals, handbrake, start/pause/camera commands, live speed/gear/lap/time telemetry and haptic feedback on impacts and the start. Keep the page open; the link reconnects automatically if the phone sleeps.
+
+The phone link is local-network only. It cannot be reached from the static HTTPS deployment because browsers block an insecure `ws://` link from an HTTPS page; use the local dev/preview build for phone control.
 
 ## What is in the box
 
@@ -137,13 +164,17 @@ src/customization.js  per-car setup model, presets, tuning maths and persistence
 src/car-mesh.js       procedural fallback car
 src/track.js          five layouts, centreline, terrain, scenery and animation
 src/car-physics.js    pure vehicle model, testable in Node
-src/input.js          keyboard and gamepad
+src/input.js          keyboard, wheel/gamepad mapping and merged input state
+src/remote.js         game-side phone-controller WebSocket link
 src/audio.js          layered engine, wind, tyre, impact and crowd audio
-src/style.css         garage studio, HUD, pause and responsive layout
+src/style.css         garage studio, controls, HUD, pause and responsive layout
+public/controller.html phone touch/tilt controller page
 src/fonts/            bundled Chakra Petch woff2 (OFL)
 public/models/        twelve GLB bodies
 scripts/smoke.mjs     physics checks, no browser needed
 scripts/capture.mjs   headless browser checks and screenshots
+scripts/controls-check.mjs wheel, gamepad, mapping and phone-link checks
+scripts/controller-server.mjs local HTTP/WebSocket phone-controller server
 scripts/diag.mjs      loads the page and reports console/page errors
 scripts/prod-check.mjs production-build smoke check
 docs/screenshots/     README images, captured from the running game
@@ -152,11 +183,14 @@ docs/screenshots/     README images, captured from the running game
 
 ## Verification
 
+`capture`, `test:controls` and `diag` drive the dev server from `npm run dev`; `check:prod` expects `npm run preview` on port 4173.
+
 ```bash
-npm run smoke      # physics: acceleration, top speed, braking, steering, surfaces
-npm run capture    # headless browser flow + screenshots
-npm run diag       # page-error check against the dev server
-npm run check:prod # production build, driven for two seconds, errors asserted
+npm run smoke       # physics: acceleration, top speed, braking, steering, surfaces
+npm run capture     # headless browser flow + screenshots
+npm run test:controls # wheel mapping, merged input and the phone WebSocket link
+npm run diag        # page-error check against the dev server
+npm run check:prod  # production build, driven for two seconds, errors asserted
 ```
 
 `smoke.mjs` runs the vehicle model in plain Node, with no browser: 5 s full-throttle above 130 km/h, top speed inside 240-275 km/h (lands near 257), braking, steering direction, a slip bound at speed, the grass penalty, the reverse cap, and a ~64 m turning radius at 100 km/h.
@@ -164,6 +198,8 @@ npm run check:prod # production build, driven for two seconds, errors asserted
 `capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It cycles all five layouts and asserts the Strip oval's 4.38 km length and straight-mode geometry, then starts the race, runs the crowd cheer and clap hooks, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, quits back to the garage and asserts the studio overlay returns, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
 
 `diag.mjs` loads the dev page, waits 5 s and reports console events, page errors and the presence of the test hook and overlay, catching runtime regressions that the driven flow may skip.
+
+`controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup. In headless Edge it opens the controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, drives the game from that socket, closes the sheet with Escape without pausing, and runs a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
 `check:prod` builds, serves, drives for two seconds and confirms there are no errors and that the dev-only `window.__tarmac` test hook is absent from the production bundle.
 
@@ -179,7 +215,7 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 | Career, AI races, pit stops, flags, VSC | single car, open practice |
 | P2P and scheduled multiplayer | none |
 | Accounts, leaderboards, stats | local best lap per layout |
-| Wheel FFB, VR, triple screens, telemetry | keyboard and gamepad |
+| Wheel FFB, VR, triple screens, telemetry | keyboard, wheel/gamepad input (no FFB), phone controller |
 | Rain, time of day, dynamic rubber | fixed dry afternoon |
 | Next.js static app + Cloudflare Worker | Vite static build, no server |
 

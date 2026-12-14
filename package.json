@@ -10,10 +10,14 @@
     "smoke": "node scripts/smoke.mjs",
     "capture": "node scripts/capture.mjs",
     "diag": "node scripts/diag.mjs",
+    "test:controls": "node scripts/controls-check.mjs",
+    "controller": "node scripts/controller-server.mjs",
     "check:prod": "node scripts/prod-check.mjs"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "qrcode-generator": "^2.0.4",
+    "three": "^0.187.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0",

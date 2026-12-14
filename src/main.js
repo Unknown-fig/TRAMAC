@@ -1,4 +1,4 @@
-﻿import * as THREE from "three";
+import * as THREE from "three";
 import "./style.css";
 import {
   createTrack,
@@ -30,6 +30,7 @@ import {
 } from "./customization.js";
 import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
+import { createRemoteControls } from "./remote.js";
 import { createEngineAudio } from "./audio.js";
 
 const FIXED_STEP = 1 / 120;
@@ -109,6 +110,46 @@ const creditsButton = $("credits-button");
 const creditsModal = $("credits-modal");
 const creditsClose = $("credits-close");
 const creditsList = $("credits-list");
+const controlsUi = {
+  button: $("controls-button"),
+  modal: $("controls-modal"),
+  close: $("controls-close"),
+  deviceDot: $("device-dot"),
+  deviceName: $("device-name"),
+  deviceKind: $("device-kind"),
+  meterSteer: $("meter-steer"),
+  meterThrottle: $("meter-throttle"),
+  meterBrake: $("meter-brake"),
+  valueSteer: $("value-steer"),
+  valueThrottle: $("value-throttle"),
+  valueBrake: $("value-brake"),
+  padSelect: $("pad-select"),
+  steerAxis: $("steer-axis"),
+  throttleAxis: $("throttle-axis"),
+  brakeAxis: $("brake-axis"),
+  steerInvert: $("steer-invert"),
+  throttleInvert: $("throttle-invert"),
+  brakeInvert: $("brake-invert"),
+  handbrakeButton: $("handbrake-button"),
+  cameraButton: $("camera-button"),
+  startButton: $("pad-start-button"),
+  pauseButton: $("pad-pause-button"),
+  deadzone: $("controls-deadzone"),
+  deadzoneValue: $("controls-deadzone-value"),
+  recalibrate: $("controls-recalibrate"),
+  reset: $("controls-reset"),
+  note: $("controls-note"),
+  phoneConnect: $("phone-connect"),
+  phonePairing: $("phone-pairing"),
+  phoneRoom: $("phone-room"),
+  phoneStatus: $("phone-status"),
+  phoneDot: $("phone-dot"),
+  phoneQr: $("phone-qr"),
+  phoneUrl: $("phone-url"),
+  phoneCopy: $("phone-copy"),
+  phoneDisconnect: $("phone-disconnect"),
+  phoneHint: $("phone-hint"),
+};
 const statEls = {
   power: $("stat-power"),
   grip: $("stat-grip"),
@@ -805,6 +846,7 @@ function resolveWallCollision() {
         const intensity = Math.min(1, vN / 30);
         impactShake = Math.max(impactShake, intensity * 0.32);
         audio.collide(intensity);
+        remote.sendEvent("impact", { intensity: Number(intensity.toFixed(2)) });
       }
     }
 
@@ -867,6 +909,7 @@ function simulate(input) {
     lap += 1;
     lapStart = raceClock;
     progress -= track.length;
+    remote.sendEvent("lap", { lap, time: Number(lapTime.toFixed(3)) });
   }
 }
 
@@ -1084,6 +1127,7 @@ function updateCountdown(dt) {
     raceClock = 0;
     // Grandstand reaction exactly as the lights go out.
     audio.cheer(1);
+    remote.sendEvent("go");
   }
 }
 
@@ -1182,41 +1226,86 @@ function drawMinimap() {
 }
 
 // ------------------------------------------------------------------- input
+function modalOpen() {
+  return !controlsUi.modal.hidden || !creditsModal.hidden;
+}
+
+function startOrResume() {
+  if (modalOpen()) return;
+  if (!running) {
+    startEngine();
+    return;
+  }
+  if (paused) {
+    paused = false;
+    pauseView.hidden = true;
+    hideOverlay();
+  }
+}
+
+function togglePause() {
+  if (modalOpen()) return;
+  if (!running) return;
+  paused = !paused;
+  if (paused) {
+    showPause();
+  } else {
+    pauseView.hidden = true;
+    hideOverlay();
+  }
+}
+
+function cycleCamera() {
+  const order = ["chase", "cockpit", "bumper"];
+  cameraMode = order[(order.indexOf(cameraMode) + 1) % order.length];
+  placeCamera();
+}
+
+function handleRemoteCommand(command) {
+  // A phone command is explicit intent, so it dismisses the mapping sheet
+  // instead of being swallowed by the same guard that protects typing.
+  if (!controlsUi.modal.hidden) closeControls();
+  if (!creditsModal.hidden) creditsModal.hidden = true;
+  if (command === "start") startOrResume();
+  else if (command === "pause") togglePause();
+  else if (command === "camera") cycleCamera();
+  else if (command === "reset") startEngine();
+}
+
 const inputApi = createInput({
-  onStart() {
-    if (!running) {
-      startEngine();
-      return;
-    }
-    if (paused) {
-      paused = false;
-      pauseView.hidden = true;
-      hideOverlay();
-    }
-  },
-  onPause() {
-    if (!running) return;
-    paused = !paused;
-    if (paused) {
-      showPause();
-    } else {
-      pauseView.hidden = true;
-      hideOverlay();
-    }
-  },
+  onStart: startOrResume,
+  onPause: togglePause,
   onQuit() {
+    if (modalOpen()) return;
     if (paused) quitToMenu();
   },
   onReset() {
+    if (modalOpen()) return;
     startEngine();
   },
   onCamera() {
-    const order = ["chase", "cockpit", "bumper"];
-    cameraMode = order[(order.indexOf(cameraMode) + 1) % order.length];
-    placeCamera();
+    if (modalOpen()) return;
+    cycleCamera();
   },
   onMute() {
+    if (modalOpen()) return;
     toggleAudioMute();
+  },
+  onDevicesChanged() {
+    refreshPadSelect();
+    if (!controlsUi.modal.hidden) updateControlsLive();
+  },
+});
+
+const remote = createRemoteControls({
+  onInput(state) {
+    inputApi.setRemoteState(state);
+  },
+  onCommand(command) {
+    handleRemoteCommand(command);
+  },
+  onChange(state) {
+    syncRemoteUi(state);
   },
 });
 
@@ -1299,6 +1388,180 @@ function buildCredits() {
       item.append(link);
     }
     creditsList.append(item);
+  }
+}
+
+function fillAxisOptions(select, allowTrigger = false) {
+  select.innerHTML = "";
+  select.add(new Option("AUTOMATIC", "auto"));
+  for (let axis = 0; axis < 8; axis += 1) {
+    select.add(new Option(`AXIS ${axis}`, String(axis)));
+  }
+  if (allowTrigger) select.add(new Option("TRIGGER (R2 / L2)", "trigger"));
+}
+
+function fillButtonOptions(select) {
+  select.innerHTML = "";
+  select.add(new Option("AUTOMATIC", "auto"));
+  for (let button = 0; button < 16; button += 1) {
+    select.add(new Option(`BUTTON ${button}`, String(button)));
+  }
+}
+
+function buildControlsForm() {
+  fillAxisOptions(controlsUi.steerAxis);
+  fillAxisOptions(controlsUi.throttleAxis, true);
+  fillAxisOptions(controlsUi.brakeAxis, true);
+  fillButtonOptions(controlsUi.handbrakeButton);
+  fillButtonOptions(controlsUi.cameraButton);
+  fillButtonOptions(controlsUi.startButton);
+  fillButtonOptions(controlsUi.pauseButton);
+}
+
+function refreshPadSelect() {
+  const diagnostics = inputApi.diagnostics();
+  const selected = inputApi.getSettings().padId;
+  controlsUi.padSelect.innerHTML = "";
+  controlsUi.padSelect.add(
+    new Option(
+      diagnostics.active ? `AUTOMATIC · ${diagnostics.active.id}` : "AUTOMATIC · NO DEVICE",
+      ""
+    )
+  );
+  for (const pad of diagnostics.pads) {
+    controlsUi.padSelect.add(
+      new Option(`${pad.id}${pad.wheel ? " · WHEEL" : ""}`, pad.id)
+    );
+  }
+  if (selected && !diagnostics.pads.some((pad) => pad.id === selected)) {
+    controlsUi.padSelect.add(new Option(`${selected} · OFFLINE`, selected));
+  }
+  controlsUi.padSelect.value = selected;
+}
+
+function syncControlsForm() {
+  const settings = inputApi.getSettings();
+  controlsUi.padSelect.value = settings.padId;
+  controlsUi.steerAxis.value = settings.steerAxis;
+  controlsUi.throttleAxis.value = settings.throttleAxis;
+  controlsUi.brakeAxis.value = settings.brakeAxis;
+  controlsUi.steerInvert.checked = settings.steerInvert;
+  controlsUi.throttleInvert.checked = settings.throttleInvert;
+  controlsUi.brakeInvert.checked = settings.brakeInvert;
+  controlsUi.handbrakeButton.value = settings.handbrakeButton;
+  controlsUi.cameraButton.value = settings.cameraButton;
+  controlsUi.startButton.value = settings.startButton;
+  controlsUi.pauseButton.value = settings.pauseButton;
+  controlsUi.deadzone.value = String(Math.round(settings.deadzone * 100));
+  controlsUi.deadzoneValue.textContent = `${Math.round(settings.deadzone * 100)}%`;
+}
+
+function noteControls(text) {
+  controlsUi.note.textContent = text;
+  controlsUi.note.hidden = !text;
+}
+
+function updateControlsLive() {
+  const info = inputApi.diagnostics();
+  const active = info.active;
+  controlsUi.deviceDot.classList.toggle("online", Boolean(active));
+  controlsUi.deviceName.textContent = active ? active.id : "NO GAMEPAD";
+  if (active) {
+    const pad = info.pads.find((item) => item.id === active.id);
+    controlsUi.deviceKind.textContent = `${active.wheel ? "WHEEL" : "GAMEPAD"} · ${pad?.axes ?? 0} AXES · ${pad?.buttons ?? 0} BUTTONS`;
+  } else {
+    controlsUi.deviceKind.textContent = "KEYBOARD ALWAYS ACTIVE · PHONE VIA LINK";
+  }
+
+  const steer = info.merged.steer;
+  controlsUi.meterSteer.style.transform = `scaleX(${Math.abs(steer).toFixed(3)})`;
+  controlsUi.meterSteer.style.background = steer < -0.01 ? "#ff8a82" : "var(--red)";
+  controlsUi.meterThrottle.style.transform = `scaleX(${info.merged.throttle.toFixed(3)})`;
+  controlsUi.meterBrake.style.transform = `scaleX(${info.merged.brake.toFixed(3)})`;
+  controlsUi.valueSteer.textContent = steer.toFixed(2);
+  controlsUi.valueThrottle.textContent = `${Math.round(info.merged.throttle * 100)}%`;
+  controlsUi.valueBrake.textContent = `${Math.round(info.merged.brake * 100)}%`;
+}
+
+let qrModulePromise = null;
+let lastQrUrl = "";
+
+async function renderPhoneQr(url) {
+  if (!url) {
+    controlsUi.phoneQr.innerHTML = "";
+    lastQrUrl = "";
+    return;
+  }
+  if (url === lastQrUrl) return;
+  lastQrUrl = url;
+  try {
+    qrModulePromise ??= import("qrcode-generator");
+    const module = await qrModulePromise;
+    const qrcode = module.default ?? module;
+    const qr = qrcode(0, "M");
+    qr.addData(url);
+    qr.make();
+    controlsUi.phoneQr.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0 });
+  } catch {
+    controlsUi.phoneQr.textContent = "QR unavailable — type the link above.";
+  }
+}
+
+function syncRemoteUi(state = remote.state) {
+  const live = ["connecting", "waiting", "connected"].includes(state.status);
+  controlsUi.button.classList.toggle("is-live", state.status === "connected");
+  controlsUi.phoneConnect.hidden = live;
+  controlsUi.phonePairing.hidden = !live;
+  controlsUi.phoneRoom.textContent = state.room || "----";
+  controlsUi.phoneUrl.textContent = state.url || "";
+  controlsUi.phoneDot.className =
+    state.status === "connected" ? "online" : state.status === "error" ? "error" : "";
+
+  if (state.status === "connecting") {
+    controlsUi.phoneStatus.textContent = "CONNECTING";
+    controlsUi.phoneHint.textContent = "Looking for the local controller server…";
+  } else if (state.status === "waiting") {
+    controlsUi.phoneStatus.textContent = "WAITING FOR PHONE";
+    controlsUi.phoneHint.textContent =
+      "Scan the code or type the room code. Phone and PC must share the same Wi-Fi. If the page will not load, allow Node.js through the firewall.";
+  } else if (state.status === "connected") {
+    controlsUi.phoneStatus.textContent = `${state.pads} PHONE${state.pads === 1 ? "" : "S"} LINKED`;
+    controlsUi.phoneHint.textContent = "Phone linked. Touch steering, throttle and brake are live.";
+  } else if (state.status === "error") {
+    controlsUi.phoneStatus.textContent = "OFFLINE";
+    controlsUi.phoneHint.textContent =
+      state.error || "Connect the controller server, then try again.";
+  } else {
+    controlsUi.phoneStatus.textContent = "IDLE";
+    controlsUi.phoneHint.textContent =
+      "The local controller server starts with npm run dev, preview or controller.";
+  }
+  renderPhoneQr(state.url);
+}
+
+function openControls() {
+  buildControlsForm();
+  refreshPadSelect();
+  syncControlsForm();
+  syncRemoteUi(remote.state);
+  updateControlsLive();
+  noteControls("");
+  controlsUi.modal.hidden = false;
+}
+
+function closeControls() {
+  controlsUi.modal.hidden = true;
+  controlsUi.button.focus?.();
+}
+
+async function copyPhoneLink() {
+  const url = remote.state.url;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    noteControls("PHONE LINK COPIED");
+  } catch {
+    window.prompt("Copy this phone controller link", url);
   }
 }
 
@@ -1461,8 +1724,79 @@ creditsModal.addEventListener("click", (event) => {
   if (event.target === creditsModal) creditsModal.hidden = true;
 });
 
+// ------------------------------------------------------------ controls wiring
+function bindMapping(select, key, transform = String) {
+  select.addEventListener("change", () => {
+    inputApi.updateSettings({ [key]: transform(select.value) });
+    noteControls("MAPPING SAVED");
+  });
+}
+
+function bindToggle(input, key) {
+  input.addEventListener("change", () => {
+    inputApi.updateSettings({ [key]: input.checked });
+    noteControls("MAPPING SAVED");
+  });
+}
+
+controlsUi.button.addEventListener("click", openControls);
+controlsUi.close.addEventListener("click", closeControls);
+controlsUi.modal.addEventListener("click", (event) => {
+  if (event.target === controlsUi.modal) closeControls();
+});
+
+controlsUi.padSelect.addEventListener("change", () => {
+  inputApi.updateSettings({ padId: controlsUi.padSelect.value });
+  refreshPadSelect();
+  syncControlsForm();
+  noteControls(controlsUi.padSelect.value ? "DEVICE PINNED" : "AUTOMATIC SELECTION");
+});
+
+bindMapping(controlsUi.steerAxis, "steerAxis");
+bindMapping(controlsUi.throttleAxis, "throttleAxis");
+bindMapping(controlsUi.brakeAxis, "brakeAxis");
+bindMapping(controlsUi.handbrakeButton, "handbrakeButton");
+bindMapping(controlsUi.cameraButton, "cameraButton");
+bindMapping(controlsUi.startButton, "startButton");
+bindMapping(controlsUi.pauseButton, "pauseButton");
+bindToggle(controlsUi.steerInvert, "steerInvert");
+bindToggle(controlsUi.throttleInvert, "throttleInvert");
+bindToggle(controlsUi.brakeInvert, "brakeInvert");
+
+controlsUi.deadzone.addEventListener("input", () => {
+  const deadzone = Number(controlsUi.deadzone.value) / 100;
+  controlsUi.deadzoneValue.textContent = `${Math.round(deadzone * 100)}%`;
+  inputApi.updateSettings({ deadzone });
+});
+
+controlsUi.recalibrate.addEventListener("click", () => {
+  const done = inputApi.recalibrate();
+  noteControls(done ? "PEDAL REST POINTS UPDATED" : "NO GAMEPAD CONNECTED");
+});
+
+controlsUi.reset.addEventListener("click", () => {
+  inputApi.resetSettings();
+  buildControlsForm();
+  refreshPadSelect();
+  syncControlsForm();
+  noteControls("MAPPING RESET TO DEFAULTS");
+});
+
+controlsUi.phoneConnect.addEventListener("click", () => {
+  remote.connect();
+});
+controlsUi.phoneCopy.addEventListener("click", copyPhoneLink);
+controlsUi.phoneDisconnect.addEventListener("click", () => {
+  remote.disconnect();
+  noteControls("PHONE LINK CLOSED");
+});
+
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !creditsModal.hidden) {
+  if (event.key !== "Escape") return;
+  if (!controlsUi.modal.hidden) {
+    closeControls();
+    event.stopImmediatePropagation();
+  } else if (!creditsModal.hidden) {
     creditsModal.hidden = true;
     event.stopImmediatePropagation();
   }
@@ -1478,6 +1812,10 @@ buildCarRail();
 buildLayouts();
 buildPresets();
 buildCredits();
+buildControlsForm();
+refreshPadSelect();
+syncControlsForm();
+syncRemoteUi(remote.state);
 buildMinimap();
 placeMenuCamera();
 syncAudioUi();
@@ -1488,6 +1826,14 @@ if (import.meta.env.DEV) {
   // Test hook, stripped from production builds.
   window.__tarmac = {
     carState,
+    input: inputApi,
+    remote,
+    get controls() {
+      return inputApi.diagnostics();
+    },
+    get remoteState() {
+      return remote.state;
+    },
     get track() {
       return track;
     },
@@ -1649,6 +1995,8 @@ let sceneryClock = 0;
 let hudClock = 0;
 let mapClock = 0;
 let clapClock = 0;
+let controlsClock = 0;
+let telemetryClock = 0;
 let frameAvg = 16.7;
 let qualityClock = 0;
 
@@ -1703,6 +2051,29 @@ function frame(nowMs) {
   if (mapClock >= 1 / 20) {
     drawMinimap();
     mapClock = 0;
+  }
+
+  // The controls panel and phone telemetry only need a handful of updates per
+  // second; the phone link throttles itself to 10 Hz as a second guard.
+  controlsClock += dt;
+  if (controlsClock >= 1 / 10) {
+    controlsClock = 0;
+    if (!controlsUi.modal.hidden) updateControlsLive();
+  }
+  telemetryClock += dt;
+  if (telemetryClock >= 1 / 10) {
+    telemetryClock = 0;
+    const kmh = Math.round(carState.speed * 3.6);
+    remote.sendStatus({
+      speed: kmh,
+      gear: kmh < 1 ? 0 : gearInfo(kmh).gear,
+      lap,
+      lapTime: lapStart === null ? 0 : raceClock - lapStart,
+      running,
+      paused,
+      countdown,
+      surface: currentSurface,
+    });
   }
 
   const steerAngle =

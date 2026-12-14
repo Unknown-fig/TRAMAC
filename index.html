@@ -88,6 +88,7 @@
                 <output id="volume-value" for="volume">80</output>
               </label>
               <button id="mute-button" class="tool-button" type="button">SOUND ON</button>
+              <button id="controls-button" class="tool-button" type="button">CONTROLS</button>
               <button id="credits-button" class="tool-button" type="button">CREDITS</button>
             </div>
           </header>
@@ -332,6 +333,133 @@
               CC BY 4.0 and CC BY-NC-SA 4.0. This is a free, non-commercial project
               and is not affiliated with any manufacturer or racing series.
             </p>
+          </div>
+        </div>
+
+        <div id="controls-modal" class="controls-modal" hidden>
+          <div class="controls-card" role="dialog" aria-modal="true" aria-labelledby="controls-title">
+            <header class="controls-head">
+              <div>
+                <p class="eyebrow">INPUT</p>
+                <h2 id="controls-title">Controls</h2>
+              </div>
+              <button id="controls-close" class="tool-button" type="button">CLOSE</button>
+            </header>
+
+            <div class="controls-grid">
+              <section class="controls-block devices">
+                <header><span>DEVICES</span><em>01</em></header>
+                <div class="device-row">
+                  <span id="device-dot" class="device-dot"></span>
+                  <div>
+                    <b id="device-name">NO GAMEPAD</b>
+                    <small id="device-kind">Keyboard always active</small>
+                  </div>
+                </div>
+                <div class="device-meters">
+                  <div class="device-meter">
+                    <span>STEER</span>
+                    <i><b id="meter-steer"></b></i>
+                    <em id="value-steer">0.00</em>
+                  </div>
+                  <div class="device-meter">
+                    <span>THROTTLE</span>
+                    <i><b id="meter-throttle"></b></i>
+                    <em id="value-throttle">0%</em>
+                  </div>
+                  <div class="device-meter">
+                    <span>BRAKE</span>
+                    <i><b id="meter-brake"></b></i>
+                    <em id="value-brake">0%</em>
+                  </div>
+                </div>
+                <p class="panel-hint">
+                  Keyboard, gamepad and phone input can be mixed. The strongest
+                  steering input and the highest pedal input win.
+                </p>
+              </section>
+
+              <section class="controls-block">
+                <header><span>GAMEPAD &amp; WHEEL</span><em>02</em></header>
+                <div class="mapping-grid">
+                  <label class="mapping-field wide" for="pad-select">
+                    <span>ACTIVE DEVICE</span>
+                    <select id="pad-select"></select>
+                  </label>
+                  <label class="mapping-field" for="steer-axis">
+                    <span>STEERING</span>
+                    <select id="steer-axis"></select>
+                  </label>
+                  <label class="mapping-field" for="throttle-axis">
+                    <span>THROTTLE</span>
+                    <select id="throttle-axis"></select>
+                  </label>
+                  <label class="mapping-field" for="brake-axis">
+                    <span>BRAKE</span>
+                    <select id="brake-axis"></select>
+                  </label>
+                  <label class="check-field"><input id="steer-invert" type="checkbox" /><span>INVERT STEER</span></label>
+                  <label class="check-field"><input id="throttle-invert" type="checkbox" /><span>INVERT THROTTLE</span></label>
+                  <label class="check-field"><input id="brake-invert" type="checkbox" /><span>INVERT BRAKE</span></label>
+                </div>
+
+                <div class="mapping-grid button-map">
+                  <label class="mapping-field" for="handbrake-button">
+                    <span>HANDBRAKE</span>
+                    <select id="handbrake-button"></select>
+                  </label>
+                  <label class="mapping-field" for="camera-button">
+                    <span>CAMERA</span>
+                    <select id="camera-button"></select>
+                  </label>
+                  <label class="mapping-field" for="pad-start-button">
+                    <span>START</span>
+                    <select id="pad-start-button"></select>
+                  </label>
+                  <label class="mapping-field" for="pad-pause-button">
+                    <span>PAUSE</span>
+                    <select id="pad-pause-button"></select>
+                  </label>
+                </div>
+
+                <div class="range-head controls-range-head">
+                  <label for="controls-deadzone">STICK DEADZONE</label>
+                  <output id="controls-deadzone-value" for="controls-deadzone">6%</output>
+                </div>
+                <input id="controls-deadzone" class="range" type="range" min="0" max="30" step="1" value="6" />
+
+                <div class="controls-actions">
+                  <button id="controls-recalibrate" class="ghost-button" type="button">RECALIBRATE PEDALS</button>
+                  <button id="controls-reset" class="ghost-button danger" type="button">RESET MAPPING</button>
+                </div>
+                <p id="controls-note" class="panel-note" hidden></p>
+              </section>
+
+              <section class="controls-block phone-block">
+                <header><span>PHONE CONTROLLER</span><em>03</em></header>
+                <p class="panel-hint">
+                  Use a phone as a wireless wheel and pedal set. Both devices must
+                  be on the same Wi-Fi network.
+                </p>
+                <button id="phone-connect" class="start-button phone-start" type="button">
+                  <span>CONNECT PHONE</span>
+                </button>
+
+                <div id="phone-pairing" hidden>
+                  <div class="phone-code-row">
+                    <div><span>ROOM</span><b id="phone-room">----</b></div>
+                    <div class="phone-status"><i id="phone-dot"></i><span id="phone-status">WAITING</span></div>
+                  </div>
+                  <div id="phone-qr" class="phone-qr"></div>
+                  <p id="phone-url" class="phone-url"></p>
+                  <div class="controls-actions">
+                    <button id="phone-copy" class="ghost-button" type="button">COPY LINK</button>
+                    <button id="phone-disconnect" class="ghost-button danger" type="button">DISCONNECT</button>
+                  </div>
+                </div>
+                <p id="phone-hint" class="panel-hint"></p>
+              </section>
+            </div>
           </div>
         </div>
       </div>
