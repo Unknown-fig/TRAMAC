@@ -669,6 +669,7 @@ function placeMenuCamera() {
   lookTarget.set(s.x, s.y + 0.62, s.z);
   camera.fov = 34;
   camera.updateProjectionMatrix();
+  carModel.setDriverHidden(false);
   camera.lookAt(lookTarget);
 }
 
@@ -717,7 +718,7 @@ function placeCamera() {
     cameraMode === "chase"
       ? 52
       : cameraMode === "cockpit"
-        ? cockpit.fov + 10
+        ? cockpit.fov + 4
         : bumper.fov + 8;
   camera.updateProjectionMatrix();
   carModel.setDriverHidden(cameraMode === "cockpit");
