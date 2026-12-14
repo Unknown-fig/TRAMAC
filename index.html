@@ -305,21 +305,24 @@
           <footer class="garage-bottom">
             <div class="circuit-pick">
               <span class="field-label">CIRCUIT</span>
-              <div class="circuit-copy">
-                <strong id="circuit-name">Tarmadrome Grand Prix</strong>
-                <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
-              </div>
-              <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
-              <div class="mode-strip">
-                <span class="field-label">MODE</span>
-                <div id="mode-toggle" class="layout-toggle mode-toggle" role="group" aria-label="Game mode">
-                  <button type="button" data-mode="hotlap" class="active" aria-pressed="true">HOTLAP</button>
-                  <button type="button" data-mode="race" aria-pressed="false">RACE</button>
+              <div class="circuit-main">
+                <div class="circuit-copy">
+                  <strong id="circuit-name">Tarmadrome Grand Prix</strong>
+                  <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
                 </div>
-                <button id="challenges-button" class="tool-button challenge-launch" type="button">
-                  CHALLENGES
-                </button>
+                <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
               </div>
+            </div>
+
+            <div class="mode-strip">
+              <span class="field-label">MODE</span>
+              <div id="mode-toggle" class="layout-toggle mode-toggle" role="group" aria-label="Game mode">
+                <button type="button" data-mode="hotlap" class="active" aria-pressed="true">HOTLAP</button>
+                <button type="button" data-mode="race" aria-pressed="false">RACE</button>
+              </div>
+              <button id="challenges-button" class="tool-button challenge-launch" type="button">
+                CHALLENGES
+              </button>
             </div>
 
             <div class="bottom-legal">

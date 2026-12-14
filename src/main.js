@@ -668,6 +668,9 @@ function updateLaunchState() {
   } else {
     text = "SYSTEMS READY";
   }
+  launchState.classList.toggle("gold", medal === "gold");
+  launchState.classList.toggle("silver", medal === "silver");
+  launchState.classList.toggle("bronze", medal === "bronze");
   launchState.innerHTML = `<i></i>${text}`;
 }
 
