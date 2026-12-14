@@ -4,6 +4,7 @@ import {
   createTrack,
   LAYOUTS,
   DEFAULT_LAYOUT,
+  TRACK,
 } from "./track.js";
 import {
   createCarModel,
@@ -32,6 +33,32 @@ import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
 import { createRemoteControls } from "./remote.js";
 import { createEngineAudio } from "./audio.js";
+import { indexAtDistance, paceFor, pointAt, pointAtOffset } from "./track-math.js";
+import {
+  GHOST_RATE,
+  GHOST_MAX_SAMPLES,
+  decodeGhost,
+  deltaAtDistance,
+  encodeGhost,
+  formatDelta,
+  ghostStorageKey,
+  medalFor,
+  medalTargets,
+  nextMedalFor,
+  poseAtTime,
+} from "./lap-data.js";
+import {
+  challengeFor,
+  challengeFromSearch,
+  challengeStorageKey,
+  dailyChallenge,
+  shareUrlFor,
+  weeklyChallenge,
+} from "./challenge.js";
+import { createRivalField, PLAYER_GRID, PLAYER_GRID_SLOT, RIVAL_COUNT } from "./rivals.js";
+import { createRivalMesh } from "./rival-mesh.js";
+import { createReplayBuffer } from "./replay.js";
+import { drawResultCard, shareCanvas } from "./share-card.js";
 
 const FIXED_STEP = 1 / 120;
 const MAX_SPEED = 74;
@@ -46,6 +73,47 @@ const pauseView = $("pause-view");
 const startButton = $("start-button");
 const resumeButton = $("resume-button");
 const quitButton = $("quit-button");
+const lapTotalEl = $("lap-total");
+const positionEl = $("position");
+const modeBadge = $("mode-badge");
+const deltaLabel = $("delta-label");
+const medalsEl = $("medals");
+const startLabel = $("start-label");
+const launchState = $("launch-state");
+const modeToggle = $("mode-toggle");
+const challengeButton = $("challenges-button");
+const challengeModal = $("challenge-modal");
+const challengeGrid = $("challenge-grid");
+const challengeClose = $("challenge-close");
+const pauseReplay = $("pause-replay");
+const pausePhoto = $("pause-photo");
+const resultsEl = $("results");
+const resultsEyebrow = $("results-eyebrow");
+const resultsTitle = $("results-title");
+const resultsSubtitle = $("results-subtitle");
+const resultsStats = $("results-stats");
+const resultsList = $("results-list");
+const resultsAgain = $("results-again");
+const resultsGarage = $("results-garage");
+const resultsShareRow = $("results-share-row");
+const resultsCardButton = $("results-card-button");
+const resultsCopyButton = $("results-copy-button");
+const replayUi = $("replay-ui");
+const replayPlay = $("replay-play");
+const replayScrub = $("replay-scrub");
+const replayTime = $("replay-time");
+const replayCamera = $("replay-camera");
+const replayExit = $("replay-exit");
+const photoUi = $("photo-ui");
+const photoShot = $("photo-shot");
+const photoExit = $("photo-exit");
+const photoNote = $("photo-note");
+const shareModal = $("share-modal");
+const shareCanvasEl = $("share-canvas");
+const shareDownload = $("share-download");
+const shareNative = $("share-native");
+const shareClose = $("share-close");
+const shareNote = $("share-note");
 const speedEl = $("speed");
 const gearEl = $("gear");
 const lapEl = $("lap");
@@ -382,6 +450,125 @@ let impactShake = 0;
 let lastGear = 0;
 let handling = effectiveStats(carId, custom);
 
+// ------------------------------------------------------------ game modes
+// Hotlap is the default sandbox, race adds the AI field, and challenge is a
+// temporary fixed-setup time attack launched from the challenge sheet.
+const garagePools = { layouts: Object.keys(LAYOUTS), cars: CAR_ORDER };
+let garageMode = readStored("tarmac.mode", ["hotlap", "race"], "hotlap");
+let gameMode = garageMode;
+let raceTotalLaps = 3;
+let raceFinished = false;
+let activeChallenge = null;
+let challengeTune = null;
+let challengeReturn = null;
+let challengeBest = null;
+let sessionBestLap = null;
+let lastPosition = PLAYER_GRID_SLOT + 1;
+let rivalField = null;
+let requestedChallenge = null;
+let lastResults = null;
+let shareCardBlobUrl = null;
+
+// Ghost trace for the current lap, plus the stored ghost it is racing.
+let ghostData = null;
+let ghostSamples = [];
+let ghostSampleClock = 0;
+const ghostCar = createRivalMesh(0x62dcff, { ghost: true });
+ghostCar.group.visible = false;
+scene.add(ghostCar.group);
+
+// Session replay and photo mode both live off the pause menu.
+const replay = createReplayBuffer({ hz: 10, limit: 240 });
+let replayActive = false;
+let replayPlaying = false;
+let replayClock = 0;
+let replayCameraMode = "chase";
+let photoActive = false;
+let photoNoteTimer = 0;
+const photoOrbit = { yaw: 0.7, pitch: 0.26, distance: 12, target: new THREE.Vector3() };
+photoOrbit.target.set(carState.x, carY + 0.6, carState.z);
+
+// Medal thresholds are derived from the reference pace of each circuit. The
+// lightweight shape avoids building a full textured track just for the sheet.
+const shapeCache = new Map();
+const targetCache = new Map();
+
+function trackShape(layoutId) {
+  const cached = shapeCache.get(layoutId);
+  if (cached) return cached;
+  const layout = LAYOUTS[layoutId] ?? LAYOUTS[DEFAULT_LAYOUT];
+  const N = layout.segments;
+  const points = [];
+  const tangents = [];
+  for (let i = 0; i < N; i += 1) {
+    const t = i / N;
+    const a = t * Math.PI * 2;
+    const path = layout.pathAt
+      ? layout.pathAt(t)
+      : {
+          x: Math.cos(a) * layout.radiusAt(t),
+          z: Math.sin(a) * layout.radiusAt(t),
+        };
+    points.push({
+      x: path.x,
+      y: layout.elevationAt(t),
+      z: path.z,
+    });
+  }
+  for (let i = 0; i < N; i += 1) {
+    const prev = points[(i - 1 + N) % N];
+    const next = points[(i + 1) % N];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    tangents.push({ x: dx / len, z: dz / len });
+  }
+  const cum = new Float32Array(N + 1);
+  for (let i = 0; i < N; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % N];
+    cum[i + 1] = cum[i] + Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const shape = {
+    id: layout.id,
+    name: layout.name,
+    label: layout.label,
+    segments: N,
+    points,
+    tangents,
+    cum,
+    length: cum[N],
+    halfWidth: TRACK.halfWidth,
+  };
+  shapeCache.set(layoutId, shape);
+  return shape;
+}
+
+function targetsFor(layoutId) {
+  const cached = targetCache.get(layoutId);
+  if (cached) return cached;
+  const shape = trackShape(layoutId);
+  const pace = paceFor(shape);
+  const targets = medalTargets(pace.time);
+  targetCache.set(layoutId, targets);
+  return targets;
+}
+
+function currentTargets() {
+  return targetsFor(track.id);
+}
+
+function playerRaceDistance() {
+  return (lap - 1) * track.length + Math.max(0, Math.min(progress, track.length));
+}
+
+function modeLabel() {
+  if (gameMode === "race") return "RACE";
+  if (gameMode === "challenge") return activeChallenge?.short ?? "CHALLENGE";
+  return "PRACTICE";
+}
+
+
 // Approximate the car as four corner probes. The wall limit leaves a small
 // body margin, so a corner can visually touch the barrier without clipping it.
 const CAR_HALF_WIDTH = 1.0;
@@ -427,11 +614,860 @@ function formatTime(seconds) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
+// --------------------------------------------------------- medals and ghosts
+
+const MEDAL_ORDER = { bronze: 1, silver: 2, gold: 3 };
+const medalRows = medalsEl ? Array.from(medalsEl.querySelectorAll("[data-medal]")) : [];
+
+function readMedal(layoutId) {
+  try {
+    const value = window.localStorage.getItem(`tarmac.medals.${layoutId}`);
+    return MEDAL_ORDER[value] ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveMedal(layoutId, medal) {
+  if (!medal) return;
+  try {
+    const current = readMedal(layoutId);
+    if (current && MEDAL_ORDER[current] >= MEDAL_ORDER[medal]) return;
+    window.localStorage.setItem(`tarmac.medals.${layoutId}`, medal);
+  } catch {
+    /* storage unavailable: the lap still counts for this session */
+  }
+}
+
+function updateMedalHud() {
+  const targets = currentTargets();
+  const earned = bestLap ? medalFor(bestLap, targets) : null;
+  for (const row of medalRows) {
+    const key = row.dataset.medal;
+    const time = targets?.[key];
+    const output = row.querySelector("b");
+    if (output) output.textContent = time ? formatTime(time) : "--:--.---";
+    row.classList.toggle("earned", earned === key);
+    row.classList.toggle(
+      "passed",
+      Boolean(earned) && MEDAL_ORDER[key] < MEDAL_ORDER[earned]
+    );
+  }
+}
+
+function updateLaunchState() {
+  if (!launchState) return;
+  const targets = currentTargets();
+  const medal = bestLap ? medalFor(bestLap, targets) : null;
+  const next = nextMedalFor(bestLap, targets);
+  let text;
+  if (bestLap !== null) {
+    text = `BEST ${formatTime(bestLap)}${medal ? ` · ${medal.toUpperCase()}` : ""}`;
+  } else if (next) {
+    text = `${next.toUpperCase()} TARGET ${formatTime(targets[next])}`;
+  } else {
+    text = "SYSTEMS READY";
+  }
+  launchState.innerHTML = `<i></i>${text}`;
+}
+
+function ghostScope() {
+  if (gameMode === "challenge" && activeChallenge) return `challenge.${activeChallenge.id}`;
+  return `hotlap.${track.id}`;
+}
+
+function refreshGhost() {
+  ghostData = null;
+  ghostSamples = [];
+  ghostSampleClock = 0;
+  ghostCar.group.visible = false;
+  if (gameMode === "race") return;
+  try {
+    const key = ghostStorageKey(ghostScope(), carModel.id);
+    ghostData = decodeGhost(window.localStorage.getItem(key));
+  } catch {
+    ghostData = null;
+  }
+}
+
+function finishGhostLap(lapTime) {
+  if (gameMode === "race") {
+    ghostSamples = [];
+    ghostSampleClock = 0;
+    return;
+  }
+  if (lapStart !== null && ghostSamples.length > 4) {
+    ghostSamples.push([lapTime, track.length, carState.x, carState.z, carState.heading]);
+  }
+  const valid = ghostSamples.length > 24;
+  if (valid && (!ghostData || lapTime < ghostData.time)) {
+    const payload = {
+      time: lapTime,
+      carId: carModel.id,
+      layoutId: track.id,
+      samples: ghostSamples,
+    };
+    try {
+      window.localStorage.setItem(
+        ghostStorageKey(ghostScope(), carModel.id),
+        encodeGhost(payload)
+      );
+      ghostData = {
+        time: lapTime,
+        carId: carModel.id,
+        layoutId: track.id,
+        samples: ghostSamples.map((sample) => sample.slice()),
+      };
+    } catch {
+      // A full or unavailable storage must not break the lap.
+    }
+  }
+  ghostSamples = [];
+  ghostSampleClock = 0;
+}
+
+function recordGhostSample(dt) {
+  if (!running || paused || countdown > 0 || raceFinished) return;
+  if (gameMode === "race" || lapStart === null) return;
+  if (ghostSamples.length >= GHOST_MAX_SAMPLES) return;
+  ghostSampleClock += dt;
+  const step = 1 / GHOST_RATE;
+  if (ghostSampleClock < step) return;
+  ghostSampleClock -= step;
+  ghostSamples.push([
+    raceClock - lapStart,
+    Math.min(progress, track.length),
+    carState.x,
+    carState.z,
+    carState.heading,
+  ]);
+}
+
+function updateGhostVisual(now) {
+  if (
+    !ghostData ||
+    gameMode === "race" ||
+    !running ||
+    paused ||
+    countdown > 0 ||
+    raceFinished ||
+    replayActive ||
+    photoActive ||
+    lapStart === null
+  ) {
+    ghostCar.group.visible = false;
+    return;
+  }
+  const pose = poseAtTime(ghostData.samples, raceClock - lapStart);
+  if (!pose) {
+    ghostCar.group.visible = false;
+    return;
+  }
+  const road = pointAt(track, pose.d);
+  ghostCar.group.visible = true;
+  ghostCar.group.position.set(pose.x, road.y + 0.02, pose.z);
+  ghostCar.group.rotation.set(0, pose.heading, 0);
+  ghostCar.setOpacity(0.26 + Math.sin(now * 2.4) * 0.04);
+}
+
+function liveGhostDelta() {
+  if (!ghostData || lapStart === null || gameMode === "race") return null;
+  const distance = Math.min(progress, track.length);
+  if (distance < 3) return null;
+  return deltaAtDistance(ghostData.samples, distance, raceClock - lapStart);
+}
+
+// ------------------------------------------------------------- challenges
+let challengePool = [];
+
+function challengeLayoutName(challenge) {
+  return LAYOUTS[challenge.layoutId]?.label ?? challenge.layoutId;
+}
+
+function challengeCarName(challenge) {
+  return CARS[challenge.carId]?.name ?? challenge.carId;
+}
+
+function loadChallengeBest(id) {
+  try {
+    const value = Number(window.localStorage.getItem(challengeStorageKey(id)));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveChallengeBest(id, time) {
+  try {
+    const current = loadChallengeBest(id);
+    if (current !== null && current <= time) return;
+    window.localStorage.setItem(challengeStorageKey(id), String(time));
+  } catch {
+    /* ignore quota errors */
+  }
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function challengeTile(challenge) {
+  const targets = targetsFor(challenge.layoutId);
+  const best = loadChallengeBest(challenge.id);
+  const medal = best ? medalFor(best, targets) : null;
+  const tile = element("article", `challenge-tile ${challenge.kind}`);
+
+  const head = element("header", "challenge-head");
+  head.append(
+    element("span", "challenge-kind", challenge.kind),
+    element("em", "", challenge.dateLabel)
+  );
+
+  const title = element("h3", "", challengeLayoutName(challenge));
+  const meta = element(
+    "p",
+    "challenge-meta",
+    `${challengeCarName(challenge)} · ${challenge.laps} LAPS · FIXED SETUP`
+  );
+  const tune = element("p", "challenge-tune", challenge.tuneLabel);
+
+  const tiers = element("div", "challenge-targets");
+  for (const key of ["gold", "silver", "bronze"]) {
+    const chip = element("span", `tier ${key}`);
+    chip.append(
+      element("em", "", key.toUpperCase()),
+      element("b", "", targets ? formatTime(targets[key]) : "--:--.---")
+    );
+    tiers.append(chip);
+  }
+
+  const record = element("div", "challenge-record");
+  record.append(
+    element("span", "", "YOUR BEST"),
+    element("b", "", best ? formatTime(best) : "--:--.---"),
+    element("em", medal ? `medal ${medal}` : "medal", medal ? medal.toUpperCase() : "NO MEDAL")
+  );
+
+  const actions = element("div", "challenge-actions");
+  const start = element("button", "start-button challenge-start");
+  start.type = "button";
+  start.dataset.challenge = challenge.id;
+  start.append(element("span", "", "START CHALLENGE"));
+  const link = element("button", "ghost-button", "COPY LINK");
+  link.type = "button";
+  link.dataset.challengeLink = challenge.id;
+  actions.append(start, link);
+
+  tile.append(head, title, meta, tune, tiers, record, actions);
+  return tile;
+}
+
+function renderChallenges() {
+  challengeGrid.innerHTML = "";
+  for (const challenge of challengePool) challengeGrid.append(challengeTile(challenge));
+}
+
+function openChallenges(requested = null) {
+  challengePool = [];
+  const seen = new Set();
+  const candidates = [
+    requested,
+    dailyChallenge(garagePools),
+    weeklyChallenge(garagePools),
+  ];
+  for (const challenge of candidates) {
+    if (!challenge || seen.has(challenge.id)) continue;
+    seen.add(challenge.id);
+    challengePool.push(challenge);
+  }
+  renderChallenges();
+  challengeModal.hidden = false;
+}
+
+function closeChallenges() {
+  challengeModal.hidden = true;
+}
+
+function copyChallengeLink(challenge) {
+  const url = shareUrlFor(window.location, challenge);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  copy().then((ok) => {
+    if (!ok) window.prompt("Copy this challenge link", url);
+    else if (challengeModal && !challengeModal.hidden) {
+      // A small inline confirmation without adding another element.
+      const link = challengeGrid.querySelector(
+        `[data-challenge-link="${challenge.id}"]`
+      );
+      if (link) {
+        link.textContent = "LINK COPIED";
+        setTimeout(() => {
+          link.textContent = "COPY LINK";
+        }, 1800);
+      }
+    }
+  });
+}
+
+function startChallenge(challenge) {
+  if (!challenge) return;
+  if (activeChallenge) returnFromChallenge();
+  challengeReturn = { carId: carModel.id, layoutId: track.id };
+  activeChallenge = challenge;
+  challengeTune = { ...challenge.tune };
+  challengeBest = loadChallengeBest(challenge.id);
+  gameMode = "challenge";
+  raceTotalLaps = challenge.laps;
+  closeChallenges();
+  if (track.id !== challenge.layoutId) selectLayout(challenge.layoutId);
+  if (carModel.id !== challenge.carId) selectCar(challenge.carId);
+  refreshGhost();
+  updateModeUi();
+  startEngine();
+}
+
+function returnFromChallenge() {
+  if (gameMode !== "challenge") return;
+  const back = challengeReturn;
+  activeChallenge = null;
+  challengeTune = null;
+  challengeBest = null;
+  challengeReturn = null;
+  gameMode = garageMode;
+  if (back) {
+    if (track.id !== back.layoutId) selectLayout(back.layoutId);
+    if (carModel.id !== back.carId) selectCar(back.carId);
+  }
+  refreshGhost();
+  updateMedalHud();
+  updateModeUi();
+}
+
+// ---------------------------------------------------------------- modes UI
+
+function updateModeUi() {
+  if (modeBadge) {
+    modeBadge.textContent = modeLabel();
+    modeBadge.className = `badge ${gameMode}`;
+  }
+  if (lapTotalEl) {
+    lapTotalEl.hidden = gameMode === "hotlap";
+    lapTotalEl.textContent = `/ ${raceTotalLaps}`;
+  }
+  if (positionEl) positionEl.hidden = gameMode !== "race";
+  if (startLabel) {
+    startLabel.textContent =
+      gameMode === "race"
+        ? "START RACE"
+        : gameMode === "challenge"
+          ? "START CHALLENGE"
+          : "START ENGINE";
+  }
+  if (modeToggle) {
+    for (const button of modeToggle.querySelectorAll("[data-mode]")) {
+      const active = button.dataset.mode === garageMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = gameMode === "challenge";
+    }
+  }
+  updateLaunchState();
+}
+
+// --------------------------------------------------------------- AI field
+
+function ensureRivals() {
+  if (rivalField && rivalField.trackId !== track.id) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+  if (!rivalField) {
+    rivalField = createRivalField({
+      scene,
+      track,
+      pace: paceFor(track),
+      laps: 3,
+    });
+    rivalField.trackId = track.id;
+  }
+  return rivalField;
+}
+
+function placeOnGrid() {
+  const point = pointAtOffset(track, PLAYER_GRID.offset, PLAYER_GRID.lane);
+  carState.x = point.x;
+  carState.z = point.z;
+  carState.heading = point.heading;
+  carState.vx = 0;
+  carState.vz = 0;
+  carState.speed = 0;
+  carState.vF = 0;
+  carState.vR = 0;
+  carState.steer = 0;
+  carState.wheelSpin = 0;
+  carY = point.y;
+  carPitch = 0;
+  carModel.group.position.set(point.x, point.y, point.z);
+  carModel.group.rotation.set(0, point.heading, 0);
+  carModel.setSteer(0);
+  carModel.spin(0);
+  lastHit = track.nearest(point.x, point.z);
+  lastIndex = indexAtDistance(track, PLAYER_GRID.offset);
+  progress = 0;
+  lap = 1;
+  lapStart = null;
+  lastLap = null;
+  lastDelta = null;
+  raceClock = 0;
+  lastPosition = PLAYER_GRID_SLOT + 1;
+  placeCamera();
+}
+
+// ---------------------------------------------------------------- results
+
+function hideResults() {
+  resultsEl.hidden = true;
+  lastResults = null;
+}
+
+function renderResultStats(rows) {
+  resultsStats.innerHTML = "";
+  for (const [label, value] of rows) {
+    const item = element("div", "result-stat");
+    item.append(element("span", "", label), element("b", "", value));
+    resultsStats.append(item);
+  }
+}
+
+function renderResultList(board) {
+  resultsList.innerHTML = "";
+  resultsList.hidden = false;
+  const leader = board[0]?.time ?? 0;
+  for (const entry of board) {
+    const row = element("li", entry.player ? "result-row player" : "result-row");
+    row.append(element("span", "result-pos", `P${entry.position}`));
+    const dot = element("i", "result-dot");
+    dot.style.background = `#${(entry.color ?? 0x888888).toString(16).padStart(6, "0")}`;
+    const name = element("span", "result-name");
+    name.append(
+      element("b", "", entry.player ? "YOU" : entry.name),
+      element("em", "", entry.player ? "TARMAC" : entry.team)
+    );
+    row.append(dot, name);
+    let time;
+    if (entry.position === 1) time = formatTime(entry.time);
+    else {
+      const gap = entry.time - leader;
+      time = gap < 60 ? `+${gap.toFixed(3)}` : `+${formatTime(gap)}`;
+    }
+    row.append(element("span", "result-time", time));
+    resultsList.append(row);
+  }
+}
+
+function finishRace() {
+  if (raceFinished) return;
+  raceFinished = true;
+  paused = true;
+  countdown = 0;
+  goTimer = 0;
+  startLightsEl.classList.remove("active", "go");
+  for (const dot of startLightDots) dot.classList.remove("on", "go");
+  track.setStartLights(0);
+  ghostCar.group.visible = false;
+  pauseView.hidden = true;
+  menuView.hidden = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing", "photo", "replay");
+
+  const best = sessionBestLap ?? bestLap;
+  const targets = currentTargets();
+  const medal = best ? medalFor(best, targets) : null;
+  const board = rivalField
+    ? rivalField.results(raceClock, raceClock, raceTotalLaps * track.length)
+    : [];
+  const me = board.find((entry) => entry.player);
+  lastPosition = me?.position ?? 1;
+  lastResults = {
+    kind: "race",
+    board,
+    position: lastPosition,
+    best,
+    medal,
+    time: raceClock,
+  };
+
+  resultsEyebrow.textContent = "RACE COMPLETE";
+  resultsTitle.textContent = `P${lastPosition}`;
+  resultsSubtitle.textContent = `${raceTotalLaps} LAPS · ${track.label.toUpperCase()}`;
+  resultsList.hidden = false;
+  renderResultStats([
+    ["YOUR TIME", formatTime(raceClock)],
+    ["BEST LAP", best ? formatTime(best) : "--:--.---"],
+    ["FIELD", `${RIVAL_COUNT + 1} CARS`],
+    ["MEDAL", medal ? medal.toUpperCase() : "—"],
+  ]);
+  renderResultList(board);
+  const againLabel = resultsAgain.querySelector("span");
+  if (againLabel) againLabel.textContent = "RACE AGAIN";
+  resultsShareRow.hidden = false;
+  shareLastResult();
+  resultsEl.hidden = false;
+  audio.cheer(lastPosition === 1 ? 1 : 0.5);
+  remote.sendEvent("finish", { position: lastPosition, mode: "race" });
+}
+
+function finishChallenge() {
+  if (raceFinished) return;
+  raceFinished = true;
+  paused = true;
+  countdown = 0;
+  goTimer = 0;
+  startLightsEl.classList.remove("active", "go");
+  for (const dot of startLightDots) dot.classList.remove("on", "go");
+  track.setStartLights(0);
+  ghostCar.group.visible = false;
+  pauseView.hidden = true;
+  menuView.hidden = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing", "photo", "replay");
+
+  const best = sessionBestLap ?? challengeBest ?? bestLap;
+  const targets = currentTargets();
+  const medal = best ? medalFor(best, targets) : null;
+  if (best) {
+    saveChallengeBest(activeChallenge.id, best);
+    saveMedal(track.id, medal);
+    challengeBest = loadChallengeBest(activeChallenge.id);
+  }
+  lastResults = {
+    kind: "challenge",
+    challenge: activeChallenge,
+    best,
+    medal,
+    targets,
+  };
+
+  resultsEyebrow.textContent = activeChallenge?.title ?? "CHALLENGE COMPLETE";
+  resultsTitle.textContent = best ? formatTime(best) : "--:--.---";
+  resultsSubtitle.textContent = `${track.label.toUpperCase()} · ${challengeCarName(
+    activeChallenge ?? { carId: carModel.id }
+  )}`;
+  resultsList.hidden = true;
+  renderResultStats([
+    ["BEST LAP", best ? formatTime(best) : "--:--.---"],
+    ["MEDAL", medal ? medal.toUpperCase() : "NO MEDAL"],
+    ["GOLD TARGET", targets ? formatTime(targets.gold) : "--:--.---"],
+    ["GAP", best && targets ? formatDelta(best - targets.gold) : "—"],
+  ]);
+  const againLabel = resultsAgain.querySelector("span");
+  if (againLabel) againLabel.textContent = "RUN AGAIN";
+  resultsShareRow.hidden = false;
+  shareLastResult();
+  resultsEl.hidden = false;
+  audio.cheer(medal ? 1 : 0.4);
+  remote.sendEvent("finish", { mode: "challenge", medal: medal ?? "none" });
+}
+
+function finishSession() {
+  if (gameMode === "challenge") finishChallenge();
+  else if (gameMode === "race") finishRace();
+}
+
+// ------------------------------------------------------------ share card
+
+function resultCardData() {
+  const targets = currentTargets();
+  const best = lastResults?.best ?? sessionBestLap ?? bestLap;
+  const medal = lastResults?.medal ?? (best ? medalFor(best, targets) : null);
+  if (lastResults?.kind === "challenge") {
+    const challenge = lastResults.challenge;
+    return {
+      eyebrow: `${challenge.title} · ${challenge.dateLabel}`,
+      headline: best ? formatTime(best) : "--:--.---",
+      subline: `${challengeLayoutName(challenge)} · ${challengeCarName(challenge)}`,
+      tune: challenge.tuneLabel,
+      result: medal
+        ? `${medal.toUpperCase()} · ${formatDelta(best - targets.gold)} TO GOLD`
+        : "NO MEDAL",
+      medal,
+      footer: `TARMAC · BROWSER RACING · ${challenge.key}`,
+    };
+  }
+  return {
+    eyebrow: `RACE RESULT · ${raceTotalLaps} LAPS`,
+    headline: `P${lastResults?.position ?? lastPosition}`,
+    subline: `${track.label} · ${CARS[carModel.id]?.name ?? carModel.id}`,
+    tune: currentTargets() ? "GARAGE TUNE" : "GARAGE TUNE",
+    result: best ? `BEST LAP ${formatTime(best)}` : "RACE COMPLETE",
+    medal,
+    footer: `TARMAC · BROWSER RACING · ${track.name}`,
+  };
+}
+
+function shareLastResult() {
+  if (!lastResults) {
+    resultsShareRow.hidden = true;
+    return;
+  }
+  drawResultCard(shareCanvasEl, resultCardData());
+}
+
+function openShareCard() {
+  if (!lastResults) return;
+  shareLastResult();
+  shareNote.textContent = "";
+  shareModal.hidden = false;
+}
+
+function closeShareCard() {
+  shareModal.hidden = true;
+  if (shareCardBlobUrl) {
+    URL.revokeObjectURL(shareCardBlobUrl);
+    shareCardBlobUrl = null;
+  }
+}
+
+function cardFilename() {
+  const scope =
+    lastResults?.kind === "challenge" && lastResults.challenge
+      ? lastResults.challenge.id
+      : "race";
+  return `tarmac-${scope}.png`.replace(/[^a-z0-9.-]+/gi, "-");
+}
+
+function cardShareText() {
+  if (lastResults?.kind === "challenge" && lastResults.challenge) {
+    return `TARMAC ${lastResults.challenge.title.toLowerCase()} · ${lastResults.challenge.dateLabel}`;
+  }
+  return "TARMAC race result";
+}
+
+// ------------------------------------------------------------ replay / photo
+
+const REPLAY_CAMERAS = ["chase", "tv"];
+
+function toggleReplayPlayback() {
+  if (!replayActive || replay.empty) return;
+  replayPlaying = !replayPlaying;
+  if (replayPlaying && replayClock >= replay.duration - 0.02) replayClock = 0;
+  if (replayPlay) replayPlay.textContent = replayPlaying ? "PAUSE" : "PLAY";
+}
+
+function cycleReplayCamera() {
+  if (!replayActive) return;
+  const next = (REPLAY_CAMERAS.indexOf(replayCameraMode) + 1) % REPLAY_CAMERAS.length;
+  replayCameraMode = REPLAY_CAMERAS[next];
+  if (replayCamera) replayCamera.textContent = replayCameraMode.toUpperCase();
+  updateReplay(0);
+}
+
+function seekReplay(value) {
+  if (!replayActive) return;
+  replayClock = Math.max(0, Math.min(Number(value) || 0, replay.duration));
+  updateReplay(0);
+}
+
+function openReplay() {
+  if (!running || replay.empty) return;
+  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden) return;
+  closePhoto();
+  replayActive = true;
+  replayPlaying = true;
+  replayClock = 0;
+  replayCameraMode = "chase";
+  paused = true;
+  pauseView.hidden = true;
+  menuView.hidden = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing", "photo");
+  document.body.classList.add("replay");
+  replayUi.hidden = false;
+  if (replayScrub) {
+    replayScrub.max = replay.duration.toFixed(2);
+    replayScrub.value = "0";
+  }
+  if (replayPlay) replayPlay.textContent = "PAUSE";
+  if (replayCamera) replayCamera.textContent = "CHASE";
+  ghostCar.group.visible = false;
+  updateReplay(0);
+}
+
+function closeReplay() {
+  if (!replayActive) return;
+  replayActive = false;
+  replayPlaying = false;
+  if (replayUi) replayUi.hidden = true;
+  document.body.classList.remove("replay");
+}
+
+function exitReplay() {
+  const wasRunning = running;
+  closeReplay();
+  if (!wasRunning) return;
+  paused = true;
+  carModel.setDriverHidden(cameraMode === "cockpit");
+  showPause();
+}
+
+function updateReplay(dt) {
+  if (!replayActive) return;
+  if (replayPlaying && !replay.empty) {
+    replayClock = Math.min(replayClock + dt, replay.duration);
+    if (replayClock >= replay.duration - 1e-4) {
+      replayClock = replay.duration;
+      replayPlaying = false;
+      if (replayPlay) replayPlay.textContent = "PLAY";
+    }
+  }
+  const pose = replay.poseAt(replayClock);
+  if (!pose) return;
+
+  carModel.group.position.set(pose.x, pose.y, pose.z);
+  carModel.group.rotation.set(-pose.pitch, pose.heading, 0);
+  carModel.setSteer(-pose.steer * 0.32);
+  carModel.spin((pose.speed * pose.t * 1.4) % (Math.PI * 2));
+  carModel.setDriverHidden(false);
+
+  const sin = Math.sin(pose.heading);
+  const cos = Math.cos(pose.heading);
+  const speedFactor = Math.min(pose.speed / MAX_SPEED, 1) ** 2;
+  if (replayCameraMode === "tv") {
+    const side = 14 + speedFactor * 5;
+    const height = 5.4 + speedFactor * 1.4;
+    camPos.set(
+      pose.x - sin * 8 + cos * side,
+      pose.y + height,
+      pose.z - cos * 8 - sin * side
+    );
+  } else {
+    const back = 8.4 + speedFactor * 4.4;
+    camPos.set(
+      pose.x - sin * back,
+      pose.y + 3.1 + speedFactor * 1.2,
+      pose.z - cos * back
+    );
+  }
+  const blend = dt > 0 ? 1 - Math.exp(-6 * dt) : 1;
+  camera.position.lerp(camPos, blend);
+  lookTarget.set(pose.x + sin * 7, pose.y + 1, pose.z + cos * 7);
+  camera.lookAt(lookTarget);
+  const targetFov = replayCameraMode === "tv" ? 34 : 46 + speedFactor * 14;
+  camera.fov += (targetFov - camera.fov) * blend;
+  camera.updateProjectionMatrix();
+
+  if (replayScrub) replayScrub.value = String(replayClock);
+  if (replayTime) {
+    replayTime.textContent = `${replayClock.toFixed(1)} / ${replay.duration.toFixed(1)}`;
+  }
+}
+
+function updatePhotoCamera(dt, snap = false) {
+  if (!photoActive) return;
+  const focus = carModel.group.position;
+  photoOrbit.target.lerp(tmp.set(focus.x, focus.y + 0.55, focus.z), snap ? 1 : 0.2);
+  const cosPitch = Math.cos(photoOrbit.pitch);
+  camPos.set(
+    photoOrbit.target.x + Math.sin(photoOrbit.yaw) * cosPitch * photoOrbit.distance,
+    photoOrbit.target.y + Math.sin(photoOrbit.pitch) * photoOrbit.distance,
+    photoOrbit.target.z + Math.cos(photoOrbit.yaw) * cosPitch * photoOrbit.distance
+  );
+  camera.position.lerp(camPos, snap ? 1 : Math.min(1, dt * 10));
+  lookTarget.copy(photoOrbit.target);
+  camera.lookAt(lookTarget);
+  camera.fov += (36 - camera.fov) * (snap ? 1 : Math.min(1, dt * 8));
+  camera.updateProjectionMatrix();
+}
+
+function openPhoto() {
+  if (!running) return;
+  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden) return;
+  closeReplay();
+  photoActive = true;
+  paused = true;
+  pauseView.hidden = true;
+  menuView.hidden = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing", "replay");
+  document.body.classList.add("photo");
+  photoUi.hidden = false;
+  photoNoteTimer = 0;
+  if (photoNote) photoNote.textContent = "DRAG TO ORBIT · SCROLL TO ZOOM";
+  const focus = carModel.group.position;
+  photoOrbit.target.set(focus.x, focus.y + 0.55, focus.z);
+  photoOrbit.yaw = carState.heading + Math.PI * 0.78;
+  photoOrbit.pitch = 0.27;
+  photoOrbit.distance = 11;
+  updatePhotoCamera(0, true);
+}
+
+function closePhoto() {
+  if (!photoActive) return;
+  photoActive = false;
+  if (photoUi) photoUi.hidden = true;
+  document.body.classList.remove("photo");
+}
+
+function exitPhoto() {
+  const wasRunning = running;
+  closePhoto();
+  if (!wasRunning) return;
+  paused = true;
+  carModel.setDriverHidden(cameraMode === "cockpit");
+  showPause();
+}
+
+function capturePhoto() {
+  if (!photoActive) return;
+  updatePhotoCamera(0, true);
+  // Render and read back in the same task so the drawing buffer is still
+  // intact; the renderer is created without preserveDrawingBuffer.
+  renderer.render(scene, camera);
+  let url = "";
+  try {
+    url = renderer.domElement.toDataURL("image/png");
+  } catch {
+    url = "";
+  }
+  if (!url) {
+    if (photoNote) photoNote.textContent = "CAPTURE FAILED";
+    photoNoteTimer = 2;
+    return;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `tarmac-${track.id}-${stamp}.png`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  if (photoNote) photoNote.textContent = "PHOTO SAVED";
+  photoNoteTimer = 2.4;
+}
+
+function refreshPauseTools() {
+  if (pauseReplay) {
+    pauseReplay.disabled = replay.empty;
+    pauseReplay.title = replay.empty ? "Complete a lap to unlock the replay" : "";
+  }
+  if (pausePhoto) pausePhoto.disabled = false;
+}
+
 function showPause() {
   menuView.hidden = true;
   pauseView.hidden = false;
   overlay.classList.remove("hidden");
   document.body.classList.remove("racing");
+  refreshPauseTools();
 }
 
 function hideOverlay() {
@@ -455,11 +1491,21 @@ function quitToMenu() {
   pauseView.hidden = true;
   menuView.hidden = false;
   overlay.classList.remove("hidden");
-  document.body.classList.remove("racing");
+  document.body.classList.remove("racing", "photo", "replay");
+  hideResults();
+  closeShareCard();
+  closeReplay();
+  closePhoto();
+  ghostCar.group.visible = false;
+  rivalField?.setVisible(false);
+  sessionBestLap = null;
+  replay.reset();
+  if (gameMode === "challenge") returnFromChallenge();
   menuStage.visible = true;
   resetCar();
   placeMenuCamera();
   updateMenuInfo();
+  updateModeUi();
 }
 
 function carFixedPaint(car) {
@@ -616,6 +1662,7 @@ function updateMenuInfo() {
   updatePaintAvailability(car);
   syncCustomControls();
   updateStats();
+  updateLaunchState();
 }
 
 function disposeTrack(root) {
@@ -657,6 +1704,13 @@ function selectLayout(id) {
   resetCar();
   placeMenuCamera();
   updateMenuInfo();
+  if (rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+  refreshGhost();
+  updateMedalHud();
+  updateLaunchState();
 }
 
 function selectCar(id) {
@@ -682,6 +1736,9 @@ function selectCar(id) {
   resetCar();
   placeMenuCamera();
   updateMenuInfo();
+  refreshGhost();
+  updateMedalHud();
+  updateLaunchState();
 }
 
 function selectLivery(id) {
@@ -796,6 +1853,10 @@ function resetCar() {
   currentSurface = SURFACES.road;
   impactShake = 0;
   lastGear = 0;
+  raceFinished = false;
+  ghostSamples = [];
+  ghostSampleClock = 0;
+  ghostCar.group.visible = false;
   menuAngle = track.startHeading + 0.55;
   placeCamera();
 }
@@ -869,6 +1930,7 @@ function resolveWallCollision() {
 }
 
 function simulate(input) {
+  if (raceFinished) return;
   const before = track.nearest(carState.x, carState.z);
   const surface = surfaceAt(before);
 
@@ -902,14 +1964,23 @@ function simulate(input) {
     const previousBest = bestLap;
     lastLap = lapTime;
     lastDelta = previousBest === null ? null : lapTime - previousBest;
+    sessionBestLap =
+      sessionBestLap === null ? lapTime : Math.min(sessionBestLap, lapTime);
+    if (gameMode !== "race") finishGhostLap(lapTime);
     if (previousBest === null || lapTime < previousBest) {
       bestLap = lapTime;
       saveBest(bestLap);
     }
+    saveMedal(track.id, medalFor(lapTime, currentTargets()));
+    updateMedalHud();
     lap += 1;
     lapStart = raceClock;
     progress -= track.length;
     remote.sendEvent("lap", { lap, time: Number(lapTime.toFixed(3)) });
+    if (gameMode !== "hotlap" && lap > raceTotalLaps) {
+      finishSession();
+      return;
+    }
   }
 }
 
@@ -1068,17 +2139,31 @@ function updateHud(input) {
         : "TRACK";
   surfaceEl.className = `surface ${surfaceClass}`;
 
-  lapEl.textContent = String(lap);
+  lapEl.textContent = String(
+    gameMode === "hotlap" ? lap : Math.min(lap, raceTotalLaps)
+  );
   const lapTime = lapStart === null ? 0 : raceClock - lapStart;
   lapTimeEl.textContent = formatTime(lapTime);
   bestEl.textContent = bestLap === null ? "--:--.---" : formatTime(bestLap);
   lastEl.textContent = lastLap === null ? "--:--.---" : formatTime(lastLap);
-  if (lastDelta === null) {
+
+  const live = liveGhostDelta();
+  const deltaValue = live !== null ? live : lastDelta;
+  if (deltaLabel) deltaLabel.textContent = live !== null ? "LIVE" : "DELTA";
+  if (deltaValue === null) {
     deltaEl.textContent = "--.---";
     deltaEl.className = "";
   } else {
-    deltaEl.textContent = `${lastDelta >= 0 ? "+" : "-"}${Math.abs(lastDelta).toFixed(3)}`;
-    deltaEl.className = lastDelta < 0 ? "good" : "bad";
+    deltaEl.textContent = formatDelta(deltaValue);
+    deltaEl.className = deltaValue < 0 ? "good" : "bad";
+  }
+
+  if (gameMode === "race" && positionEl) {
+    const position = rivalField
+      ? rivalField.positionOf(playerRaceDistance())
+      : PLAYER_GRID_SLOT + 1;
+    lastPosition = position;
+    positionEl.textContent = `P${position} / ${RIVAL_COUNT + 1}`;
   }
 }
 
@@ -1086,7 +2171,27 @@ function startEngine() {
   audio.start();
   audio.setVoice(CARS[carModel.id]?.audio ?? "v8");
   menuStage.visible = false;
+  raceFinished = false;
+  sessionBestLap = null;
+  hideResults();
+  closeShareCard();
+  closeReplay();
+  closePhoto();
+  replay.reset();
+  rivalField?.setVisible(false);
   resetCar();
+  refreshGhost();
+  handling = challengeTune
+    ? effectiveStats(carModel.id, { ...custom, tune: challengeTune })
+    : effectiveStats(carModel.id, custom);
+  if (gameMode === "race") {
+    ensureRivals();
+    rivalField.reset();
+    placeOnGrid();
+  } else if (gameMode === "challenge") {
+    raceTotalLaps = activeChallenge?.laps ?? 3;
+  }
+  updateModeUi();
   running = true;
   paused = false;
   countdown = COUNTDOWN_TIME;
@@ -1201,10 +2306,12 @@ function drawMinimap() {
   mapCtx.drawImage(mapBase, 0, 0);
   if (!mapTransform) return;
   const { toX, toY } = mapTransform;
-  const x = toX(carState.x);
-  const y = toY(carState.z);
-  const sin = Math.sin(carState.heading);
-  const cos = Math.cos(carState.heading);
+  const pose = replayActive ? carModel.group : null;
+  const x = toX(pose ? pose.position.x : carState.x);
+  const y = toY(pose ? pose.position.z : carState.z);
+  const heading = pose ? pose.rotation.y : carState.heading;
+  const sin = Math.sin(heading);
+  const cos = Math.cos(heading);
 
   mapCtx.save();
   mapCtx.translate(x, y);
@@ -1227,11 +2334,36 @@ function drawMinimap() {
 
 // ------------------------------------------------------------------- input
 function modalOpen() {
-  return !controlsUi.modal.hidden || !creditsModal.hidden;
+  return (
+    !controlsUi.modal.hidden ||
+    !creditsModal.hidden ||
+    !challengeModal.hidden ||
+    !shareModal.hidden ||
+    !resultsEl.hidden ||
+    replayActive ||
+    photoActive
+  );
 }
 
 function startOrResume() {
-  if (modalOpen()) return;
+  if (replayActive) {
+    toggleReplayPlayback();
+    return;
+  }
+  if (photoActive) return;
+  if (!controlsUi.modal.hidden || !creditsModal.hidden) return;
+  if (!challengeModal.hidden) {
+    closeChallenges();
+    return;
+  }
+  if (!shareModal.hidden) {
+    closeShareCard();
+    return;
+  }
+  if (!resultsEl.hidden) {
+    startEngine();
+    return;
+  }
   if (!running) {
     startEngine();
     return;
@@ -1244,8 +2376,24 @@ function startOrResume() {
 }
 
 function togglePause() {
-  if (modalOpen()) return;
-  if (!running) return;
+  if (replayActive) {
+    exitReplay();
+    return;
+  }
+  if (photoActive) {
+    exitPhoto();
+    return;
+  }
+  if (!shareModal.hidden) {
+    closeShareCard();
+    return;
+  }
+  if (!challengeModal.hidden) {
+    closeChallenges();
+    return;
+  }
+  if (!controlsUi.modal.hidden || !creditsModal.hidden) return;
+  if (!running || raceFinished) return;
   paused = !paused;
   if (paused) {
     showPause();
@@ -1276,16 +2424,39 @@ const inputApi = createInput({
   onStart: startOrResume,
   onPause: togglePause,
   onQuit() {
-    if (modalOpen()) return;
+    if (modalOpen() && !raceFinished) return;
     if (paused) quitToMenu();
   },
   onReset() {
-    if (modalOpen()) return;
+    if (modalOpen() && resultsEl.hidden) return;
     startEngine();
   },
   onCamera() {
+    if (photoActive) return;
+    if (replayActive) {
+      cycleReplayCamera();
+      return;
+    }
     if (modalOpen()) return;
     cycleCamera();
+  },
+  onReplay() {
+    if (photoActive) return;
+    if (replayActive) {
+      toggleReplayPlayback();
+      return;
+    }
+    if (!running || paused || !resultsEl.hidden) return;
+    openReplay();
+  },
+  onPhoto() {
+    if (replayActive) return;
+    if (photoActive) {
+      exitPhoto();
+      return;
+    }
+    if (!running || paused || !resultsEl.hidden) return;
+    openPhoto();
   },
   onMute() {
     if (modalOpen()) return;
@@ -1317,6 +2488,165 @@ resumeButton.addEventListener("click", () => {
   hideOverlay();
 });
 quitButton.addEventListener("click", quitToMenu);
+
+// ------------------------------------------------------------ retention UI
+
+function copyResultLink() {
+  const challenge = lastResults?.kind === "challenge" ? lastResults.challenge : null;
+  const url = challenge
+    ? shareUrlFor(window.location, challenge)
+    : `${window.location.origin}${window.location.pathname}`;
+  const done = () => {
+    const original = resultsCopyButton.textContent;
+    resultsCopyButton.textContent = "COPIED";
+    setTimeout(() => {
+      resultsCopyButton.textContent = original;
+    }, 1600);
+  };
+  navigator.clipboard
+    ?.writeText(url)
+    .then(done)
+    .catch(() => {
+      window.prompt("Copy this link", url);
+    });
+}
+
+function downloadShareCard() {
+  shareCanvasEl.toBlob((blob) => {
+    if (!blob) {
+      shareNote.textContent = "PNG EXPORT FAILED";
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = cardFilename();
+    document.body.append(link);
+    link.click();
+    link.remove();
+    shareNote.textContent = "PNG DOWNLOADED";
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, "image/png");
+}
+
+if (modeToggle) {
+  modeToggle.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-mode]");
+    if (!button || gameMode === "challenge") return;
+    garageMode = button.dataset.mode === "race" ? "race" : "hotlap";
+    gameMode = garageMode;
+    store("tarmac.mode", garageMode);
+    updateModeUi();
+  });
+}
+
+if (challengeButton) {
+  challengeButton.addEventListener("click", () => openChallenges());
+}
+if (challengeClose) challengeClose.addEventListener("click", closeChallenges);
+if (challengeModal) {
+  challengeModal.addEventListener("click", (event) => {
+    if (event.target === challengeModal) closeChallenges();
+  });
+}
+if (challengeGrid) {
+  challengeGrid.addEventListener("click", (event) => {
+    const start = event.target.closest("[data-challenge]");
+    if (start) {
+      const challenge = challengePool.find(
+        (entry) => entry.id === start.dataset.challenge
+      );
+      if (challenge) startChallenge(challenge);
+      return;
+    }
+    const link = event.target.closest("[data-challenge-link]");
+    if (link) {
+      const challenge = challengePool.find(
+        (entry) => entry.id === link.dataset.challengeLink
+      );
+      if (challenge) copyChallengeLink(challenge);
+    }
+  });
+}
+
+if (resultsAgain) resultsAgain.addEventListener("click", () => startEngine());
+if (resultsGarage) resultsGarage.addEventListener("click", quitToMenu);
+if (resultsCardButton) resultsCardButton.addEventListener("click", openShareCard);
+if (resultsCopyButton) resultsCopyButton.addEventListener("click", copyResultLink);
+
+if (pauseReplay) pauseReplay.addEventListener("click", openReplay);
+if (pausePhoto) pausePhoto.addEventListener("click", openPhoto);
+
+if (replayPlay) replayPlay.addEventListener("click", toggleReplayPlayback);
+if (replayExit) replayExit.addEventListener("click", exitReplay);
+if (replayCamera) replayCamera.addEventListener("click", cycleReplayCamera);
+if (replayScrub) {
+  replayScrub.addEventListener("input", () => {
+    seekReplay(replayScrub.value);
+  });
+}
+
+if (photoShot) photoShot.addEventListener("click", capturePhoto);
+if (photoExit) photoExit.addEventListener("click", exitPhoto);
+
+let photoDrag = null;
+renderer.domElement.addEventListener("pointerdown", (event) => {
+  if (!photoActive) return;
+  photoDrag = { x: event.clientX, y: event.clientY };
+  renderer.domElement.setPointerCapture?.(event.pointerId);
+});
+renderer.domElement.addEventListener("pointermove", (event) => {
+  if (!photoActive || !photoDrag) return;
+  const dx = event.clientX - photoDrag.x;
+  const dy = event.clientY - photoDrag.y;
+  photoDrag = { x: event.clientX, y: event.clientY };
+  photoOrbit.yaw -= dx * 0.006;
+  photoOrbit.pitch = Math.max(-0.05, Math.min(1.15, photoOrbit.pitch + dy * 0.004));
+});
+window.addEventListener("pointerup", () => {
+  photoDrag = null;
+});
+renderer.domElement.addEventListener(
+  "wheel",
+  (event) => {
+    if (!photoActive) return;
+    event.preventDefault();
+    photoOrbit.distance = Math.max(
+      4.5,
+      Math.min(26, photoOrbit.distance + event.deltaY * 0.012)
+    );
+  },
+  { passive: false }
+);
+
+if (shareClose) shareClose.addEventListener("click", closeShareCard);
+if (shareModal) {
+  shareModal.addEventListener("click", (event) => {
+    if (event.target === shareModal) closeShareCard();
+  });
+}
+if (shareDownload) shareDownload.addEventListener("click", downloadShareCard);
+if (shareNative) {
+  shareNative.addEventListener("click", () => {
+    shareNote.textContent = "PREPARING…";
+    shareCanvas(shareCanvasEl, cardFilename(), cardShareText())
+      .then((result) => {
+        if (result === "shared") {
+          shareNote.textContent = "SHARED";
+          setTimeout(closeShareCard, 900);
+        } else if (result === "downloaded") {
+          shareNote.textContent = "PNG DOWNLOADED";
+        } else if (result === "cancelled") {
+          shareNote.textContent = "SHARE CANCELLED";
+        } else {
+          shareNote.textContent = "NOT AVAILABLE ON THIS DEVICE";
+        }
+      })
+      .catch(() => {
+        shareNote.textContent = "SHARE FAILED";
+      });
+  });
+}
 
 function buildLayouts() {
   layoutPicker.innerHTML = "";
@@ -1820,7 +3150,15 @@ buildMinimap();
 placeMenuCamera();
 syncAudioUi();
 updateMenuInfo();
+updateMedalHud();
+updateModeUi();
 carModel.ready.then(() => updateMenuInfo());
+
+// A shared challenge link opens straight into the fixed-setup time attack.
+requestedChallenge = challengeFromSearch(window.location.search, garagePools);
+if (requestedChallenge) {
+  setTimeout(() => startChallenge(requestedChallenge), 0);
+}
 
 if (import.meta.env.DEV) {
   // Test hook, stripped from production builds.
@@ -1983,8 +3321,80 @@ if (import.meta.env.DEV) {
         cameraMode,
         preset: custom.preset,
         tune: { ...custom.tune },
+        mode: gameMode,
+        raceFinished,
+        position: lastPosition,
       };
     },
+    get mode() {
+      return gameMode;
+    },
+    get garageMode() {
+      return garageMode;
+    },
+    setMode(mode) {
+      if (!["hotlap", "race"].includes(mode) || gameMode === "challenge") return;
+      garageMode = mode;
+      gameMode = mode;
+      store("tarmac.mode", mode);
+      updateModeUi();
+    },
+    get medals() {
+      return { earned: readMedal(track.id), targets: currentTargets() };
+    },
+    get ghostInfo() {
+      return ghostData
+        ? {
+            time: ghostData.time,
+            samples: ghostData.samples.length,
+            carId: ghostData.carId,
+          }
+        : null;
+    },
+    get rivalEntries() {
+      return rivalField ? rivalField.entries() : [];
+    },
+    get replayInfo() {
+      return {
+        active: replayActive,
+        playing: replayPlaying,
+        clock: replayClock,
+        duration: replay.duration,
+        frames: replay.frames.length,
+      };
+    },
+    get photoActive() {
+      return photoActive;
+    },
+    get replayActive() {
+      return replayActive;
+    },
+    get ghostVisible() {
+      return ghostCar.group.visible;
+    },
+    get resultsVisible() {
+      return !resultsEl.hidden;
+    },
+    get challenge() {
+      return activeChallenge ? { ...activeChallenge } : null;
+    },
+    daily() {
+      return dailyChallenge(garagePools);
+    },
+    weekly() {
+      return weeklyChallenge(garagePools);
+    },
+    openChallenges,
+    closeChallenges,
+    startChallenge,
+    startEngine,
+    quitToMenu,
+    finishRace,
+    openReplay,
+    closeReplay,
+    openPhoto,
+    closePhoto,
+    seekReplay,
   };
 }
 
@@ -2025,6 +3435,20 @@ function frame(nowMs) {
         steps += 1;
       }
       if (steps === 10) accumulator = 0;
+
+      if (!raceFinished) {
+        if (gameMode === "race") rivalField?.update(dt, raceClock);
+        recordGhostSample(dt);
+        replay.record(dt, {
+          x: carState.x,
+          y: carY,
+          z: carState.z,
+          heading: carState.heading,
+          pitch: carPitch,
+          steer: carState.steer,
+          speed: carState.speed,
+        });
+      }
     }
   } else {
     accumulator = 0;
@@ -2033,12 +3457,25 @@ function frame(nowMs) {
   sceneryClock += dt;
   track.animate(dt, sceneryClock);
 
-  updateCarVisual(dt);
-  if (running) {
-    updateCamera(dt, now);
+  if (replayActive) {
+    updateReplay(dt);
   } else {
-    camera.lookAt(lookTarget);
+    updateCarVisual(dt);
+    if (photoActive) {
+      updatePhotoCamera(dt);
+      if (photoNoteTimer > 0) {
+        photoNoteTimer -= dt;
+        if (photoNoteTimer <= 0 && photoNote) {
+          photoNote.textContent = "DRAG TO ORBIT · SCROLL TO ZOOM";
+        }
+      }
+    } else if (running) {
+      updateCamera(dt, now);
+    } else {
+      camera.lookAt(lookTarget);
+    }
   }
+  updateGhostVisual(now);
 
   // HUD text and the minimap are DOM/canvas work that does not need to run at
   // the full render rate. Capping them leaves the main thread free for physics.
@@ -2107,13 +3544,17 @@ function frame(nowMs) {
     clapClock = Math.min(clapClock, 0);
   }
 
-  audio.update({
-    rpm: engineRpm,
-    throttle: activeInput.throttle,
-    speed: Math.min(carState.speed / MAX_SPEED, 1),
-    slip: Math.min(Math.abs(carState.vR) / 11, 1),
-    corner: cornerLoad,
-  });
+  if (replayActive || photoActive) {
+    audio.update({ rpm: 0, throttle: 0, speed: 0, slip: 0, corner: 0 });
+  } else {
+    audio.update({
+      rpm: engineRpm,
+      throttle: activeInput.throttle,
+      speed: Math.min(carState.speed / MAX_SPEED, 1),
+      slip: Math.min(Math.abs(carState.vR) / 11, 1),
+      corner: cornerLoad,
+    });
+  }
 
   // Adaptive resolution: one step down when the average frame misses 60 fps,
   // one step back up when there is clear headroom.
@@ -2131,10 +3572,13 @@ function frame(nowMs) {
   }
 
   sky.position.copy(camera.position);
-  sun.position.set(carState.x + 115, carY + 165, carState.z + 62);
-  sun.target.position.set(carState.x, carY, carState.z);
-  fill.position.set(carState.x - 90, carY + 70, carState.z - 110);
-  fill.target.position.set(carState.x, carY, carState.z);
+  // Follow the rendered car, not the physics state: replay and photo mode can
+  // pose the model away from the live simulation.
+  const focus = carModel.group.position;
+  sun.position.set(focus.x + 115, focus.y + 165, focus.z + 62);
+  sun.target.position.copy(focus);
+  fill.position.set(focus.x - 90, focus.y + 70, focus.z - 110);
+  fill.target.position.copy(focus);
 
   renderer.render(scene, camera);
 }

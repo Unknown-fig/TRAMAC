@@ -11,6 +11,7 @@
     "capture": "node scripts/capture.mjs",
     "diag": "node scripts/diag.mjs",
     "test:controls": "node scripts/controls-check.mjs",
+    "test:features": "node scripts/features-check.mjs",
     "controller": "node scripts/controller-server.mjs",
     "check:prod": "node scripts/prod-check.mjs"
   },

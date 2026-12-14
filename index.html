@@ -16,18 +16,25 @@
     <div id="hud">
       <section class="race-panel">
         <div class="race-meta">
-          <span class="badge">PRACTICE</span>
+          <span id="mode-badge" class="badge hotlap">PRACTICE</span>
           <span id="track-label" class="track-label">TARMADROME GP · DRY</span>
         </div>
         <div class="lap-line">
           <span class="key">LAP</span>
           <span id="lap" class="value">1</span>
+          <span id="lap-total" class="lap-total" hidden>/ 3</span>
+          <span id="position" class="position" hidden>P3 / 6</span>
         </div>
         <div id="lap-time" class="lap-time">0:00.000</div>
         <div class="timing">
           <div class="timing-row best"><span>BEST</span><b id="best">--:--.---</b></div>
           <div class="timing-row"><span>LAST</span><b id="last">--:--.---</b></div>
-          <div class="timing-row"><span>DELTA</span><b id="delta">--.---</b></div>
+          <div class="timing-row"><span id="delta-label">DELTA</span><b id="delta">--.---</b></div>
+        </div>
+        <div id="medals" class="medals" aria-label="Medal targets">
+          <div class="medal" data-medal="gold"><i></i><span>GOLD</span><b>--:--.---</b></div>
+          <div class="medal" data-medal="silver"><i></i><span>SILVER</span><b>--:--.---</b></div>
+          <div class="medal" data-medal="bronze"><i></i><span>BRONZE</span><b>--:--.---</b></div>
         </div>
       </section>
 
@@ -64,6 +71,8 @@
         <span><kbd>SPACE</kbd> HANDBRAKE</span>
         <span><kbd>C</kbd> CAMERA</span>
         <span><kbd>R</kbd> RESTART</span>
+        <span><kbd>V</kbd> REPLAY</span>
+        <span><kbd>P</kbd> PHOTO</span>
         <span><kbd>M</kbd> MUTE</span>
         <span><kbd>ESC</kbd> PAUSE</span>
       </div>
@@ -301,6 +310,16 @@
                 <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
               </div>
               <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
+              <div class="mode-strip">
+                <span class="field-label">MODE</span>
+                <div id="mode-toggle" class="layout-toggle mode-toggle" role="group" aria-label="Game mode">
+                  <button type="button" data-mode="hotlap" class="active" aria-pressed="true">HOTLAP</button>
+                  <button type="button" data-mode="race" aria-pressed="false">RACE</button>
+                </div>
+                <button id="challenges-button" class="tool-button challenge-launch" type="button">
+                  CHALLENGES
+                </button>
+              </div>
             </div>
 
             <div class="bottom-legal">
@@ -309,9 +328,9 @@
             </div>
 
             <div class="launch">
-              <span class="launch-state"><i></i>SYSTEMS READY</span>
+              <span id="launch-state" class="launch-state"><i></i>SYSTEMS READY</span>
               <button id="start-button" class="start-button" type="button">
-                <span>START ENGINE</span>
+                <span id="start-label">START ENGINE</span>
                 <kbd>ENTER</kbd>
               </button>
             </div>
@@ -462,6 +481,22 @@
             </div>
           </div>
         </div>
+        <div id="challenge-modal" class="challenge-modal" hidden>
+          <div class="challenge-card" role="dialog" aria-modal="true" aria-labelledby="challenge-title">
+            <header class="challenge-card-head">
+              <div>
+                <p class="eyebrow">TIME ATTACK</p>
+                <h2 id="challenge-title">Challenges</h2>
+              </div>
+              <button id="challenge-close" class="tool-button" type="button">CLOSE</button>
+            </header>
+            <p class="challenge-lede">
+              Same car, same tune, same circuit for everyone. Three laps, fixed
+              setup, best lap counts. Share the link and race the same event.
+            </p>
+            <div id="challenge-grid" class="challenge-grid"></div>
+          </div>
+        </div>
       </div>
 
       <div class="pause-view" id="pause-view" hidden>
@@ -469,6 +504,10 @@
           <p class="eyebrow">SESSION PAUSED</p>
           <h2>Take a breath.</h2>
           <p class="lede">The clock is stopped. Resume when you're ready, or head back to the garage.</p>
+          <div class="pause-tools">
+            <button id="pause-replay" class="pause-tool" type="button">REPLAY LAP</button>
+            <button id="pause-photo" class="pause-tool" type="button">PHOTO MODE</button>
+          </div>
           <div class="pause-actions">
             <button id="resume-button" class="start-button" type="button">
               <span>RESUME</span>
@@ -480,6 +519,73 @@
             </button>
           </div>
           <p class="fine">Press R to restart from the line.</p>
+        </div>
+      </div>
+
+      <div id="results" class="results" hidden>
+        <div class="results-card" role="dialog" aria-modal="true" aria-labelledby="results-title">
+          <p id="results-eyebrow" class="eyebrow">RACE COMPLETE</p>
+          <h2 id="results-title">P3</h2>
+          <p id="results-subtitle" class="results-subtitle">3 LAPS</p>
+          <div id="results-stats" class="results-stats"></div>
+          <ol id="results-list" class="results-list"></ol>
+          <div id="results-share-row" class="results-share-row" hidden>
+            <button id="results-card-button" class="ghost-button" type="button">SHARE CARD</button>
+            <button id="results-copy-button" class="ghost-button" type="button">COPY LINK</button>
+          </div>
+          <div class="results-actions">
+            <button id="results-again" class="start-button" type="button">
+              <span>RUN AGAIN</span>
+            </button>
+            <button id="results-garage" class="pause-quit" type="button">
+              <span>BACK TO GARAGE</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="replay-ui" class="replay-ui" hidden>
+        <div class="replay-tag"><i></i>REPLAY</div>
+        <div class="replay-bar">
+          <button id="replay-play" class="replay-button" type="button">PAUSE</button>
+          <input id="replay-scrub" class="replay-scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Replay position" />
+          <span id="replay-time" class="replay-time">0.0 / 0.0</span>
+          <button id="replay-camera" class="replay-button" type="button">CHASE</button>
+          <button id="replay-exit" class="replay-button exit" type="button">EXIT</button>
+        </div>
+        <p class="replay-hint"><kbd>V</kbd> PLAY / PAUSE · <kbd>C</kbd> CAMERA · <kbd>ESC</kbd> EXIT</p>
+      </div>
+
+      <div id="photo-ui" class="photo-ui" hidden>
+        <div class="photo-frame" aria-hidden="true">
+          <span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span>
+        </div>
+        <div class="photo-toolbar">
+          <span id="photo-note" class="photo-note">DRAG TO ORBIT · SCROLL TO ZOOM</span>
+          <button id="photo-shot" class="replay-button" type="button">CAPTURE PHOTO</button>
+          <button id="photo-exit" class="replay-button exit" type="button">EXIT</button>
+        </div>
+      </div>
+
+      <div id="share-modal" class="share-modal" hidden>
+        <div class="share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
+          <header class="share-card-head">
+            <div>
+              <p class="eyebrow">RESULT CARD</p>
+              <h2 id="share-title">Share the run</h2>
+            </div>
+            <button id="share-close" class="tool-button" type="button">CLOSE</button>
+          </header>
+          <div class="share-canvas-wrap">
+            <canvas id="share-canvas" width="1200" height="630"></canvas>
+          </div>
+          <div class="share-actions">
+            <button id="share-download" class="start-button" type="button">
+              <span>DOWNLOAD PNG</span>
+            </button>
+            <button id="share-native" class="ghost-button" type="button">SHARE</button>
+          </div>
+          <p id="share-note" class="panel-note" role="status"></p>
         </div>
       </div>
     </div>

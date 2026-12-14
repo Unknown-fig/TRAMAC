@@ -26,8 +26,8 @@
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
 | **Content** | 12 GLB car bodies, 5 spline-built circuits, 100% procedural scenery |
-| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps |
-| **Tests** | Node physics suite + headless Playwright flows + production build check |
+| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode |
+| **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
 | **Deploy** | Static build to GitHub Pages via Actions |
 
 ## Run it
@@ -58,6 +58,8 @@ The static build stays fully static. The phone controller is an optional compani
 | `Q` | quit to the garage (while paused) |
 | `R` | restart |
 | `C` | cycle chase / cockpit / bumper camera |
+| `V` | open the replay, or play / pause it |
+| `P` | photo mode |
 | `M` | mute engine |
 
 A standard gamepad works out of the box through the Gamepad API: left stick steers, RT/LT throttle and brake, A handbrake, Start begins. Everything is remappable in the Controls sheet.
@@ -131,12 +133,20 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 - Arcade handling at a fixed 120 Hz: engine fade, braking, reverse, quadratic drag, lateral grip with a force cap, speed-sensitive steering and handbrake.
 - Road, kerb and grass surfaces with distinct grip and top speed.
 - Barrier collisions use four corner probes. The car is pushed back inside the outer barrier or pit wall, with speed scrub, camera shake and a generated impact sound.
-- Start-light countdown, lap counting, per-layout best-lap records, live delta and a minimap.
+- Start-light countdown, lap counting, per-layout best-lap records, live ghost delta and a minimap.
 - Chase, cockpit (model camera anchor) and bumper cameras with speed-based FOV. The cockpit and bumper mounts are rigid to the body with only a slow, low-amplitude vibration, so bumps do not translate into view shake.
 - HUD with lap and tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state.
 - Pause card with Resume and Quit to Garage; quitting resets the race and returns to the studio without reloading.
 - Four-oscillator layered engine (V12, V10, V8, flat-six, kei and EV voices) with exhaust noise, low-pass filter and compressor, plus wind, tyre-scrub, gearshift and impact layers. A filtered crowd bed swells into a synthesized cheer and scattered claps when the lights go out, and hard cornering triggers trackside claps. Volume and mute live in the garage top bar. **No audio files.**
 - Render cost is kept down with an adaptive pixel ratio, a capped device ratio, a smaller shadow map, no shadow casting from distant instanced scenery, and HUD/minimap updates throttled below the render rate.
+
+### Ghosts, medals, challenges, races and replays
+
+- **Ghost car.** Your best lap in a hotlap or challenge is recorded at 20 Hz as `[time, distance, x, z, heading]`, quantised and stored per scope and car, and replayed on track as a translucent car. The HUD switches from `DELTA` to `LIVE` and compares your elapsed time with the ghost's time at the same track distance.
+- **Bronze / silver / gold.** Medal targets are derived from the layout's reference pace (gold ×1.03, silver ×1.11, bronze ×1.21) and shown in the HUD and on the launch card. The best earned medal per layout persists.
+- **Daily and weekly challenges.** Seeded from the date or ISO week, so the same link gives everyone the same car, circuit and tune. Three laps, fixed setup, best lap counts. The tune is applied for the event only and never overwrites your garage setup. Challenge bests persist per event, and the results screen draws a 1200×630 share card with a PNG download or the Web Share API.
+- **AI race.** Flip the garage mode to RACE for a three-lap, six-car grid start. Five kinematic rivals follow the reference pace profile at different commitments; the HUD shows position and lap total, and the results screen classifies the field by actual or projected finish time.
+- **Replay and photo mode.** `V` replays the session from the 10 Hz pose buffer (240 s) with chase and TV cameras, scrub and play/pause. `P` is a free orbit camera with drag, scroll zoom and a PNG capture button. Both are also available from the pause card.
 
 ## Engineering notes
 
@@ -150,7 +160,7 @@ The interesting problems were not rendering the cars. They were making twelve un
 - **Cockpit and bumper cameras** use anchors embedded in each GLB (`extras.cameras`), falling back to hand-tuned constants while the model decodes.
 - **Wheel spin sign.** Bodies rotated to face +Z roll about a local axis that may point backwards, so each wheel carries a spin sign derived from body orientation and forward motion always turns all four the same way in world space.
 - **The Omni is one baked mesh.** Its wheel faces are found by union-find over the index buffer, filtered to the common wheel height and radius, then cut into four meshes with their own geometry bounds. The only body whose geometry is edited at runtime.
-- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume.
+- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.mode`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout, medals per layout, ghosts per `scope.car` and challenge records per event. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume. Seeded challenges use a pure hash of their key, so the event is identical on every device with no server.
 
 Full reasoning, including the reverse-engineering scope and the observed target, is in [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md).
 
@@ -163,6 +173,13 @@ src/car-model.js      GLB loading, paint zones, wheel rigging, material roles, m
 src/customization.js  per-car setup model, presets, tuning maths and persistence
 src/car-mesh.js       procedural fallback car
 src/track.js          five layouts, centreline, terrain, scenery and animation
+src/track-math.js     pure track-space distance, point and pace helpers
+src/lap-data.js       ghost encode/decode/interpolation, deltas and medal targets
+src/challenge.js      seeded daily/weekly challenges and share links
+src/rivals.js         five kinematic AI rivals, grid placement and standings
+src/replay.js         session pose buffer and replay interpolation
+src/rival-mesh.js     lightweight procedural rival and ghost meshes
+src/share-card.js     canvas result card and PNG/share fallback
 src/car-physics.js    pure vehicle model, testable in Node
 src/input.js          keyboard, wheel/gamepad mapping and merged input state
 src/remote.js         game-side phone-controller WebSocket link
@@ -174,6 +191,7 @@ public/models/        twelve GLB bodies
 scripts/smoke.mjs     physics checks, no browser needed
 scripts/capture.mjs   headless browser checks and screenshots
 scripts/controls-check.mjs wheel, gamepad, mapping and phone-link checks
+scripts/features-check.mjs ghosts, medals, challenges, race, replay and photo checks
 scripts/controller-server.mjs local HTTP/WebSocket phone-controller server
 scripts/diag.mjs      loads the page and reports console/page errors
 scripts/prod-check.mjs production-build smoke check
@@ -183,12 +201,13 @@ docs/screenshots/     README images, captured from the running game
 
 ## Verification
 
-`capture`, `test:controls` and `diag` drive the dev server from `npm run dev`; `check:prod` expects `npm run preview` on port 4173.
+`capture`, `test:controls`, `test:features` and `diag` drive the dev server from `npm run dev`; `check:prod` expects `npm run preview` on port 4173.
 
 ```bash
 npm run smoke       # physics: acceleration, top speed, braking, steering, surfaces
 npm run capture     # headless browser flow + screenshots
 npm run test:controls # wheel mapping, merged input and the phone WebSocket link
+npm run test:features # ghosts, medals, challenges, AI race, replay, photo and share cards
 npm run diag        # page-error check against the dev server
 npm run check:prod  # production build, driven for two seconds, errors asserted
 ```
@@ -201,6 +220,8 @@ npm run check:prod  # production build, driven for two seconds, errors asserted
 
 `controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup. In headless Edge it opens the controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, drives the game from that socket, closes the sheet with Escape without pausing, and runs a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
+`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, ghost round trip and distance delta, medal thresholds, standings, replay interpolation) and the real game in headless Edge: fresh-profile hotlap boot and targets, mode toggle, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a six-car race grid and results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
+
 `check:prod` builds, serves, drives for two seconds and confirms there are no errors and that the dev-only `window.__tarmac` test hook is absent from the production bundle.
 
 ## Scope decisions
@@ -212,9 +233,9 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 | 500 Hz physics, 2 kHz substeps, tyre thermodynamics | 120 Hz arcade model, one grip curve |
 | 24 circuits, 40 layouts, hosted GLB assets | five original circuits |
 | 20+ cars with per-car physics and cockpits | twelve bodies sharing one handling model, tuned per car |
-| Career, AI races, pit stops, flags, VSC | single car, open practice |
+| Career, AI races, pit stops, flags, VSC | open practice plus a three-lap six-car AI race |
 | P2P and scheduled multiplayer | none |
-| Accounts, leaderboards, stats | local best lap per layout |
+| Accounts, leaderboards, stats | local best lap per layout, ghosts and medals |
 | Wheel FFB, VR, triple screens, telemetry | keyboard, wheel/gamepad input (no FFB), phone controller |
 | Rain, time of day, dynamic rubber | fixed dry afternoon |
 | Next.js static app + Cloudflare Worker | Vite static build, no server |

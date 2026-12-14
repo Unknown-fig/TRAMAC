@@ -344,6 +344,12 @@ export function createInput(handlers = {}) {
       case "KeyM":
         handlers.onMute?.();
         break;
+      case "KeyV":
+        handlers.onReplay?.();
+        break;
+      case "KeyP":
+        handlers.onPhoto?.();
+        break;
       case "KeyQ":
         handlers.onQuit?.();
         break;
