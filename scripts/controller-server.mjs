@@ -1,13 +1,16 @@
 import http from "node:http";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
+import selfsigned from "selfsigned";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PORT = 4174;
 const ROOM_RE = /^[A-Z0-9]{4,8}$/;
+const TLS_CACHE = ".tarmac-cache/controller-tls.json";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -82,8 +85,67 @@ function readFile(filePath) {
   }
 }
 
+function readJson(filePath) {
+  const body = readFile(filePath);
+  if (!body) return null;
+  try {
+    return JSON.parse(body.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// Device orientation events only exist in a secure context, and a phone on the
+// LAN reaches this server by IP, so HTTP cannot steer with gyro. A cached
+// self-signed certificate covers localhost and every LAN address the laptop
+// currently has. The certificate is regenerated when those addresses change so
+// a new Wi-Fi network does not break pairing.
+const TLS_HOSTS = () => ["localhost", "127.0.0.1", ...addresses()];
+
+async function controllerCertificate(root, logger) {
+  const cachePath = path.join(root, TLS_CACHE);
+  const hosts = TLS_HOSTS();
+  const cached = readJson(cachePath);
+  if (
+    cached?.cert &&
+    cached?.key &&
+    Array.isArray(cached.hosts) &&
+    hosts.every((host) => cached.hosts.includes(host))
+  ) {
+    return { key: cached.key, cert: cached.cert };
+  }
+  const altNames = hosts.map((value) =>
+    /^\d+\.\d+\.\d+\.\d+$/.test(value) ? { type: 7, ip: value } : { type: 2, value }
+  );
+  const pems = await selfsigned.generate(
+    [{ name: "commonName", value: "TARMAC Controller" }],
+    {
+      days: 3650,
+      keySize: 2048,
+      algorithm: "sha256",
+      extensions: [
+        { name: "basicConstraints", cA: false },
+        { name: "keyUsage", digitalSignature: true, keyEncipherment: true },
+        { name: "extKeyUsage", serverAuth: true },
+        { name: "subjectAltName", altNames },
+      ],
+    }
+  );
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(
+      cachePath,
+      JSON.stringify({ hosts, cert: pems.cert, key: pems.private }, null, 2)
+    );
+  } catch (error) {
+    logger?.warn?.(`[controller] could not cache the TLS certificate: ${error?.message ?? error}`);
+  }
+  return { key: pems.private, cert: pems.cert };
+}
+
 export function createControllerServer({
   port = DEFAULT_PORT,
+  httpsPort = port + 1,
   host = "0.0.0.0",
   root = process.cwd(),
   logger = console,
@@ -135,7 +197,7 @@ export function createControllerServer({
     res.end(body);
   }
 
-  const server = http.createServer((req, res) => {
+  function handleRequest(req, res) {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     if (url.pathname === "/api/info") {
       const list = networkInterfaces();
@@ -148,6 +210,8 @@ export function createControllerServer({
         JSON.stringify({
           ok: true,
           port,
+          httpsPort: secureReady ? httpsPort : null,
+          secure: secureReady,
           lan: list.find((item) => !item.linkLocal)?.address ?? null,
           addresses: list.map((item) => item.address),
           interfaces: list.map(({ name, address }) => ({ name, address })),
@@ -199,11 +263,11 @@ export function createControllerServer({
     }
     res.writeHead(404);
     res.end("Not found");
-  });
+  }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 });
 
-  server.on("upgrade", (req, socket, head) => {
+  function handleUpgrade(req, socket, head) {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     if (url.pathname !== "/ws") {
       socket.destroy();
@@ -218,7 +282,12 @@ export function createControllerServer({
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit("connection", ws, req, { roomCode, role });
     });
-  });
+  }
+
+  const server = http.createServer(handleRequest);
+  server.on("upgrade", handleUpgrade);
+  let secureServer = null;
+  let secureReady = false;
 
   wss.on("connection", (socket, req, { roomCode, role }) => {
     const room = getRoom(roomCode);
@@ -311,20 +380,62 @@ export function createControllerServer({
     }
   }, 30000);
 
-  server.on("close", () => {
+  let openServers = 0;
+  let cleanedUp = false;
+
+  function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
     clearInterval(heartbeat);
     wss.close();
     rooms.clear();
-  });
+  }
+
+  function track(target) {
+    openServers += 1;
+    target.on("close", () => {
+      openServers -= 1;
+      if (openServers <= 0) cleanup();
+    });
+  }
+  track(server);
 
   let listening = false;
 
+  function listenSecure() {
+    return controllerCertificate(root, logger).then(
+      (tls) =>
+        new Promise((resolve, reject) => {
+          const secure = https.createServer({ key: tls.key, cert: tls.cert }, handleRequest);
+          secure.on("upgrade", handleUpgrade);
+          const onError = (error) => {
+            secure.off("listening", onListening);
+            secure.close();
+            reject(error);
+          };
+          const onListening = () => {
+            secure.off("error", onError);
+            secureServer = secure;
+            secureReady = true;
+            track(secure);
+            resolve();
+          };
+          secure.once("error", onError);
+          secure.once("listening", onListening);
+          secure.listen(httpsPort, host);
+        })
+    );
+  }
+
   function listen() {
+    if (listening) {
+      return Promise.resolve({
+        port,
+        httpsPort: secureReady ? httpsPort : null,
+        addresses: addresses(),
+      });
+    }
     return new Promise((resolve, reject) => {
-      if (listening) {
-        resolve({ port, addresses: addresses() });
-        return;
-      }
       const onError = (error) => {
         server.off("listening", onListening);
         reject(error);
@@ -332,13 +443,28 @@ export function createControllerServer({
       const onListening = () => {
         server.off("error", onError);
         listening = true;
-        if (logger) {
-          const lan = lanAddress();
-          logger.info?.(
-            `[controller] phone link ready${lan ? ` at http://${lan}:${port}/controller` : ""}`
-          );
-        }
-        resolve({ port, addresses: addresses() });
+        // HTTPS is best effort: a busy port or a certificate failure must not
+        // stop the HTTP controller, which still supports touch steering.
+        listenSecure()
+          .catch((error) => {
+            logger?.warn?.(
+              `[controller] HTTPS unavailable on port ${httpsPort} (${error?.code ?? error?.message ?? error}); gyro steering needs HTTPS`
+            );
+          })
+          .finally(() => {
+            const lan = lanAddress();
+            const secureUrl = secureReady && lan ? `https://${lan}:${httpsPort}/controller` : null;
+            const plainUrl = lan ? `http://${lan}:${port}/controller` : null;
+            logger?.info?.(
+              `[controller] phone link ready${secureUrl ? ` at ${secureUrl}` : plainUrl ? ` at ${plainUrl}` : ""}`
+            );
+            if (secureUrl) {
+              logger?.info?.(
+                "[controller] accept the self-signed certificate on the phone once to enable gyro"
+              );
+            }
+            resolve({ port, httpsPort: secureReady ? httpsPort : null, addresses: addresses() });
+          });
       };
       server.once("error", onError);
       server.once("listening", onListening);
@@ -353,15 +479,36 @@ export function createControllerServer({
         for (const pad of room.pads) pad.close();
       }
       rooms.clear();
-      if (!listening) {
+      const pending = [server, secureServer].filter((item) => item?.listening);
+      if (pending.length === 0) {
+        cleanup();
         resolve();
         return;
       }
-      server.close(() => resolve());
+      let remaining = pending.length;
+      for (const item of pending) {
+        item.close(() => {
+          remaining -= 1;
+          if (remaining === 0) resolve();
+        });
+      }
     });
   }
 
-  return { server, wss, rooms, listen, close, port };
+  return {
+    server,
+    wss,
+    rooms,
+    listen,
+    close,
+    port,
+    get secureServer() {
+      return secureServer;
+    },
+    get httpsPort() {
+      return secureReady ? httpsPort : null;
+    },
+  };
 }
 
 const enteredDirectly =

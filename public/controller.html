@@ -395,6 +395,97 @@
         pointer-events: none;
       }
 
+      /* ------------------------------------------------------- gyro steering */
+
+      .gyro-tray {
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: 10px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px;
+        border: 1px solid rgba(61, 220, 132, 0.35);
+        background: rgba(8, 10, 13, 0.9);
+        backdrop-filter: blur(6px);
+      }
+
+      .gyro-zero {
+        flex: none;
+        height: 38px;
+        padding: 0 14px;
+        border: 1px solid rgba(61, 220, 132, 0.55);
+        background: rgba(61, 220, 132, 0.12);
+        color: var(--green);
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        touch-action: manipulation;
+      }
+
+      .gyro-zero:active {
+        background: rgba(61, 220, 132, 0.28);
+        color: #fff;
+      }
+
+      .gyro-sens {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 8px;
+        letter-spacing: 0.18em;
+        color: var(--dim);
+      }
+
+      .gyro-sens input[type="range"] {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 34px;
+        margin: 0;
+        padding: 0;
+        accent-color: var(--green);
+        touch-action: none;
+      }
+
+      .gyro-sens b {
+        flex: none;
+        min-width: 34px;
+        text-align: right;
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0;
+        color: var(--green);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .shell.gyro-on .steer-wrap {
+        border-color: rgba(61, 220, 132, 0.32);
+      }
+
+      .shell.gyro-on .steer-label {
+        color: var(--green);
+      }
+
+      .shell.gyro-on #steer-pad {
+        padding-bottom: 58px;
+        pointer-events: none;
+        cursor: default;
+      }
+
+      .shell.gyro-on .wheel {
+        width: min(42vw, 160px);
+      }
+
+      .shell.gyro-on .steer-hint,
+      .shell.gyro-on .steer-value {
+        bottom: 64px;
+      }
+
       .pedals {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -595,20 +686,32 @@
         line-height: 1.4;
       }
 
-      /* ------------------------------------------------- landscape fallback */
+      /* ------------------------------------------------------------ landscape */
+      /* Landscape is a first-class controller layout: the steering pad fills
+         the left half like a wheel, while telemetry, pedals and commands stack
+         in a right-hand column. The phone never renders gameplay. */
 
-      @media (orientation: landscape) and (max-height: 560px) {
+      @media (orientation: landscape) {
         .shell {
+          display: grid;
+          grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+          grid-template-rows: auto auto minmax(0, 1fr) auto;
+          grid-template-areas:
+            "header header"
+            "steer telemetry"
+            "steer pedals"
+            "steer commands";
+          gap: 8px;
           padding:
             max(6px, env(safe-area-inset-top))
-            max(10px, env(safe-area-inset-right))
+            max(12px, env(safe-area-inset-right))
             max(6px, env(safe-area-inset-bottom))
-            max(10px, env(safe-area-inset-left));
-          gap: 6px;
+            max(12px, env(safe-area-inset-left));
         }
 
         header {
-          min-height: 24px;
+          grid-area: header;
+          min-height: 26px;
         }
 
         .brand {
@@ -616,65 +719,81 @@
         }
 
         .room-chip {
-          height: 24px;
-          padding: 2px 7px;
+          height: 26px;
+          padding: 2px 8px;
+        }
+
+        /* Only take a grid row for the offline notice while it is shown. */
+        .shell:has(> .game-banner:not([hidden])) {
+          grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+          grid-template-areas:
+            "header header"
+            "banner banner"
+            "steer telemetry"
+            "steer pedals"
+            "steer commands";
         }
 
         .game-banner {
-          padding: 4px 8px;
+          grid-area: banner;
+          padding: 5px 10px;
           font-size: 8px;
         }
 
+        .controls {
+          display: contents;
+        }
+
+        .steer-wrap {
+          grid-area: steer;
+        }
+
+        .telemetry {
+          grid-area: telemetry;
+        }
+
         .telemetry div {
-          padding: 4px 8px;
+          padding: 4px 6px;
         }
 
         .telemetry span {
           font-size: 6px;
         }
 
-        .telemetry b,
-        .telemetry .time b {
+        .telemetry b {
           margin-top: 1px;
-          font-size: 14px;
+          font-size: clamp(12px, 3.6vh, 17px);
           letter-spacing: 0;
         }
 
-        .controls {
-          grid-template-columns: minmax(0, 1.35fr) minmax(140px, 0.65fr);
-          grid-template-rows: minmax(0, 1fr) auto;
-          gap: 6px;
-        }
-
-        .steer-wrap {
-          grid-column: 1;
-          grid-row: 1;
+        .telemetry .time b {
+          font-size: clamp(10px, 3.1vh, 15px);
+          letter-spacing: -0.03em;
         }
 
         .pedals {
-          grid-column: 2;
-          grid-row: 1;
-          grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-          gap: 6px;
+          grid-area: pedals;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-rows: minmax(0, 1fr);
+          gap: 8px;
         }
 
         .bottom-bar {
-          grid-column: 1 / -1;
-          grid-template-columns: repeat(6, minmax(0, 1fr));
+          grid-area: commands;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
           gap: 6px;
         }
 
         .command {
-          height: 40px;
+          height: 42px;
           padding: 0 6px;
-          font-size: 8px;
+          font-size: 9px;
           letter-spacing: 0.08em;
         }
 
         .command.start {
           grid-column: span 2;
-          font-size: 10px;
+          font-size: 11px;
         }
 
         .command.handbrake {
@@ -682,34 +801,93 @@
         }
 
         .wheel {
-          width: min(32vh, 150px);
+          width: min(58vh, 220px);
+        }
+
+        .shell.gyro-on .wheel {
+          width: min(46vh, 190px);
         }
 
         .steer-label {
-          top: 6px;
-          left: 8px;
+          top: 8px;
+          left: 10px;
         }
 
         .steer-hint {
-          bottom: 6px;
+          bottom: 8px;
+          left: 10px;
+          right: 10px;
           font-size: 7px;
         }
 
         .steer-value {
+          right: 10px;
+          bottom: 8px;
+        }
+
+        .gyro-tray {
+          left: 8px;
           right: 8px;
-          bottom: 6px;
+          bottom: 8px;
+          padding: 5px 6px;
+        }
+
+        .shell.gyro-on .steer-hint,
+        .shell.gyro-on .steer-value {
+          bottom: 62px;
         }
 
         .pedal span {
-          left: 10px;
-          bottom: 8px;
+          left: 12px;
+          bottom: 10px;
           font-size: 10px;
         }
 
         .pedal b {
-          right: 10px;
-          top: 8px;
-          font-size: 13px;
+          right: 12px;
+          top: 10px;
+          font-size: 14px;
+        }
+      }
+
+      @media (orientation: landscape) and (max-height: 480px) {
+        .room-gate {
+          padding: 12px;
+        }
+
+        .room-card {
+          width: min(420px, 92vw);
+          padding: 14px 18px;
+        }
+
+        .room-card h1 {
+          margin: 4px 0 2px;
+          font-size: 20px;
+        }
+
+        .room-card p {
+          margin-bottom: 10px;
+          font-size: 10px;
+        }
+
+        .room-card input {
+          height: 42px;
+          margin: 4px 0 8px;
+          font-size: 22px;
+        }
+
+        .room-card button {
+          height: 40px;
+        }
+
+        .room-card .room-cancel {
+          height: 34px;
+          margin-top: 6px;
+        }
+
+        .error {
+          min-height: 14px;
+          margin-top: 6px;
         }
       }
     </style>
@@ -745,8 +923,26 @@
           <div id="steer-pad">
             <div class="wheel" id="wheel"><div class="wheel-knob" id="wheel-knob"></div></div>
           </div>
-          <span class="steer-hint">DRAG / TILT TO STEER</span>
+          <span class="steer-hint" id="steer-hint">DRAG TO STEER</span>
           <span class="steer-value" id="steer-value">0.00</span>
+          <div id="gyro-tray" class="gyro-tray" hidden>
+            <button id="gyro-zero" class="gyro-zero" type="button" aria-label="Recentre gyro steering">
+              ZERO
+            </button>
+            <label class="gyro-sens" for="gyro-sens">
+              <span>SENS</span>
+              <input
+                id="gyro-sens"
+                type="range"
+                min="0.5"
+                max="2"
+                step="0.1"
+                value="1"
+                aria-label="Gyro steering sensitivity"
+              />
+              <b id="gyro-sens-value">1.0×</b>
+            </label>
+          </div>
         </div>
 
         <div class="pedals">
@@ -763,7 +959,7 @@
           <button id="handbrake" class="command handbrake" type="button">HANDBRAKE</button>
           <button id="pause" class="command" type="button">PAUSE</button>
           <button id="camera" class="command" type="button">CAMERA</button>
-          <button id="tilt" class="command" type="button">TILT</button>
+          <button id="gyro" class="command" type="button" aria-pressed="false">GYRO</button>
         </div>
       </main>
     </div>
@@ -804,7 +1000,18 @@
         const throttleEl = document.getElementById("throttle");
         const brakeEl = document.getElementById("brake");
         const handbrakeEl = document.getElementById("handbrake");
-        const tiltEl = document.getElementById("tilt");
+        const shellEl = document.querySelector(".shell");
+        const steerHint = document.getElementById("steer-hint");
+        const gyroBtn = document.getElementById("gyro");
+        const gyroTray = document.getElementById("gyro-tray");
+        const gyroZeroBtn = document.getElementById("gyro-zero");
+        const gyroSensEl = document.getElementById("gyro-sens");
+        const gyroSensValue = document.getElementById("gyro-sens-value");
+
+        const GYRO_LOCK = (30 * Math.PI) / 180; // 30 degrees of roll = full lock
+        const GYRO_DEADZONE = 0.04;
+        const GYRO_MIN_SENS = 0.5;
+        const GYRO_MAX_SENS = 2;
 
         const state = {
           room: "",
@@ -819,11 +1026,30 @@
           throttle: 0,
           brake: 0,
           handbrake: false,
-          tilt: false,
-          tiltAvailable: "DeviceOrientationEvent" in window,
+          gyro: false,
+          gyroAvailable: typeof window.DeviceOrientationEvent !== "undefined",
+          gyroNeutral: null,
+          gyroRaw: null,
+          gyroSensitivity: 1,
+          gyroLabel: "",
           pointerId: null,
           interacted: false,
         };
+
+        try {
+          const storedSens = parseFloat(localStorage.getItem("tarmac.phone.gyroSens"));
+          if (Number.isFinite(storedSens)) {
+            state.gyroSensitivity = clamp(storedSens, GYRO_MIN_SENS, GYRO_MAX_SENS);
+          }
+        } catch {
+          /* storage is optional */
+        }
+
+        function renderGyroSensitivity() {
+          gyroSensEl.value = String(state.gyroSensitivity);
+          gyroSensValue.textContent = `${state.gyroSensitivity.toFixed(1)}×`;
+        }
+        renderGyroSensitivity();
 
         // Chrome rejects vibration until the page has seen a real gesture, so
         // only buzz after the first touch. Game events can arrive before that.
@@ -864,6 +1090,11 @@
 
         function resetInputs() {
           state.pointerId = null;
+          // Re-centre gyro steering on the next reading after a room switch.
+          if (state.gyro) {
+            state.gyroNeutral = null;
+            state.gyroRaw = null;
+          }
           setSteer(0);
           state.throttle = 0;
           state.brake = 0;
@@ -890,14 +1121,14 @@
         }
 
         function beginSteer(event) {
-          if (state.tilt) return;
+          if (state.gyro) return;
           state.pointerId = event.pointerId;
           steerPad.setPointerCapture?.(event.pointerId);
           updateSteerFromEvent(event);
         }
 
         function moveSteer(event) {
-          if (state.pointerId !== event.pointerId || state.tilt) return;
+          if (state.pointerId !== event.pointerId || state.gyro) return;
           updateSteerFromEvent(event);
         }
 
@@ -968,40 +1199,145 @@
         document.getElementById("pause").addEventListener("click", () => command("pause"));
         document.getElementById("camera").addEventListener("click", () => command("camera"));
 
-        function enableTilt() {
-          if (!state.tiltAvailable) {
-            tiltEl.textContent = "NO TILT";
+        // Gyro steering measures how far the phone is rolled around the axis
+        // pointing out of the screen, like turning a steering wheel. The world
+        // up vector is derived from beta/gamma, projected into the current
+        // screen plane (portrait or either landscape) and compared with the
+        // calibrated neutral pose. It does not depend on compass heading or on
+        // how far the phone is tilted back toward the player.
+        function screenAngle() {
+          const raw =
+            screen.orientation && typeof screen.orientation.angle === "number"
+              ? screen.orientation.angle
+              : typeof window.orientation === "number"
+                ? window.orientation
+                : 0;
+          return (((Math.round(raw / 90) * 90) % 360) + 360) % 360;
+        }
+
+        function gyroRoll(betaDeg, gammaDeg) {
+          const beta = (betaDeg * Math.PI) / 180;
+          const gamma = (gammaDeg * Math.PI) / 180;
+          const gx = -Math.sin(gamma);
+          const gy = Math.sin(beta) * Math.cos(gamma);
+          const rad = (screenAngle() * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          const right = gx * cos - gy * sin;
+          const up = gx * sin + gy * cos;
+          // Lying almost flat leaves too little gravity in the screen plane.
+          if (Math.hypot(right, up) < 0.14) return null;
+          return Math.atan2(-right, up);
+        }
+
+        function applyGyroReading(angle) {
+          if (!state.gyro || angle === null) return;
+          state.gyroRaw = angle;
+          if (state.gyroNeutral === null) state.gyroNeutral = angle;
+          const diff = angle - state.gyroNeutral;
+          const delta = Math.atan2(Math.sin(diff), Math.cos(diff));
+          let steer = clamp((delta / GYRO_LOCK) * state.gyroSensitivity, -1, 1);
+          if (Math.abs(steer) < GYRO_DEADZONE) steer = 0;
+          else steer = Math.sign(steer) * ((Math.abs(steer) - GYRO_DEADZONE) / (1 - GYRO_DEADZONE));
+          setSteer(steer);
+        }
+
+        function renderGyroUi() {
+          gyroBtn.classList.toggle("on", state.gyro);
+          gyroBtn.setAttribute("aria-pressed", state.gyro ? "true" : "false");
+          gyroBtn.textContent = state.gyro ? "GYRO ON" : state.gyroLabel || "GYRO";
+          shellEl.classList.toggle("gyro-on", state.gyro);
+          gyroTray.hidden = !state.gyro;
+          steerHint.textContent = state.gyro
+            ? "ROTATE PHONE LIKE A WHEEL · ZERO RE-CENTRES"
+            : "DRAG TO STEER";
+        }
+
+        function setGyro(on) {
+          state.gyro = on;
+          state.gyroLabel = "";
+          state.gyroNeutral = null;
+          state.gyroRaw = null;
+          if (on) state.pointerId = null;
+          setSteer(0);
+          renderGyroUi();
+          buzz(18);
+        }
+
+        function enableGyro() {
+          if (state.gyro) {
+            setGyro(false);
             return;
           }
-          const start = () => {
-            state.tilt = !state.tilt;
-            tiltEl.classList.toggle("on", state.tilt);
-            tiltEl.textContent = state.tilt ? "TILT ON" : "TILT";
-            if (!state.tilt) setSteer(0);
+          if (!state.gyroAvailable) {
+            state.gyroLabel = "NO GYRO";
+            renderGyroUi();
+            steerHint.textContent = window.isSecureContext
+              ? "THIS DEVICE HAS NO MOTION SENSOR"
+              : "GYRO NEEDS HTTPS · OPEN THE SECURE LINK";
+            return;
+          }
+          const allowed = () => setGyro(true);
+          const blocked = () => {
+            state.gyroLabel = "GYRO BLOCKED";
+            renderGyroUi();
+            steerHint.textContent = "MOTION ACCESS BLOCKED · ALLOW IT IN BROWSER SETTINGS";
           };
-          if (state.tilt) {
-            start();
-            return;
-          }
-          if (typeof DeviceOrientationEvent.requestPermission === "function") {
-            DeviceOrientationEvent.requestPermission()
-              .then((permission) => {
-                if (permission === "granted") start();
-              })
-              .catch(() => {
-                tiltEl.textContent = "TILT BLOCKED";
-              });
+          const Orientation = window.DeviceOrientationEvent;
+          if (Orientation && typeof Orientation.requestPermission === "function") {
+            Orientation.requestPermission()
+              .then((permission) => (permission === "granted" ? allowed() : blocked()))
+              .catch(blocked);
           } else {
-            start();
+            allowed();
           }
         }
-        tiltEl.addEventListener("click", enableTilt);
+        gyroBtn.addEventListener("click", enableGyro);
+
+        // ZERO treats the phone's current pose as straight, so players can
+        // enable gyro while already holding the phone comfortably.
+        gyroZeroBtn.addEventListener("click", () => {
+          if (!state.gyro) return;
+          state.gyroNeutral = state.gyroRaw;
+          setSteer(0);
+          buzz(14);
+        });
+
+        gyroSensEl.addEventListener("input", () => {
+          const value = parseFloat(gyroSensEl.value);
+          state.gyroSensitivity = Number.isFinite(value)
+            ? clamp(value, GYRO_MIN_SENS, GYRO_MAX_SENS)
+            : 1;
+          gyroSensValue.textContent = `${state.gyroSensitivity.toFixed(1)}×`;
+          try {
+            localStorage.setItem("tarmac.phone.gyroSens", String(state.gyroSensitivity));
+          } catch {
+            /* storage is optional */
+          }
+          if (state.gyro && state.gyroRaw !== null) applyGyroReading(state.gyroRaw);
+        });
 
         window.addEventListener("deviceorientation", (event) => {
-          if (!state.tilt) return;
-          const tilt = clamp((event.gamma || 0) / 32, -1, 1);
-          setSteer(Math.abs(tilt) < 0.04 ? 0 : tilt);
+          if (!state.gyro) return;
+          const beta = Number.isFinite(event.beta) ? event.beta : 0;
+          const gamma = Number.isFinite(event.gamma) ? event.gamma : 0;
+          const roll = gyroRoll(beta, gamma);
+          // A phone lying flat has no roll signal; centre instead of holding
+          // the last steering angle.
+          if (roll === null) setSteer(0);
+          else applyGyroReading(roll);
         });
+
+        // Rotating the phone to the other orientation changes the screen axes,
+        // so the next reading becomes the new neutral.
+        function recentreGyro() {
+          if (!state.gyro) return;
+          state.gyroNeutral = null;
+          state.gyroRaw = null;
+          setSteer(0);
+        }
+        window.addEventListener("orientationchange", recentreGyro);
+        screen.orientation?.addEventListener?.("change", recentreGyro);
 
         function requestWakeLock() {
           if ("wakeLock" in navigator) {

@@ -159,7 +159,13 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
 
     const address = phoneHost(info);
     const port = Number(info.port) || CONTROLLER_PORT;
-    const url = `http://${address}:${port}/controller?room=${room}`;
+    // Gyro needs DeviceOrientationEvent, which browsers only expose in a secure
+    // context. The controller server also listens over HTTPS on port + 1 with a
+    // cached self-signed certificate, so pair the phone there when it is up.
+    const securePort = Number(info.httpsPort) || 0;
+    const url = securePort
+      ? `https://${address}:${securePort}/controller?room=${room}`
+      : `http://${address}:${port}/controller?room=${room}`;
     emit({ room, url, server: true, status: "connecting" });
 
     let ws;

@@ -231,7 +231,12 @@ const browser = await chromium.launch({
   headless: true,
   args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
 });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  // The phone controller is served over HTTPS with a self-signed certificate so
+  // DeviceOrientationEvent exists; accept it in the test browser.
+  ignoreHTTPSErrors: true,
+});
 const pageErrors = [];
 const page = await context.newPage();
 page.on("console", (msg) => {
@@ -316,10 +321,18 @@ try {
   );
   const liveInfo = await fetch("http://127.0.0.1:4174/api/info").then((r) => r.json());
   const pairingHost = new URL(pairing.url).hostname;
+  const pairingUrl = new URL(pairing.url);
   check(
     "pairing link uses the LAN address, not loopback",
     pairingHost === liveInfo.lan &&
       !["localhost", "127.0.0.1", "[::1]"].includes(pairingHost)
+  );
+  check(
+    "pairing link uses HTTPS so gyro steering has a secure context",
+    pairingUrl.protocol === "https:" &&
+      Number(pairingUrl.port) === liveInfo.httpsPort &&
+      liveInfo.secure === true &&
+      liveInfo.httpsPort === liveInfo.port + 1
   );
   const pairingSaved = await page.evaluate(() => ({
     storedRoom: localStorage.getItem("tarmac.phone.room"),
@@ -637,7 +650,7 @@ try {
 
   // The controller is portrait-first: everything fits a 390x844 phone without
   // scrolling, with a full-width tall steer pad, side-by-side pedals and a
-  // two-row command bar (START + handbrake, then PAUSE / CAMERA / TILT).
+  // two-row command bar (START + handbrake, then PAUSE / CAMERA / GYRO).
   const portrait = await phonePage.evaluate(() => {
     const rect = (el) => {
       const r = el.getBoundingClientRect();
@@ -664,7 +677,7 @@ try {
       handbrake: byId("handbrake"),
       pause: byId("pause"),
       camera: byId("camera"),
-      tilt: byId("tilt"),
+      gyro: byId("gyro"),
     };
     const fits = Object.values(parts).every(
       (r) =>
@@ -717,9 +730,9 @@ try {
     sameRow(pp.start, pp.handbrake) &&
       pp.handbrake.left >= pp.start.right - 1 &&
       sameRow(pp.pause, pp.camera) &&
-      sameRow(pp.camera, pp.tilt) &&
+      sameRow(pp.camera, pp.gyro) &&
       pp.pause.left < pp.camera.left &&
-      pp.camera.left < pp.tilt.left &&
+      pp.camera.left < pp.gyro.left &&
       pp.start.bottom <= pp.pause.top + 1 &&
       pp.handbrake.bottom <= pp.camera.top + 1 &&
       pp.start.top < pp.pause.top - 10 &&
@@ -731,6 +744,394 @@ try {
       cells.every(
         (cell) => Math.abs(cell.top - cells[0].top) <= 2 && cell.width > 60 && cell.height > 20
       )
+  );
+
+  // Landscape is a first-class layout: steering fills the left column while
+  // telemetry, pedals and the two-row command bar stack on the right, with no
+  // gameplay rendered on the phone.
+  await phonePage.setViewportSize({ width: 844, height: 390 });
+  const landscape = await phonePage.evaluate(() => {
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      };
+    };
+    const byId = (id) => rect(document.getElementById(id));
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const parts = {
+      header: rect(document.querySelector(".shell > header")),
+      telemetry: rect(document.querySelector(".telemetry")),
+      steerWrap: rect(document.getElementById("steer-pad").parentElement),
+      wheel: byId("wheel"),
+      throttle: byId("throttle"),
+      brake: byId("brake"),
+      start: byId("start"),
+      handbrake: byId("handbrake"),
+      pause: byId("pause"),
+      camera: byId("camera"),
+      gyro: byId("gyro"),
+    };
+    const fits = Object.values(parts).every(
+      (r) =>
+        r.left >= -0.5 &&
+        r.top >= -0.5 &&
+        r.right <= vw + 0.5 &&
+        r.bottom <= vh + 0.5 &&
+        r.width > 0 &&
+        r.height > 0
+    );
+    const timeEl = document.getElementById("time");
+    return {
+      vw,
+      vh,
+      scrollWidth: document.documentElement.scrollWidth,
+      scrollHeight: document.documentElement.scrollHeight,
+      fits,
+      parts,
+      telemetryCells: Array.from(document.querySelectorAll(".telemetry > div")).map(rect),
+      timeClipped: timeEl.scrollWidth > timeEl.clientWidth + 1,
+      clippedCommands: Array.from(document.querySelectorAll(".bottom-bar .command"))
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => el.id),
+      bannerHidden: document.getElementById("game-banner").hidden,
+    };
+  });
+  const lp = landscape.parts;
+  const lcells = landscape.telemetryCells;
+  check(
+    "landscape phone layout fits one screen without scrolling",
+    landscape.vw === 844 &&
+      landscape.vh === 390 &&
+      landscape.scrollWidth <= landscape.vw &&
+      landscape.scrollHeight <= landscape.vh &&
+      landscape.fits &&
+      landscape.bannerHidden &&
+      !landscape.timeClipped &&
+      landscape.clippedCommands.length === 0,
+    JSON.stringify({
+      clipped: landscape.clippedCommands,
+      timeClipped: landscape.timeClipped,
+      scroll: [landscape.scrollWidth, landscape.scrollHeight],
+    })
+  );
+  check(
+    "landscape steering pad fills the left side with a large wheel",
+    lp.steerWrap.left <= 13 &&
+      lp.steerWrap.right <= lp.throttle.left - 4 &&
+      lp.steerWrap.bottom <= landscape.vh - 5 &&
+      lp.steerWrap.height >= landscape.vh - 60 &&
+      lp.steerWrap.width > lp.steerWrap.height * 1.1 &&
+      lp.wheel.width >= 190 &&
+      lp.wheel.left >= lp.steerWrap.left &&
+      lp.wheel.right <= lp.steerWrap.right &&
+      lp.wheel.top >= lp.steerWrap.top &&
+      lp.wheel.bottom <= lp.steerWrap.bottom,
+    JSON.stringify({ steer: lp.steerWrap, wheel: lp.wheel })
+  );
+  check(
+    "landscape telemetry and pedals stack in the right column",
+    lcells.length === 4 &&
+      lcells.every(
+        (cell) => Math.abs(cell.top - lcells[0].top) <= 2 && cell.width > 60 && cell.height > 20
+      ) &&
+      Math.abs(lp.telemetry.left - lp.steerWrap.right) <= 9 &&
+      Math.abs(lp.throttle.left - lp.telemetry.left) <= 2 &&
+      Math.abs(lp.brake.right - lp.telemetry.right) <= 2 &&
+      Math.abs(lp.throttle.top - lp.brake.top) <= 2 &&
+      Math.abs(lp.throttle.width - lp.brake.width) <= 2 &&
+      lp.throttle.right <= lp.brake.left - 4 &&
+      lp.throttle.top >= lcells[0].bottom &&
+      lp.throttle.height > 160 &&
+      lp.throttle.width > 140 &&
+      Math.abs(lp.throttle.left - lp.steerWrap.right) <= 9
+  );
+  check(
+    "landscape commands sit under the pedals as start plus tools",
+    sameRow(lp.start, lp.handbrake) &&
+      lp.handbrake.left >= lp.start.right - 1 &&
+      sameRow(lp.pause, lp.camera) &&
+      sameRow(lp.camera, lp.gyro) &&
+      lp.pause.left < lp.camera.left &&
+      lp.camera.left < lp.gyro.left &&
+      lp.start.top >= lp.throttle.bottom &&
+      lp.start.bottom <= lp.pause.top + 1 &&
+      lp.start.width > lp.handbrake.width * 1.8 &&
+      Math.abs(lp.pause.left - lp.telemetry.left) <= 2 &&
+      Math.abs(lp.gyro.right - lp.telemetry.right) <= 2 &&
+      [lp.start, lp.handbrake, lp.pause, lp.camera, lp.gyro].every(
+        (command) => command.height >= 38 && command.height <= 46
+      )
+  );
+
+  // Dragging the left-hand pad in landscape steers the game.
+  await phonePage.mouse.move(
+    lp.steerWrap.left + lp.steerWrap.width * 0.78,
+    lp.steerWrap.top + lp.steerWrap.height * 0.45
+  );
+  await phonePage.mouse.down();
+  await page.waitForFunction(() => window.__tarmac.controls.remote.steer > 0.45, null, {
+    timeout: 5000,
+    polling: 100,
+  });
+  const landscapeSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
+  await phonePage.mouse.up();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || Math.abs(remote.steer) < 0.05;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  check(
+    "landscape drag steering reaches the game and returns on release",
+    landscapeSteer > 0.45,
+    `steer=${landscapeSteer}`
+  );
+
+  // Gyro mode: synthetic deviceorientation events exercise the real roll
+  // projection, neutral calibration, ZERO, sensitivity and screen-angle axes.
+  const gyroFire = (beta, gamma) =>
+    phonePage.evaluate(
+      ([b, g]) => {
+        const event = new Event("deviceorientation");
+        Object.defineProperty(event, "beta", { value: b });
+        Object.defineProperty(event, "gamma", { value: g });
+        window.dispatchEvent(event);
+        return document.getElementById("steer-value").textContent;
+      },
+      [beta, gamma]
+    );
+  const gyroValue = () =>
+    phonePage.evaluate(() => parseFloat(document.getElementById("steer-value").textContent));
+  const gyroAngle = (angle) =>
+    phonePage.evaluate((value) => {
+      Object.defineProperty(screen.orientation, "angle", {
+        configurable: true,
+        get: () => value,
+      });
+      window.dispatchEvent(new Event("orientationchange"));
+    }, angle);
+  const gyroUi = () =>
+    phonePage.evaluate(() => {
+      const tray = document.getElementById("gyro-tray");
+      const wrap = document.getElementById("steer-pad").parentElement.getBoundingClientRect();
+      const trayRect = tray.getBoundingClientRect();
+      return {
+        label: document.getElementById("gyro").textContent,
+        pressed: document.getElementById("gyro").getAttribute("aria-pressed"),
+        active: document.querySelector(".shell").classList.contains("gyro-on"),
+        trayHidden: tray.hidden,
+        hint: document.getElementById("steer-hint").textContent,
+        steer: document.getElementById("steer-value").textContent,
+        pointerEvents: getComputedStyle(document.getElementById("steer-pad")).pointerEvents,
+        trayInside:
+          trayRect.left >= wrap.left - 0.5 &&
+          trayRect.right <= wrap.right + 0.5 &&
+          trayRect.top >= wrap.top - 0.5 &&
+          trayRect.bottom <= wrap.bottom + 0.5,
+        trayHeight: trayRect.height,
+        zeroHeight: document.getElementById("gyro-zero").getBoundingClientRect().height,
+        sensWidth: document.getElementById("gyro-sens").getBoundingClientRect().width,
+      };
+    });
+
+  await phonePage.click("#gyro");
+  await phonePage.waitForFunction(() => !document.getElementById("gyro-tray").hidden, null, {
+    timeout: 5000,
+  });
+  const gyroOn = await gyroUi();
+  check(
+    "gyro button enables a calibrated steering tray",
+    gyroOn.label === "GYRO ON" &&
+      gyroOn.pressed === "true" &&
+      gyroOn.active &&
+      !gyroOn.trayHidden &&
+      gyroOn.hint.includes("ROTATE PHONE") &&
+      gyroOn.pointerEvents === "none" &&
+      gyroOn.trayInside &&
+      gyroOn.trayHeight >= 40 &&
+      gyroOn.zeroHeight >= 36 &&
+      gyroOn.sensWidth > 60,
+    JSON.stringify(gyroOn)
+  );
+
+  await gyroAngle(90);
+  const gyroNeutral = await gyroFire(90, -90);
+  const gyroRight = await gyroFire(90, -72);
+  const gyroLeft = await gyroFire(90, -108);
+  check(
+    "landscape gyro roll steers right and left",
+    gyroNeutral === "0.00" &&
+      Math.abs(parseFloat(gyroRight) - 0.583) < 0.01 &&
+      Math.abs(parseFloat(gyroLeft) + 0.583) < 0.01,
+    JSON.stringify({ gyroNeutral, gyroRight, gyroLeft })
+  );
+  await page.waitForFunction(() => window.__tarmac.controls.remote.steer < -0.4, null, {
+    timeout: 5000,
+    polling: 100,
+  });
+  check("gyro steering reaches the game", true);
+
+  await phonePage.click("#gyro-zero");
+  const zeroPose = await gyroValue();
+  const zeroSamePose = await gyroFire(90, -108);
+  const zeroRight = await gyroFire(90, -90);
+  check(
+    "ZERO calibrates the current pose as straight",
+    Math.abs(zeroPose) < 0.001 &&
+      zeroSamePose === "0.00" &&
+      Math.abs(parseFloat(zeroRight) - 0.583) < 0.01,
+    JSON.stringify({ zeroPose, zeroSamePose, zeroRight })
+  );
+
+  await phonePage.click("#gyro-zero");
+  const tiltedSteer = await gyroFire(17.2, -42.3);
+  check(
+    "gyro roll is independent of the phone's tilt-back angle",
+    Math.abs(parseFloat(tiltedSteer) - 0.583) < 0.03,
+    `steer=${tiltedSteer}`
+  );
+  const flatSteer = await gyroFire(0, 0);
+  check("gyro centres when the phone lies flat", flatSteer === "0.00", `steer=${flatSteer}`);
+
+  await gyroAngle(90);
+  await gyroFire(90, -90);
+  const baseSteer = await gyroFire(90, -78);
+  const sensitivity = await phonePage.evaluate(() => {
+    const slider = document.getElementById("gyro-sens");
+    slider.value = "2";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    return {
+      label: document.getElementById("gyro-sens-value").textContent,
+      steer: document.getElementById("steer-value").textContent,
+      stored: localStorage.getItem("tarmac.phone.gyroSens"),
+    };
+  });
+  check(
+    "gyro sensitivity scales steering and persists",
+    Math.abs(parseFloat(baseSteer) - 0.375) < 0.01 &&
+      sensitivity.label === "2.0×" &&
+      Math.abs(parseFloat(sensitivity.steer) - 0.792) < 0.01 &&
+      sensitivity.stored === "2",
+    JSON.stringify({ baseSteer, ...sensitivity })
+  );
+  await phonePage.evaluate(() => {
+    const slider = document.getElementById("gyro-sens");
+    slider.value = "1";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  const axisChecks = [];
+  for (const [angle, neutralBeta, neutralGamma, rightBeta, rightGamma] of [
+    [90, 90, -90, 90, -78],
+    [270, 90, 90, 90, 102],
+    [180, -90, 0, -90, -12],
+    [0, 90, 0, 90, 12],
+  ]) {
+    await gyroAngle(angle);
+    const neutral = await gyroFire(neutralBeta, neutralGamma);
+    const right = await gyroFire(rightBeta, rightGamma);
+    axisChecks.push({ angle, neutral, right });
+  }
+  check(
+    "gyro maps roll for portrait and both landscape orientations",
+    axisChecks.every(
+      (entry) => entry.neutral === "0.00" && Math.abs(parseFloat(entry.right) - 0.375) < 0.01
+    ),
+    JSON.stringify(axisChecks)
+  );
+
+  await gyroAngle(0);
+  const resetSteer = await gyroValue();
+  const newNeutral = await gyroFire(90, 30);
+  const afterResetRight = await gyroFire(90, 42);
+  check(
+    "rotating the phone re-arms the gyro neutral",
+    resetSteer === 0 &&
+      newNeutral === "0.00" &&
+      Math.abs(parseFloat(afterResetRight) - 0.375) < 0.01,
+    JSON.stringify({ resetSteer, newNeutral, afterResetRight })
+  );
+
+  const gyroBeforeDrag = await gyroValue();
+  const dragPad = await phonePage.locator("#steer-pad").boundingBox();
+  await phonePage.mouse.move(
+    dragPad.x + dragPad.width * 0.2,
+    dragPad.y + dragPad.height * 0.35
+  );
+  await phonePage.mouse.down();
+  await phonePage.mouse.move(
+    dragPad.x + dragPad.width * 0.85,
+    dragPad.y + dragPad.height * 0.35,
+    { steps: 8 }
+  );
+  await phonePage.mouse.up();
+  await phonePage.waitForTimeout(120);
+  const gyroAfterDrag = await gyroValue();
+  check(
+    "gyro mode disables drag steering",
+    Math.abs(gyroBeforeDrag - gyroAfterDrag) < 0.001,
+    JSON.stringify({ gyroBeforeDrag, gyroAfterDrag })
+  );
+
+  await phonePage.click("#gyro");
+  await phonePage.waitForFunction(() => document.getElementById("gyro-tray").hidden, null, {
+    timeout: 3000,
+  });
+  const gyroOff = await gyroUi();
+  check(
+    "gyro off restores drag steering and recentres",
+    gyroOff.label === "GYRO" &&
+      gyroOff.pressed === "false" &&
+      !gyroOff.active &&
+      gyroOff.trayHidden &&
+      gyroOff.hint === "DRAG TO STEER" &&
+      gyroOff.steer === "0.00" &&
+      gyroOff.pointerEvents === "auto",
+    JSON.stringify(gyroOff)
+  );
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || Math.abs(remote.steer) < 0.05;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  const portraitPad = await phonePage.locator("#steer-pad").boundingBox();
+  await phonePage.mouse.move(
+    portraitPad.x + portraitPad.width * 0.8,
+    portraitPad.y + portraitPad.height * 0.5
+  );
+  await phonePage.mouse.down();
+  await page.waitForFunction(() => window.__tarmac.controls.remote.steer > 0.5, null, {
+    timeout: 5000,
+    polling: 100,
+  });
+  const portraitSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
+  await phonePage.mouse.up();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || Math.abs(remote.steer) < 0.05;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  check(
+    "portrait drag steering reaches the game and returns on release",
+    portraitSteer > 0.5,
+    `steer=${portraitSteer}`
   );
 
   const throttleBox = await phonePage.locator("#throttle").boundingBox();
