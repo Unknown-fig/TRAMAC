@@ -513,7 +513,8 @@ try {
   );
 
   // Shared challenge link boots straight into the fixed event.
-  await page.goto("http://localhost:5173/?daily=2026-12-14", { waitUntil: "load" });
+  const sharedDailyKey = await page.evaluate(() => window.__tarmac.daily().key);
+  await page.goto(`http://localhost:5173/?daily=${sharedDailyKey}`, { waitUntil: "load" });
   await page.waitForFunction(
     () => window.__tarmac?.snapshot().mode === "challenge",
     null,
@@ -533,7 +534,7 @@ try {
   });
   check(
     "sharedChallenge",
-    shared.id === "daily-2026-12-14" &&
+    shared.id === `daily-${sharedDailyKey}` &&
       shared.id === shared.expectedId &&
       shared.layout === shared.expectedLayout &&
       shared.car === shared.expectedCar &&
