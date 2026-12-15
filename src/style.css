@@ -3203,3 +3203,18 @@ body.photo #overlay {
     overflow-y: auto;
   }
 }
+
+/* Narrow desktop: lift the performance stats above the car title so the
+   name and spec stay readable instead of colliding in a short stage. Kept
+   last so short-height rules cannot re-introduce a bottom offset. */
+@media (max-width: 1160px) and (min-width: 981px) {
+  .stage-stats {
+    top: 44px;
+    right: 18px;
+    bottom: auto;
+  }
+
+  .stage-heading {
+    max-width: calc(100% - 52px);
+  }
+}
