@@ -148,6 +148,69 @@ try {
   latePad.close();
   await new Promise((resolve) => setTimeout(resolve, 150));
   check("late room is released", relay.rooms.size === 0);
+
+  // A phone already in a room survives the game leaving and is re-linked when
+  // the game reconnects to the same code; input sent while the game is away
+  // is dropped instead of being buffered into the next session.
+  const rejoinPad = await open("ws://127.0.0.1:4399/ws?role=pad&room=REJN");
+  await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === false);
+  const rejoinGame1 = await open("ws://127.0.0.1:4399/ws?role=game&room=REJN");
+  await waitFor(rejoinGame1, (m) => m.type === "hello" && m.room === "REJN");
+  const rejoinPads1 = await waitFor(rejoinGame1, (m) => m.type === "pads" && m.count === 1);
+  const rejoinLinked1 = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === true);
+  check(
+    "game join re-links a waiting phone",
+    rejoinPads1.count === 1 && rejoinLinked1.connected === true
+  );
+  rejoinGame1.close();
+  const rejoinDropped = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === false);
+  check("phone stays in the room when the game disconnects", rejoinDropped.connected === false);
+  rejoinPad.send(JSON.stringify({ type: "input", steer: 1, throttle: 1, brake: 0, handbrake: false }));
+  const rejoinGame2 = await open("ws://127.0.0.1:4399/ws?role=game&room=REJN");
+  const rejoinHello2 = await waitFor(rejoinGame2, (m) => m.type === "hello" && m.room === "REJN");
+  const rejoinPads2 = await waitFor(rejoinGame2, (m) => m.type === "pads" && m.count === 1);
+  const rejoinLinked2 = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === true);
+  check(
+    "game rejoin to the same code relinks the phone",
+    rejoinHello2.room === "REJN" && rejoinPads2.count === 1 && rejoinLinked2.connected === true
+  );
+  check(
+    "input sent while the game was away is not buffered",
+    !rejoinGame2.seen.some((message) => message.type === "input")
+  );
+  rejoinPad.send(JSON.stringify({ type: "input", steer: 0.25, throttle: 0.5, brake: 0, handbrake: false }));
+  const rejoinInput = await waitFor(rejoinGame2, (m) => m.type === "input");
+  check(
+    "rejoined phone input reaches the new game",
+    rejoinInput.steer === 0.25 && rejoinInput.throttle === 0.5
+  );
+  rejoinPad.close();
+  rejoinGame2.close();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  check("rejoin room is released", relay.rooms.size === 0);
+
+  // A fresh game tab for the same room replaces the stale game socket and
+  // takes over the pads without asking the phone to re-pair.
+  const staleGame = await open("ws://127.0.0.1:4399/ws?role=game&room=REPL");
+  await waitFor(staleGame, (m) => m.type === "hello" && m.room === "REPL");
+  const replPad = await open("ws://127.0.0.1:4399/ws?role=pad&room=REPL");
+  await waitFor(staleGame, (m) => m.type === "pads" && m.count === 1);
+  const freshGame = await open("ws://127.0.0.1:4399/ws?role=game&room=REPL");
+  await waitFor(freshGame, (m) => m.type === "hello" && m.room === "REPL");
+  const replPads = await waitFor(freshGame, (m) => m.type === "pads" && m.count === 1);
+  const replaced = await waitFor(staleGame, (m) => m.type === "error");
+  check(
+    "a newer game session replaces the old socket",
+    replPads.count === 1 && replaced.message.includes("Replaced")
+  );
+  replPad.send(JSON.stringify({ type: "input", steer: 0.5, throttle: 0, brake: 0, handbrake: false }));
+  const replInput = await waitFor(freshGame, (m) => m.type === "input");
+  check("replacement game receives the pad input", replInput.steer === 0.5);
+  staleGame.close();
+  replPad.close();
+  freshGame.close();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  check("replacement room is released", relay.rooms.size === 0);
 } finally {
   await relay.close();
 }
@@ -177,6 +240,9 @@ page.on("console", (msg) => {
 page.on("pageerror", (err) => pageErrors.push(`pageerror: ${err.message}`));
 
 let phoneSocket = null;
+let newSocket = null;
+let reloadedPad = null;
+let phonePage = null;
 try {
   await page.goto("http://localhost:5173/", { waitUntil: "load" });
   await page
@@ -194,11 +260,16 @@ try {
       options: padSelect.options.length,
       axisOptions: document.getElementById("steer-axis").options.length,
       deadzone: document.getElementById("controls-deadzone").value,
+      parentIsBody: modal.parentElement === document.body,
     };
   });
   check(
     "controls modal opens with a full mapping form",
-    opened.open && opened.options >= 1 && opened.axisOptions === 9 && opened.deadzone === "6"
+    opened.open &&
+      opened.options >= 1 &&
+      opened.axisOptions === 9 &&
+      opened.deadzone === "6" &&
+      opened.parentIsBody
   );
 
   // Remote input is merged into the same poll path as keyboard and gamepad.
@@ -250,6 +321,31 @@ try {
     pairingHost === liveInfo.lan &&
       !["localhost", "127.0.0.1", "[::1]"].includes(pairingHost)
   );
+  const pairingSaved = await page.evaluate(() => ({
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    connectHidden: document.getElementById("phone-connect").hidden,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+    qr: document.querySelector("#phone-qr svg") !== null,
+  }));
+  check(
+    "pairing state is saved and shown while waiting",
+    pairingSaved.storedRoom === pairing.room &&
+      pairingSaved.storedUrl === pairing.url &&
+      pairingSaved.qr &&
+      !pairingSaved.pairingHidden &&
+      !pairingSaved.connectHidden &&
+      pairingSaved.connectDisabled &&
+      pairingSaved.connectLabel === "WAITING FOR PHONE" &&
+      pairingSaved.status === "WAITING FOR PHONE" &&
+      pairingSaved.hudLabel === "PHONE WAITING" &&
+      pairingSaved.hudDot.includes("connecting")
+  );
   await page.screenshot({
     path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-controls.png",
   });
@@ -277,6 +373,23 @@ try {
     document.getElementById("controls-button").classList.contains("is-live")
   );
   check("controls button shows the live phone link", liveButton);
+  const liveHud = await page.evaluate(() => ({
+    label: document.getElementById("hud-phone-label").textContent,
+    dot: document.getElementById("hud-phone-dot").className,
+    title: document.getElementById("hud-phone").title,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+  }));
+  check(
+    "HUD phone pill and controls reflect the linked phone",
+    liveHud.label === "PHONE LINKED" &&
+      liveHud.dot.includes("online") &&
+      liveHud.title.includes(pairing.room) &&
+      liveHud.connectDisabled &&
+      liveHud.connectLabel === "PHONE LINKED" &&
+      liveHud.status === "1 PHONE LINKED"
+  );
 
   // Commands from the phone are handled like the keyboard shortcuts.
   await page.keyboard.press("Escape");
@@ -318,9 +431,182 @@ try {
   });
   check("phone pause command pauses the race", true);
 
+  // Resuming from the pause card restores the racing HUD; the HUD phone pill
+  // auto-pauses an active race and opens the controls sheet, where the link
+  // can be dropped and re-established on the same pairing code.
+  await page.click("#resume-button");
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.running && !snap.paused;
+    },
+    null,
+    { timeout: 5000 }
+  );
+  const racingHud = await page.evaluate(() => ({
+    racing: document.body.classList.contains("racing"),
+    overlayHidden: document.getElementById("overlay").classList.contains("hidden"),
+    pauseHidden: document.getElementById("pause-view").hidden,
+    pointerEvents: getComputedStyle(document.getElementById("hud-phone")).pointerEvents,
+    label: document.getElementById("hud-phone-label").textContent,
+  }));
+  check(
+    "resume restores the racing HUD with a clickable phone pill",
+    racingHud.racing &&
+      racingHud.overlayHidden &&
+      racingHud.pauseHidden &&
+      racingHud.pointerEvents === "auto" &&
+      racingHud.label === "PHONE LINKED"
+  );
+
+  await page.click("#hud-phone");
+  await page.waitForFunction(
+    () => !document.getElementById("controls-modal").hidden,
+    null,
+    { timeout: 5000 }
+  );
+  const hudPause = await page.evaluate(() => {
+    const snap = window.__tarmac.snapshot();
+    return {
+      running: snap.running,
+      paused: snap.paused,
+      modalHidden: document.getElementById("controls-modal").hidden,
+      pauseHidden: document.getElementById("pause-view").hidden,
+      overlayHidden: document.getElementById("overlay").classList.contains("hidden"),
+      racing: document.body.classList.contains("racing"),
+      note: document.getElementById("controls-note").textContent,
+    };
+  });
+  check(
+    "HUD phone pill auto-pauses the race and opens controls",
+    hudPause.running &&
+      hudPause.paused &&
+      !hudPause.modalHidden &&
+      !hudPause.pauseHidden &&
+      !hudPause.overlayHidden &&
+      !hudPause.racing
+  );
+
+  await page.click("#phone-disconnect");
+  await waitFor(phoneSocket, (m) => m.type === "game" && m.connected === false);
+  const disconnected = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    connectHidden: document.getElementById("phone-connect").hidden,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    note: document.getElementById("controls-note").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+  }));
+  check(
+    "disconnect keeps the saved pairing and offers reconnect",
+    disconnected.state.status === "idle" &&
+      disconnected.state.room === pairing.room &&
+      disconnected.state.url === pairing.url &&
+      disconnected.state.pads === 0 &&
+      disconnected.roomText === pairing.room &&
+      disconnected.urlText === pairing.url &&
+      !disconnected.pairingHidden &&
+      !disconnected.connectHidden &&
+      !disconnected.connectDisabled &&
+      disconnected.connectLabel === "RECONNECT PHONE" &&
+      disconnected.status === "DISCONNECTED" &&
+      disconnected.note === "PHONE LINK CLOSED" &&
+      disconnected.hudLabel === "PHONE" &&
+      disconnected.storedRoom === pairing.room &&
+      disconnected.storedUrl === pairing.url
+  );
+
+  await page.click("#phone-connect");
+  await page.waitForFunction(
+    () => window.__tarmac.remoteState.status === "connected",
+    null,
+    { timeout: 10000 }
+  );
+  await waitFor(phoneSocket, (m) => m.type === "game" && m.connected === true);
+  const reconnected = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+  }));
+  phoneSocket.send(
+    JSON.stringify({ type: "input", steer: 0.3, throttle: 0.55, brake: 0, handbrake: false })
+  );
+  await page.waitForTimeout(150);
+  const afterReconnect = await page.evaluate(() => window.__tarmac.controls);
+  check(
+    "reconnect reuses the same pairing code and relays input",
+    reconnected.state.status === "connected" &&
+      reconnected.state.room === pairing.room &&
+      reconnected.state.url === pairing.url &&
+      reconnected.state.pads === 1 &&
+      reconnected.roomText === pairing.room &&
+      reconnected.urlText === pairing.url &&
+      !reconnected.pairingHidden &&
+      reconnected.connectDisabled &&
+      reconnected.connectLabel === "PHONE LINKED" &&
+      reconnected.status === "1 PHONE LINKED" &&
+      reconnected.hudLabel === "PHONE LINKED" &&
+      reconnected.hudDot.includes("online") &&
+      reconnected.storedRoom === pairing.room &&
+      reconnected.storedUrl === pairing.url &&
+      afterReconnect.remote.active &&
+      afterReconnect.remote.throttle === 0.55 &&
+      afterReconnect.remote.steer === 0.3
+  );
+
+  await page.keyboard.press("Escape");
+  const afterEscape = await page.evaluate(() => {
+    const snap = window.__tarmac.snapshot();
+    return {
+      modalHidden: document.getElementById("controls-modal").hidden,
+      pauseHidden: document.getElementById("pause-view").hidden,
+      running: snap.running,
+      paused: snap.paused,
+    };
+  });
+  check(
+    "Escape closes controls after reconnect and keeps the race paused",
+    afterEscape.modalHidden &&
+      !afterEscape.pauseHidden &&
+      afterEscape.running &&
+      afterEscape.paused
+  );
+
+  await page.click("#pause-phone");
+  const pausePhoneOpened = await page.evaluate(() => {
+    const snap = window.__tarmac.snapshot();
+    return {
+      modalHidden: document.getElementById("controls-modal").hidden,
+      pauseHidden: document.getElementById("pause-view").hidden,
+      running: snap.running,
+      paused: snap.paused,
+    };
+  });
+  check(
+    "pause phone button opens controls",
+    !pausePhoneOpened.modalHidden &&
+      !pausePhoneOpened.pauseHidden &&
+      pausePhoneOpened.running &&
+      pausePhoneOpened.paused
+  );
+
   // The real phone page must boot from the served URL, link to the room and
   // send pointer input through the same relay.
-  const phonePage = await context.newPage();
+  phonePage = await context.newPage();
   await phonePage.setViewportSize({ width: 390, height: 844 });
   const phoneErrors = [];
   phonePage.on("console", (msg) => {
@@ -349,6 +635,104 @@ try {
     path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-phone.png",
   });
 
+  // The controller is portrait-first: everything fits a 390x844 phone without
+  // scrolling, with a full-width tall steer pad, side-by-side pedals and a
+  // two-row command bar (START + handbrake, then PAUSE / CAMERA / TILT).
+  const portrait = await phonePage.evaluate(() => {
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      };
+    };
+    const byId = (id) => rect(document.getElementById(id));
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const parts = {
+      header: rect(document.querySelector(".shell > header")),
+      telemetryRow: rect(document.querySelector(".telemetry")),
+      steerWrap: rect(document.getElementById("steer-pad").parentElement),
+      wheel: byId("wheel"),
+      throttle: byId("throttle"),
+      brake: byId("brake"),
+      start: byId("start"),
+      handbrake: byId("handbrake"),
+      pause: byId("pause"),
+      camera: byId("camera"),
+      tilt: byId("tilt"),
+    };
+    const fits = Object.values(parts).every(
+      (r) =>
+        r.left >= -0.5 &&
+        r.top >= -0.5 &&
+        r.right <= vw + 0.5 &&
+        r.bottom <= vh + 0.5 &&
+        r.width > 0 &&
+        r.height > 0
+    );
+    return {
+      vw,
+      vh,
+      scrollWidth: document.documentElement.scrollWidth,
+      scrollHeight: document.documentElement.scrollHeight,
+      fits,
+      parts,
+      telemetryCells: Array.from(document.querySelectorAll(".telemetry > div")).map(rect),
+    };
+  });
+  const pp = portrait.parts;
+  const cells = portrait.telemetryCells;
+  const sameRow = (a, b) => Math.abs(a.top - b.top) <= 2;
+  check(
+    "portrait phone layout fits one screen without scrolling",
+    portrait.vw === 390 &&
+      portrait.vh === 844 &&
+      portrait.scrollWidth <= portrait.vw &&
+      portrait.scrollHeight <= portrait.vh &&
+      portrait.fits
+  );
+  check(
+    "portrait steering pad spans the width with a large wheel",
+    pp.steerWrap.width >= portrait.vw - 32 &&
+      pp.steerWrap.height > 140 &&
+      pp.wheel.width > 120 &&
+      pp.wheel.height > 120
+  );
+  check(
+    "portrait pedals sit side by side as tall targets",
+    Math.abs(pp.throttle.top - pp.brake.top) <= 2 &&
+      Math.abs(pp.throttle.width - pp.brake.width) <= 2 &&
+      pp.throttle.right <= pp.brake.left + 1 &&
+      pp.throttle.height > 100 &&
+      pp.brake.height > 100 &&
+      pp.throttle.width > 100
+  );
+  check(
+    "portrait command bar groups start and handbrake above the tools",
+    sameRow(pp.start, pp.handbrake) &&
+      pp.handbrake.left >= pp.start.right - 1 &&
+      sameRow(pp.pause, pp.camera) &&
+      sameRow(pp.camera, pp.tilt) &&
+      pp.pause.left < pp.camera.left &&
+      pp.camera.left < pp.tilt.left &&
+      pp.start.bottom <= pp.pause.top + 1 &&
+      pp.handbrake.bottom <= pp.camera.top + 1 &&
+      pp.start.top < pp.pause.top - 10 &&
+      pp.start.width > pp.handbrake.width * 1.6
+  );
+  check(
+    "portrait telemetry shows four cells in a single row",
+    cells.length === 4 &&
+      cells.every(
+        (cell) => Math.abs(cell.top - cells[0].top) <= 2 && cell.width > 60 && cell.height > 20
+      )
+  );
+
   const throttleBox = await phonePage.locator("#throttle").boundingBox();
   await phonePage.mouse.move(
     throttleBox.x + throttleBox.width / 2,
@@ -358,12 +742,631 @@ try {
   await page.waitForFunction(
     () => window.__tarmac.controls.remote.throttle > 0.5,
     null,
-    { timeout: 5000 }
+    { timeout: 5000, polling: 100 }
   );
   check("phone touch throttle reaches the game", true);
   await phonePage.mouse.up();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || remote.throttle < 0.2;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+
+  // The room chip opens the pairing gate with the current code filled in.
+  // Cancel leaves the live connection alone and an invalid code keeps the
+  // gate open without touching the room.
+  await phonePage.click("#room-chip");
+  const gateOpen = await phonePage.evaluate(() => ({
+    gateHidden: document.getElementById("room-gate").hidden,
+    cancelHidden: document.getElementById("room-cancel").hidden,
+    inputValue: document.getElementById("room-input").value,
+    chip: document.getElementById("room-code").textContent,
+  }));
+  await phonePage.fill("#room-input", "ZZ");
+  await phonePage.click("#room-join");
+  const gateInvalid = await phonePage.evaluate(() => ({
+    error: document.getElementById("room-error").textContent,
+    gateHidden: document.getElementById("room-gate").hidden,
+    chip: document.getElementById("room-code").textContent,
+    search: window.location.search,
+    linkLabel: document.getElementById("link-label").textContent,
+  }));
+  await phonePage.click("#room-cancel");
+  const gateCancelled = await phonePage.evaluate(() => ({
+    gateHidden: document.getElementById("room-gate").hidden,
+    error: document.getElementById("room-error").textContent,
+    chip: document.getElementById("room-code").textContent,
+    linkLabel: document.getElementById("link-label").textContent,
+  }));
+  const gameDuringGate = await page.evaluate(() => window.__tarmac.remoteState);
+  check(
+    "room chip opens a gate that validates and cancels safely",
+    !gateOpen.gateHidden &&
+      !gateOpen.cancelHidden &&
+      gateOpen.inputValue === pairing.room &&
+      gateOpen.chip === pairing.room &&
+      gateInvalid.error.length > 0 &&
+      !gateInvalid.gateHidden &&
+      gateInvalid.chip === pairing.room &&
+      gateInvalid.search === `?room=${pairing.room}` &&
+      gateInvalid.linkLabel === "LINKED" &&
+      gateCancelled.gateHidden &&
+      gateCancelled.error === "" &&
+      gateCancelled.chip === pairing.room &&
+      gateCancelled.linkLabel === "LINKED" &&
+      gameDuringGate.room === pairing.room &&
+      gameDuringGate.status === "connected"
+  );
+
+  // Switching rooms while holding the throttle must release every control
+  // and clear telemetry, then wait for a game in the new room.
+  const otherRoom = pairing.room === "Q8Z9" ? "Z9Q8" : "Q8Z9";
+  await phonePage.mouse.move(
+    throttleBox.x + throttleBox.width / 2,
+    throttleBox.y + throttleBox.height / 2
+  );
+  await phonePage.mouse.down();
+  await phonePage.waitForFunction(
+    () =>
+      document.getElementById("throttle").classList.contains("active") &&
+      document.getElementById("throttle").querySelector("b").textContent === "100%",
+    null,
+    { timeout: 5000 }
+  );
+  const switched = await phonePage.evaluate((nextRoom) => {
+    // Programmatic clicks keep the pointer captured by the throttle.
+    document.getElementById("room-chip").click();
+    const input = document.getElementById("room-input");
+    input.value = nextRoom.toLowerCase();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const normalized = input.value;
+    document.getElementById("room-join").click();
+    return {
+      normalized,
+      gateHidden: document.getElementById("room-gate").hidden,
+      cancelHidden: document.getElementById("room-cancel").hidden,
+      chip: document.getElementById("room-code").textContent,
+      search: window.location.search,
+      linkLabel: document.getElementById("link-label").textContent,
+      throttleActive: document.getElementById("throttle").classList.contains("active"),
+      throttleText: document.getElementById("throttle").querySelector("b").textContent,
+      brakeText: document.getElementById("brake").querySelector("b").textContent,
+      steerValue: document.getElementById("steer-value").textContent,
+      handbrakeOn: document.getElementById("handbrake").classList.contains("on"),
+      telemetry: {
+        speed: document.getElementById("speed").textContent,
+        gear: document.getElementById("gear").textContent,
+        lap: document.getElementById("lap").textContent,
+        time: document.getElementById("time").textContent,
+      },
+    };
+  }, otherRoom);
+  await phonePage.mouse.up();
+  await phonePage.waitForFunction(
+    () =>
+      document.getElementById("link-label").textContent === "WAITING" &&
+      document.getElementById("game-banner").hidden === false,
+    null,
+    { timeout: 10000 }
+  );
+  await page.waitForFunction(
+    () => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 1;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  const waitingPhone = await phonePage.evaluate(() => ({
+    chip: document.getElementById("room-code").textContent,
+    search: window.location.search,
+    linkLabel: document.getElementById("link-label").textContent,
+    linkDot: document.getElementById("link-dot").className,
+    bannerHidden: document.getElementById("game-banner").hidden,
+    bannerText: document.getElementById("game-banner").textContent.trim(),
+    gateHidden: document.getElementById("room-gate").hidden,
+  }));
+  const gameAfterSwitch = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+  }));
+  check(
+    "switching rooms resets active inputs and telemetry",
+    switched.normalized === otherRoom &&
+      switched.gateHidden === true &&
+      switched.cancelHidden === true &&
+      switched.chip === otherRoom &&
+      switched.search === `?room=${otherRoom}` &&
+      switched.linkLabel === "CONNECTING" &&
+      switched.throttleActive === false &&
+      switched.throttleText === "0%" &&
+      switched.brakeText === "0%" &&
+      switched.steerValue === "0.00" &&
+      switched.handbrakeOn === false &&
+      switched.telemetry.speed === "0" &&
+      switched.telemetry.gear === "N" &&
+      switched.telemetry.lap === "1" &&
+      switched.telemetry.time === "0:00.000"
+  );
+  check(
+    "switching rooms waits for a game while the old game stays paired",
+    waitingPhone.chip === otherRoom &&
+      waitingPhone.search === `?room=${otherRoom}` &&
+      waitingPhone.linkLabel === "WAITING" &&
+      !waitingPhone.linkDot.includes("online") &&
+      waitingPhone.bannerHidden === false &&
+      waitingPhone.bannerText.includes("GAME OFFLINE") &&
+      waitingPhone.gateHidden &&
+      gameAfterSwitch.state.room === pairing.room &&
+      gameAfterSwitch.state.status === "connected" &&
+      gameAfterSwitch.state.pads === 1 &&
+      gameAfterSwitch.roomText === pairing.room &&
+      gameAfterSwitch.urlText === pairing.url &&
+      gameAfterSwitch.connectLabel === "PHONE LINKED" &&
+      gameAfterSwitch.status === "1 PHONE LINKED"
+  );
+
+  await phonePage.click("#room-chip");
+  const returnGate = await phonePage.evaluate(() => ({
+    gateHidden: document.getElementById("room-gate").hidden,
+    cancelHidden: document.getElementById("room-cancel").hidden,
+    inputValue: document.getElementById("room-input").value,
+  }));
+  const returned = await phonePage.evaluate((target) => {
+    const input = document.getElementById("room-input");
+    input.value = target;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    document.getElementById("room-join").click();
+    return {
+      gateHidden: document.getElementById("room-gate").hidden,
+      cancelHidden: document.getElementById("room-cancel").hidden,
+      chip: document.getElementById("room-code").textContent,
+      search: window.location.search,
+    };
+  }, pairing.room);
+  await phonePage.waitForFunction(
+    () =>
+      document.getElementById("link-label").textContent === "LINKED" &&
+      document.getElementById("game-banner").hidden === true,
+    null,
+    { timeout: 10000 }
+  );
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 2 && state.room === room;
+    },
+    pairing.room,
+    { timeout: 12000, polling: 100 }
+  );
+  const relinked = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+  }));
+  check(
+    "returning the phone to the paired room relinks with the saved code",
+    !returnGate.gateHidden &&
+      !returnGate.cancelHidden &&
+      returnGate.inputValue === otherRoom &&
+      returned.gateHidden &&
+      returned.cancelHidden &&
+      returned.chip === pairing.room &&
+      returned.search === `?room=${pairing.room}` &&
+      relinked.state.room === pairing.room &&
+      relinked.state.url === pairing.url &&
+      relinked.state.status === "connected" &&
+      relinked.state.pads === 2 &&
+      relinked.roomText === pairing.room &&
+      relinked.connectLabel === "PHONE LINKED" &&
+      relinked.status === "2 PHONES LINKED"
+  );
+
+  // Dropping the game side keeps the saved pairing for reconnect and shows
+  // the game-offline banner on the phone, which waits in the room.
+  await page.evaluate(() => window.__tarmac.remote.disconnect());
+  await waitFor(phoneSocket, (m) => m.type === "game" && m.connected === false);
+  await phonePage.waitForFunction(
+    () =>
+      document.getElementById("link-label").textContent === "WAITING" &&
+      document.getElementById("game-banner").hidden === false,
+    null,
+    { timeout: 10000 }
+  );
+  const dropped = {
+    phone: await phonePage.evaluate(() => ({
+      linkLabel: document.getElementById("link-label").textContent,
+      linkDot: document.getElementById("link-dot").className,
+      bannerHidden: document.getElementById("game-banner").hidden,
+      bannerText: document.getElementById("game-banner").textContent.trim(),
+    })),
+    game: await page.evaluate(() => ({
+      state: window.__tarmac.remoteState,
+      roomText: document.getElementById("phone-room").textContent,
+      urlText: document.getElementById("phone-url").textContent,
+      pairingHidden: document.getElementById("phone-pairing").hidden,
+      connectHidden: document.getElementById("phone-connect").hidden,
+      connectDisabled: document.getElementById("phone-connect").disabled,
+      connectLabel: document.getElementById("phone-connect-label").textContent,
+      status: document.getElementById("phone-status").textContent,
+      hudLabel: document.getElementById("hud-phone-label").textContent,
+      hudDot: document.getElementById("hud-phone-dot").className,
+      storedRoom: localStorage.getItem("tarmac.phone.room"),
+      storedUrl: localStorage.getItem("tarmac.phone.url"),
+    })),
+  };
+  check(
+    "game disconnect shows the waiting banner and keeps the pairing",
+    dropped.phone.linkLabel === "WAITING" &&
+      !dropped.phone.linkDot.includes("online") &&
+      dropped.phone.bannerHidden === false &&
+      dropped.phone.bannerText.includes("GAME OFFLINE") &&
+      dropped.game.state.status === "idle" &&
+      dropped.game.state.room === pairing.room &&
+      dropped.game.state.url === pairing.url &&
+      dropped.game.state.pads === 0 &&
+      dropped.game.roomText === pairing.room &&
+      dropped.game.urlText === pairing.url &&
+      !dropped.game.pairingHidden &&
+      !dropped.game.connectHidden &&
+      !dropped.game.connectDisabled &&
+      dropped.game.connectLabel === "RECONNECT PHONE" &&
+      dropped.game.status === "DISCONNECTED" &&
+      dropped.game.hudLabel === "PHONE" &&
+      !dropped.game.hudDot.includes("online") &&
+      !dropped.game.hudDot.includes("connecting") &&
+      dropped.game.storedRoom === pairing.room &&
+      dropped.game.storedUrl === pairing.url
+  );
+
+  await page.click("#phone-connect");
+  await phonePage.waitForFunction(
+    () =>
+      document.getElementById("link-label").textContent === "LINKED" &&
+      document.getElementById("game-banner").hidden === true,
+    null,
+    { timeout: 10000 }
+  );
+  await waitFor(phoneSocket, (m) => m.type === "game" && m.connected === true);
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 2 && state.room === room;
+    },
+    pairing.room,
+    { timeout: 12000, polling: 100 }
+  );
+  const gameBack = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    status: document.getElementById("phone-status").textContent,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+  }));
+  const phoneBack = await phonePage.evaluate(() => ({
+    linkLabel: document.getElementById("link-label").textContent,
+    linkDot: document.getElementById("link-dot").className,
+    bannerHidden: document.getElementById("game-banner").hidden,
+  }));
+  check(
+    "reconnecting the game relinks the waiting phone on the same code",
+    gameBack.state.status === "connected" &&
+      gameBack.state.room === pairing.room &&
+      gameBack.state.pads === 2 &&
+      gameBack.status === "2 PHONES LINKED" &&
+      gameBack.connectLabel === "PHONE LINKED" &&
+      gameBack.hudLabel === "PHONE LINKED" &&
+      gameBack.hudDot.includes("online") &&
+      phoneBack.linkLabel === "LINKED" &&
+      phoneBack.linkDot.includes("online") &&
+      phoneBack.bannerHidden === true
+  );
+
+  const throttleBox2 = await phonePage.locator("#throttle").boundingBox();
+  await phonePage.mouse.move(
+    throttleBox2.x + throttleBox2.width / 2,
+    throttleBox2.y + throttleBox2.height / 2
+  );
+  await phonePage.mouse.down();
+  await phonePage.waitForFunction(
+    () => document.getElementById("throttle").classList.contains("active"),
+    null,
+    { timeout: 5000 }
+  );
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return remote.active && remote.throttle > 0.5;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  const rejoinInput = await page.evaluate(() => window.__tarmac.controls);
+  await phonePage.mouse.up();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || remote.throttle < 0.2;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  check(
+    "touch throttle drives the game again after the link returns",
+    rejoinInput.remote.active && rejoinInput.remote.throttle > 0.5
+  );
+
   check("no errors on the phone page", phoneErrors.length === 0, phoneErrors.join(" | "));
   await phonePage.close();
+
+  // Regenerating swaps to a fresh code, keeps the LAN host and QR target,
+  // abandons the old room and waits for a phone on the new code.
+  const beforeNewCode = await page.evaluate(() => window.__tarmac.remoteState);
+  await page.click("#phone-new-code");
+  await page.waitForFunction(
+    (oldRoom) => {
+      const state = window.__tarmac.remoteState;
+      return (
+        state.status === "waiting" &&
+        state.room !== oldRoom &&
+        state.url.includes(`room=${state.room}`)
+      );
+    },
+    beforeNewCode.room,
+    { timeout: 15000, polling: 100 }
+  );
+  const afterNewCode = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    newCodeHidden: document.getElementById("phone-new-code").hidden,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    status: document.getElementById("phone-status").textContent,
+    note: document.getElementById("controls-note").textContent,
+    noteHidden: document.getElementById("controls-note").hidden,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+    qr: document.querySelector("#phone-qr svg") !== null,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+  }));
+  const oldGameDrop = await waitFor(
+    phoneSocket,
+    (m) => m.type === "game" && m.connected === false
+  );
+  const newUrl = new URL(afterNewCode.state.url);
+  const oldUrl = new URL(pairing.url);
+  check(
+    "new pairing code switches rooms and keeps the link host",
+    /^[A-Z0-9]{4}$/.test(afterNewCode.state.room) &&
+      afterNewCode.state.room !== beforeNewCode.room &&
+      newUrl.host === oldUrl.host &&
+      newUrl.pathname === oldUrl.pathname &&
+      newUrl.searchParams.get("room") === afterNewCode.state.room &&
+      afterNewCode.state.url !== beforeNewCode.url &&
+      afterNewCode.state.status === "waiting" &&
+      afterNewCode.state.pads === 0 &&
+      afterNewCode.roomText === afterNewCode.state.room &&
+      afterNewCode.urlText === afterNewCode.state.url &&
+      !afterNewCode.pairingHidden &&
+      !afterNewCode.newCodeHidden &&
+      afterNewCode.qr &&
+      afterNewCode.storedRoom === afterNewCode.state.room &&
+      afterNewCode.storedUrl === afterNewCode.state.url &&
+      oldGameDrop.connected === false
+  );
+  check(
+    "new pairing code shows waiting state and note",
+    afterNewCode.connectDisabled &&
+      afterNewCode.connectLabel === "WAITING FOR PHONE" &&
+      afterNewCode.status === "WAITING FOR PHONE" &&
+      afterNewCode.note === "NEW PAIRING CODE" &&
+      !afterNewCode.noteHidden &&
+      afterNewCode.hudLabel === "PHONE WAITING" &&
+      afterNewCode.hudDot.includes("connecting")
+  );
+
+  newSocket = await open(
+    `ws://127.0.0.1:4174/ws?role=pad&room=${afterNewCode.state.room}`
+  );
+  await waitFor(newSocket, (m) => m.type === "hello" && m.role === "pad");
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 1 && state.room === room;
+    },
+    afterNewCode.state.room,
+    { timeout: 10000, polling: 100 }
+  );
+  const newLinked = await page.evaluate(() => ({
+    status: document.getElementById("phone-status").textContent,
+    label: document.getElementById("phone-connect-label").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+    isLive: document.getElementById("controls-button").classList.contains("is-live"),
+  }));
+  check(
+    "new code accepts a fresh phone link",
+    newLinked.status === "1 PHONE LINKED" &&
+      newLinked.label === "PHONE LINKED" &&
+      newLinked.hudLabel === "PHONE LINKED" &&
+      newLinked.hudDot.includes("online") &&
+      newLinked.isLive
+  );
+  newSocket.send(
+    JSON.stringify({ type: "input", steer: -0.4, throttle: 0.6, brake: 0, handbrake: true })
+  );
+  // The abandoned room has no game socket, so a pad still sitting on the old
+  // code must not leak input into the new session.
+  phoneSocket.send(
+    JSON.stringify({ type: "input", steer: 1, throttle: 0, brake: 1, handbrake: false })
+  );
+  await page.waitForTimeout(150);
+  const newRoomInput = await page.evaluate(() => window.__tarmac.controls);
+  check(
+    "new code relays only its own phone input",
+    newRoomInput.remote.active &&
+      newRoomInput.remote.steer === -0.4 &&
+      newRoomInput.remote.throttle === 0.6 &&
+      newRoomInput.remote.brake === 0 &&
+      newRoomInput.remote.handbrake === true
+  );
+  newSocket.close();
+  newSocket = null;
+  await page.waitForFunction(
+    () => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "waiting" && state.pads === 0;
+    },
+    null,
+    { timeout: 10000, polling: 100 }
+  );
+
+  // A full reload restores the saved code and URL in idle state, and the
+  // explicit reconnect action still links a phone on that same code.
+  const savedBeforeReload = {
+    room: afterNewCode.state.room,
+    url: afterNewCode.state.url,
+  };
+  await page.reload({ waitUntil: "load" });
+  await page.waitForFunction(() => window.__tarmac?.remoteState !== undefined, null, {
+    timeout: 30000,
+    polling: 100,
+  });
+  const restored = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    connectHidden: document.getElementById("phone-connect").hidden,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    hint: document.getElementById("phone-hint").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+    title: document.getElementById("hud-phone").title,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+    modalHidden: document.getElementById("controls-modal").hidden,
+    live: document.getElementById("controls-button").classList.contains("is-live"),
+  }));
+  const restoredQr = await page
+    .waitForFunction(
+      (url) => {
+        const svg = document.querySelector("#phone-qr svg");
+        return (
+          document.getElementById("phone-url").textContent === url &&
+          svg !== null &&
+          svg.childElementCount > 0
+        );
+      },
+      savedBeforeReload.url,
+      { timeout: 15000, polling: 100 }
+    )
+    .then(() => true)
+    .catch(() => false);
+  check(
+    "reload restores the saved pairing in idle state",
+    restored.state.status === "idle" &&
+      restored.state.room === savedBeforeReload.room &&
+      restored.state.url === savedBeforeReload.url &&
+      restored.state.pads === 0 &&
+      restored.roomText === savedBeforeReload.room &&
+      restored.urlText === savedBeforeReload.url &&
+      !restored.pairingHidden &&
+      !restored.connectHidden &&
+      !restored.connectDisabled &&
+      restored.connectLabel === "RECONNECT PHONE" &&
+      restored.status === "DISCONNECTED" &&
+      restored.hint.includes(savedBeforeReload.room) &&
+      restored.hudLabel === "PHONE" &&
+      !restored.hudDot.includes("online") &&
+      !restored.hudDot.includes("connecting") &&
+      restored.title.includes(savedBeforeReload.room) &&
+      restored.storedRoom === savedBeforeReload.room &&
+      restored.storedUrl === savedBeforeReload.url &&
+      restored.modalHidden &&
+      !restored.live &&
+      restoredQr
+  );
+
+  await page.click("#controls-button");
+  await page.click("#phone-connect");
+  await page.waitForFunction(
+    (expected) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "waiting" && state.room === expected.room && state.url === expected.url;
+    },
+    savedBeforeReload,
+    { timeout: 15000, polling: 100 }
+  );
+  const restoredWaiting = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+  }));
+  check(
+    "reconnect after reload reuses the restored code",
+    restoredWaiting.state.room === savedBeforeReload.room &&
+      restoredWaiting.state.url === savedBeforeReload.url &&
+      restoredWaiting.roomText === savedBeforeReload.room &&
+      restoredWaiting.urlText === savedBeforeReload.url &&
+      restoredWaiting.connectDisabled &&
+      restoredWaiting.connectLabel === "WAITING FOR PHONE" &&
+      restoredWaiting.status === "WAITING FOR PHONE" &&
+      restoredWaiting.storedRoom === savedBeforeReload.room &&
+      restoredWaiting.storedUrl === savedBeforeReload.url
+  );
+  reloadedPad = await open(
+    `ws://127.0.0.1:4174/ws?role=pad&room=${savedBeforeReload.room}`
+  );
+  await waitFor(reloadedPad, (m) => m.type === "hello" && m.role === "pad");
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 1 && state.room === room;
+    },
+    savedBeforeReload.room,
+    { timeout: 10000, polling: 100 }
+  );
+  const reloadedLinked = await page.evaluate(() => ({
+    status: document.getElementById("phone-status").textContent,
+    label: document.getElementById("phone-connect-label").textContent,
+    hudLabel: document.getElementById("hud-phone-label").textContent,
+    hudDot: document.getElementById("hud-phone-dot").className,
+  }));
+  reloadedPad.send(
+    JSON.stringify({ type: "input", steer: 0.2, throttle: 0.7, brake: 0, handbrake: false })
+  );
+  await page.waitForTimeout(150);
+  const reloadedInput = await page.evaluate(() => window.__tarmac.controls);
+  check(
+    "restored pairing links a phone and relays input",
+    reloadedLinked.status === "1 PHONE LINKED" &&
+      reloadedLinked.label === "PHONE LINKED" &&
+      reloadedLinked.hudLabel === "PHONE LINKED" &&
+      reloadedLinked.hudDot.includes("online") &&
+      reloadedInput.remote.active &&
+      Math.abs(reloadedInput.remote.throttle - 0.7) < 1e-9 &&
+      Math.abs(reloadedInput.remote.steer - 0.2) < 1e-9
+  );
+  reloadedPad.close();
+  reloadedPad = null;
 
   check("no page errors during the controls run", pageErrors.length === 0, pageErrors.join(" | "));
 
@@ -531,6 +1534,8 @@ try {
   await wheelContext.close();
 } finally {
   phoneSocket?.close();
+  newSocket?.close();
+  reloadedPad?.close();
   await browser.close();
 }
 

@@ -17,6 +17,7 @@ import {
   rankStandings,
 } from "../src/lap-data.js";
 import { createReplayBuffer } from "../src/replay.js";
+import { CAR_COLLIDER, obbContact } from "../src/collision.js";
 
 const failures = [];
 const results = {};
@@ -123,6 +124,49 @@ check(
   standings.map((entry) => entry.name).join(",") === "D,C,B,A"
 );
 
+// Oriented-box car contact: separated boxes return null, overlapping boxes
+// return the shortest push (normal from b towards a) plus a finite contact point.
+const boxAt = (x, z, heading = 0) => ({ x, z, heading });
+const center = boxAt(0, 0);
+check(
+  "obbContactSeparated",
+  obbContact(center, boxAt(0, 6)) === null &&
+    obbContact(center, boxAt(2.2, 0)) === null &&
+    obbContact(center, boxAt(0, -CAR_COLLIDER.halfLength * 2 - 0.05)) === null
+);
+const rearEnd = obbContact(center, boxAt(0, 4.4));
+const sideRub = obbContact(center, boxAt(1.7, 0));
+const flipped = obbContact(boxAt(0, 4.4), center);
+check(
+  "obbContactNormals",
+  rearEnd &&
+    Math.abs(rearEnd.depth - (CAR_COLLIDER.halfLength * 2 - 4.4)) < 1e-6 &&
+    Math.abs(rearEnd.nx) < 1e-6 &&
+    Math.abs(rearEnd.nz + 1) < 1e-6 &&
+    sideRub &&
+    Math.abs(sideRub.depth - (CAR_COLLIDER.halfWidth * 2 - 1.7)) < 1e-6 &&
+    Math.abs(sideRub.nx + 1) < 1e-6 &&
+    Math.abs(sideRub.nz) < 1e-6 &&
+    flipped &&
+    Math.abs(flipped.depth - rearEnd.depth) < 1e-6 &&
+    Math.abs(flipped.nx + rearEnd.nx) < 1e-6 &&
+    Math.abs(flipped.nz + rearEnd.nz) < 1e-6
+);
+// A 90-degree-rotated car (length along x) touching a sideways car at x=3.2
+// overlaps 2.42 + 1.0 - 3.2 = 0.22 m and must be pushed towards -x.
+const rotated = obbContact(boxAt(0, 0, Math.PI / 2), boxAt(3.2, 0, 0));
+check(
+  "obbContactRotated",
+  rotated &&
+    Math.abs(rotated.depth - 0.22) < 1e-6 &&
+    Math.abs(rotated.nx + 1) < 1e-6 &&
+    Math.abs(rotated.nz) < 1e-6 &&
+    Number.isFinite(rotated.cx) &&
+    Number.isFinite(rotated.cz) &&
+    rotated.cx > -CAR_COLLIDER.halfLength &&
+    rotated.cx < 3.2
+);
+
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
 const requiredIds = [
@@ -150,6 +194,16 @@ const requiredIds = [
   "photo-shot",
   "share-modal",
   "share-canvas",
+  "damage",
+  "damage-fill",
+  "damage-value",
+  "damage-vignette",
+  "hud-phone",
+  "hud-phone-dot",
+  "hud-phone-label",
+  "pause-phone",
+  "phone-connect-label",
+  "phone-new-code",
 ];
 check(
   "markup",
@@ -159,9 +213,51 @@ check(
 );
 check(
   "styles",
-  [".medals", ".challenge-grid", ".results-card", ".replay-bar", ".photo-toolbar", ".share-card"].every(
-    (selector) => css.includes(selector)
-  )
+  [
+    ".medals",
+    ".challenge-grid",
+    ".results-card",
+    ".replay-bar",
+    ".photo-toolbar",
+    ".share-card",
+    ".damage-row",
+    ".damage-track",
+    ".damage-value",
+    ".hud-phone",
+    ".phone-start:disabled",
+  ].every((selector) => css.includes(selector))
+);
+
+// The damage HUD, phone pill and 3-up pause tools are part of the collision /
+// phone-controller feature set. The controls modal must sit at body level so
+// it can open over the pause screen without inheriting overlay styles.
+const pauseToolsMarkup = html.slice(
+  html.indexOf('<div class="pause-tools">'),
+  html.indexOf('class="pause-actions"')
+);
+const modalIndex = html.indexOf('id="controls-modal"');
+const modalTagStart = modalIndex === -1 ? -1 : html.lastIndexOf("<div", modalIndex);
+const markupBeforeModal = modalTagStart === -1 ? "" : html.slice(0, modalTagStart);
+const openDivsBeforeModal = (markupBeforeModal.match(/<div\b/gi) ?? []).length;
+const closeDivsBeforeModal = (markupBeforeModal.match(/<\/div>/gi) ?? []).length;
+check(
+  "collisionUiMarkup",
+  ["pause-replay", "pause-photo", "pause-phone"].every((id) =>
+    pauseToolsMarkup.includes(`id="${id}"`)
+  ) &&
+    (pauseToolsMarkup.match(/<button/g) ?? []).length === 3 &&
+    modalIndex !== -1 &&
+    openDivsBeforeModal === closeDivsBeforeModal &&
+    modalIndex < html.indexOf('<script type="module"')
+);
+check(
+  "damageStyles",
+  css.includes("#damage-vignette") &&
+    css.includes(".damage-row.warn") &&
+    css.includes(".damage-row.critical") &&
+    css.includes(".hud-phone i.online") &&
+    css.includes("body.racing .hud-phone") &&
+    /\.pause-tools\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/.test(css)
 );
 
 // ---------------------------------------------------------------- browser
@@ -398,6 +494,203 @@ try {
       !raceHud.hidden &&
       raceHud.badge === "RACE" &&
       raceHud.lapTotal.includes("3")
+  );
+
+  // Car-to-car clash: armRivalClash puts a faster player right behind a slower
+  // rival. Poll every animation frame inside the page so the transient FX and
+  // damage HUD are captured on the first frame the hit lands.
+  const clash = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const t = window.__tarmac;
+        const pre = t.armRivalClash();
+        const baseStats = { ...t.stats };
+        let frames = 0;
+        let maxSparks = 0;
+        let maxSmoke = 0;
+        const started = performance.now();
+
+        function readHud() {
+          const row = document.getElementById("damage");
+          const fill = document.getElementById("damage-fill");
+          const value = document.getElementById("damage-value");
+          const vignette = document.getElementById("damage-vignette");
+          return {
+            rowHidden: row.hidden,
+            value: value.textContent,
+            fillWidth: fill.style.width,
+            fillColor: getComputedStyle(fill).backgroundColor,
+            vignette: Number(vignette.style.opacity),
+            warn: row.classList.contains("warn"),
+            critical: row.classList.contains("critical"),
+          };
+        }
+
+        function poll() {
+          frames += 1;
+          const fx = t.fx;
+          maxSparks = Math.max(maxSparks, fx.sparks);
+          maxSmoke = Math.max(maxSmoke, fx.smoke);
+          const damage = t.damage;
+          if (damage > 0) {
+            const entries = t.rivalEntries;
+            const rival = entries[0];
+            const snap = t.snapshot();
+            resolve({
+              pre,
+              baseStats,
+              frames,
+              maxSparks,
+              maxSmoke,
+              captured: {
+                damage,
+                rivalDamage: rival?.damage ?? 0,
+                entriesDamage: entries.map((entry) => entry.damage),
+                rival: {
+                  x: rival?.x,
+                  z: rival?.z,
+                  speed: rival?.speed,
+                  heading: rival?.heading,
+                },
+                handling: t.handling,
+                snapshot: { damage: snap.damage, handling: snap.handling },
+                player: { x: t.carState.x, z: t.carState.z, speed: t.carState.speed },
+                hud: readHud(),
+                fx: { sparks: fx.sparks, smoke: fx.smoke },
+              },
+            });
+            return;
+          }
+          if (performance.now() - started > 5000) {
+            reject(new Error("rival clash did not register damage within 5s"));
+            return;
+          }
+          requestAnimationFrame(poll);
+        }
+        requestAnimationFrame(poll);
+      })
+  );
+
+  const clashDamage = clash.captured.damage;
+  const clashRounded = Math.round(clashDamage);
+  const clashWear = Math.min(1, Math.max(0, clashDamage / 100));
+  const damageLoss = { power: 0.24, grip: 0.22, brakes: 0.2, steering: 0.18 };
+  const handlingFormula = Object.entries(damageLoss).every(
+    ([key, loss]) =>
+      Math.abs(clash.captured.handling[key] - clash.baseStats[key] * (1 - loss * clashWear)) < 1e-9
+  );
+  const handlingLower = Object.keys(damageLoss).every(
+    (key) => clash.captured.handling[key] < clash.baseStats[key]
+  );
+  const separation = Math.hypot(
+    clash.captured.player.x - clash.captured.rival.x,
+    clash.captured.player.z - clash.captured.rival.z
+  );
+  const expectedDamageColor =
+    clashRounded >= 65
+      ? "rgb(255, 74, 66)"
+      : clashRounded >= 30
+        ? "rgb(255, 179, 71)"
+        : "rgb(61, 220, 132)";
+  const expectedVignette =
+    clashRounded <= 0 ? 0 : Math.min(0.9, 0.16 + (clashRounded / 100) * 0.74);
+
+  check(
+    "raceClashPreState",
+    clash.pre &&
+      clash.pre.damage === 0 &&
+      clash.pre.rivalDamage === 0 &&
+      clash.pre.damages.player === 0 &&
+      clash.pre.damages.rival === 0 &&
+      clash.pre.playerSpeed === 30 &&
+      clash.pre.rivalSpeed === 12 &&
+      clash.pre.speeds.player === 30 &&
+      clash.pre.speeds.rival === 12 &&
+      clash.pre.gap > 4 &&
+      Number.isFinite(clash.pre.positions.player.x) &&
+      Number.isFinite(clash.pre.positions.rival.x)
+  );
+  check(
+    "raceClashDamage",
+    clashDamage > 5 &&
+      clashDamage < 100 &&
+      clash.captured.rivalDamage > 0.05 &&
+      clash.captured.rivalDamage < 1 &&
+      clash.captured.entriesDamage.length === 5 &&
+      clash.captured.entriesDamage[0] === clash.captured.rivalDamage &&
+      clash.captured.entriesDamage.slice(1).every((value) => value === 0) &&
+      Number.isFinite(clash.captured.rival.x) &&
+      Number.isFinite(clash.captured.rival.z)
+  );
+  check(
+    "raceClashReaction",
+    separation >= 4.4 &&
+      clash.captured.player.speed < clash.pre.playerSpeed - 2 &&
+      clash.captured.rival.speed > clash.pre.rivalSpeed + 3 &&
+      Math.abs(clash.captured.rival.heading - clash.pre.positions.rival.heading) > 1e-4
+  );
+  check(
+    "raceClashHandling",
+    handlingFormula &&
+      handlingLower &&
+      clash.captured.snapshot.damage === clashDamage &&
+      JSON.stringify(clash.captured.snapshot.handling) ===
+        JSON.stringify(clash.captured.handling)
+  );
+  check(
+    "raceClashHud",
+    !clash.captured.hud.rowHidden &&
+      clash.captured.hud.value === `${clashRounded}%` &&
+      clash.captured.hud.fillWidth === `${clashRounded}%` &&
+      clash.captured.hud.fillColor === expectedDamageColor &&
+      Math.abs(clash.captured.hud.vignette - expectedVignette) < 0.011 &&
+      clash.captured.hud.warn === (clashRounded >= 30 && clashRounded < 65) &&
+      clash.captured.hud.critical === (clashRounded >= 65)
+  );
+  check(
+    "raceClashFx",
+    clash.captured.fx.sparks > 0 &&
+      clash.captured.fx.smoke > 0 &&
+      clash.maxSparks > 0 &&
+      clash.maxSmoke > 0
+  );
+
+  const clashReset = await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.startEngine();
+    const mode = t.snapshot().mode;
+    const running = t.snapshot().running;
+    const reset = {
+      damage: t.damage,
+      handling: t.handling,
+      stats: t.stats,
+      fx: t.fx,
+      rivalDamages: t.rivalEntries.map((entry) => entry.damage),
+      snapshot: t.snapshot(),
+      hud: {
+        value: document.getElementById("damage-value").textContent,
+        fillWidth: document.getElementById("damage-fill").style.width,
+        vignette: document.getElementById("damage-vignette").style.opacity,
+      },
+    };
+    t.skipCountdown();
+    return { mode, running, reset };
+  });
+  check(
+    "raceClashReset",
+    clashReset.mode === "race" &&
+      clashReset.running &&
+      clashReset.reset.damage === 0 &&
+      clashReset.reset.snapshot.damage === 0 &&
+      clashReset.reset.rivalDamages.length === 5 &&
+      clashReset.reset.rivalDamages.every((value) => value === 0) &&
+      JSON.stringify(clashReset.reset.handling) === JSON.stringify(clashReset.reset.stats) &&
+      JSON.stringify(clashReset.reset.snapshot.handling) === JSON.stringify(clashReset.reset.stats) &&
+      clashReset.reset.fx.sparks === 0 &&
+      clashReset.reset.fx.smoke === 0 &&
+      clashReset.reset.hud.value === "0%" &&
+      clashReset.reset.hud.fillWidth === "0%" &&
+      clashReset.reset.hud.vignette === "0"
   );
 
   await page.evaluate(() => window.__tarmac.finishRace());

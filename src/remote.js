@@ -1,5 +1,8 @@
 const CONTROLLER_PORT = 4174;
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const STORAGE_ROOM = "tarmac.phone.room";
+const STORAGE_URL = "tarmac.phone.url";
+const ROOM_PATTERN = /^[A-Z0-9]{4}$/;
 
 const clamp = (value, lo, hi) => (value < lo ? lo : value > hi ? hi : value);
 
@@ -13,6 +16,23 @@ function randomRoom() {
     }
   }
   return Array.from(bytes, (byte) => ROOM_ALPHABET[byte % ROOM_ALPHABET.length]).join("");
+}
+
+function readStored(key) {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storeValue(key, value) {
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    /* storage is optional */
+  }
 }
 
 function wsProtocol() {
@@ -41,11 +61,26 @@ function phoneHost(info) {
   return lan || addresses[0] || "127.0.0.1";
 }
 
+function roomInUrl(url, room) {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("room", room);
+    return parsed.toString();
+  } catch {
+    return url.replace(/([?&]room=)[^&]*/i, `$1${room}`);
+  }
+}
+
 export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
+  const savedRoom = readStored(STORAGE_ROOM).toUpperCase();
+  const savedUrl = readStored(STORAGE_URL);
+  const restoredRoom = ROOM_PATTERN.test(savedRoom) ? savedRoom : "";
+
   const state = {
     status: "idle",
-    room: "",
-    url: "",
+    room: restoredRoom,
+    url: restoredRoom ? savedUrl : "",
     error: "",
     pads: 0,
     server: false,
@@ -53,9 +88,16 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   let socket = null;
   let statusSentAt = 0;
   let manualClose = false;
+  let generation = 0;
+
+  function persist() {
+    storeValue(STORAGE_ROOM, ROOM_PATTERN.test(state.room) ? state.room : "");
+    storeValue(STORAGE_URL, state.url || "");
+  }
 
   function emit(patch = {}) {
     Object.assign(state, patch);
+    if ("room" in patch || "url" in patch) persist();
     onChange?.({ ...state });
   }
 
@@ -71,18 +113,38 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     return response.json();
   }
 
+  function dropSocket() {
+    const old = socket;
+    socket = null;
+    if (!old) return;
+    try {
+      if (old.readyState === WebSocket.OPEN) {
+        old.send(JSON.stringify({ type: "input", steer: 0, throttle: 0, brake: 0, handbrake: false }));
+      }
+      old.close();
+    } catch {
+      /* socket already gone */
+    }
+  }
+
+  // Reuses the stored room code (and URL) so a phone waiting on the old code,
+  // or a reloaded game tab, reconnects to the same pairing instead of getting
+  // a brand-new room every time.
   async function connect() {
     if (socket && socket.readyState <= WebSocket.OPEN) return { ...state };
-    if (state.status === "connecting") return { ...state };
 
     manualClose = false;
-    emit({ status: "connecting", room: "", url: "", error: "", pads: 0 });
-    const room = randomRoom();
+    const gen = (generation += 1);
+    const room = ROOM_PATTERN.test(state.room) ? state.room : randomRoom();
+    persist();
+
+    emit({ status: "connecting", room, error: "", pads: 0 });
 
     let info;
     try {
       info = await fetchServerInfo();
     } catch (error) {
+      if (gen !== generation) return { ...state };
       emit({
         status: "error",
         error:
@@ -93,26 +155,33 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
       });
       return { ...state };
     }
+    if (gen !== generation) return { ...state };
 
     const address = phoneHost(info);
     const port = Number(info.port) || CONTROLLER_PORT;
     const url = `http://${address}:${port}/controller?room=${room}`;
     emit({ room, url, server: true, status: "connecting" });
 
+    let ws;
     try {
-      socket = new WebSocket(
+      ws = new WebSocket(
         `${wsProtocol()}://${localHost()}:${port}/ws?role=game&room=${room}`
       );
     } catch (error) {
+      if (gen !== generation) return { ...state };
       emit({ status: "error", error: error?.message || "Could not open the phone link." });
       return { ...state };
     }
+    socket = ws;
+    const current = () => gen === generation && socket === ws;
 
-    socket.addEventListener("open", () => {
+    ws.addEventListener("open", () => {
+      if (!current()) return;
       emit({ status: "waiting", error: "" });
-      socket.send(JSON.stringify({ type: "hello", role: "game" }));
+      ws.send(JSON.stringify({ type: "hello", role: "game" }));
     });
-    socket.addEventListener("message", (event) => {
+    ws.addEventListener("message", (event) => {
+      if (!current()) return;
       let message;
       try {
         message = JSON.parse(event.data);
@@ -128,16 +197,18 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
         onCommand?.(message.command);
       }
     });
-    socket.addEventListener("error", () => {
+    ws.addEventListener("error", () => {
+      if (!current()) return;
       emit({
         status: "error",
         error: "Phone link failed. Check that the controller server is running.",
       });
     });
-    socket.addEventListener("close", () => {
+    ws.addEventListener("close", () => {
+      if (!current()) return;
       socket = null;
       if (manualClose) {
-        emit({ status: "idle", pads: 0 });
+        emit({ status: "idle", pads: 0, error: "" });
       } else {
         emit({
           status: "error",
@@ -152,9 +223,31 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
 
   function disconnect() {
     manualClose = true;
-    if (socket) socket.close();
-    socket = null;
-    emit({ status: "idle", pads: 0, room: "", url: "", error: "" });
+    generation += 1;
+    dropSocket();
+    // Keep room and url: the code stays valid on the relay and the UI can
+    // reconnect (or show it again) without generating a dead-end room.
+    emit({ status: "idle", pads: 0, error: "" });
+    return { ...state };
+  }
+
+  // Explicitly swap to a fresh pairing code. The old room is abandoned; the
+  // new code is stored and dialled immediately, keeping any saved URL host.
+  async function regenerate() {
+    let next = randomRoom();
+    for (let i = 0; i < 8 && next === state.room; i += 1) next = randomRoom();
+    generation += 1;
+    manualClose = false;
+    dropSocket();
+    const nextUrl = state.url ? roomInUrl(state.url, next) : "";
+    emit({
+      status: "connecting",
+      room: next,
+      url: nextUrl,
+      error: "",
+      pads: 0,
+    });
+    return connect();
   }
 
   function send(payload) {
@@ -186,6 +279,7 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
 
   window.addEventListener("pagehide", () => {
     if (socket?.readyState === WebSocket.OPEN) {
+      generation += 1;
       socket.send(JSON.stringify({ type: "input", steer: 0, throttle: 0, brake: 0, handbrake: false }));
       socket.close();
     }
@@ -194,6 +288,8 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   return {
     connect,
     disconnect,
+    regenerate,
+    newRoom: regenerate,
     sendStatus,
     sendEvent,
     get state() {

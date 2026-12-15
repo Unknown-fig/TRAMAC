@@ -33,7 +33,15 @@ import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
 import { createRemoteControls } from "./remote.js";
 import { createEngineAudio } from "./audio.js";
-import { indexAtDistance, paceFor, pointAt, pointAtOffset } from "./track-math.js";
+import {
+  indexAtDistance,
+  paceFor,
+  pointAt,
+  pointAtOffset,
+  wrapDistance,
+} from "./track-math.js";
+import { CAR_COLLIDER, obbContact } from "./collision.js";
+import { createImpactEffects } from "./impact-fx.js";
 import {
   GHOST_RATE,
   GHOST_MAX_SAMPLES,
@@ -64,6 +72,7 @@ const FIXED_STEP = 1 / 120;
 const MAX_SPEED = 74;
 const COUNTDOWN_TIME = 4.6;
 const GEAR_BANDS = [0, 52, 86, 120, 154, 188, 222, 999];
+const DAMAGE_LOSS = { power: 0.24, grip: 0.22, brakes: 0.2, steering: 0.18 };
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -75,6 +84,14 @@ const resumeButton = $("resume-button");
 const quitButton = $("quit-button");
 const lapTotalEl = $("lap-total");
 const positionEl = $("position");
+const damageRow = $("damage");
+const damageValue = $("damage-value");
+const damageFill = $("damage-fill");
+const damageVignette = $("damage-vignette");
+const hudPhone = $("hud-phone");
+const hudPhoneDot = $("hud-phone-dot");
+const hudPhoneLabel = $("hud-phone-label");
+const pausePhone = $("pause-phone");
 const modeBadge = $("mode-badge");
 const deltaLabel = $("delta-label");
 const medalsEl = $("medals");
@@ -208,6 +225,8 @@ const controlsUi = {
   reset: $("controls-reset"),
   note: $("controls-note"),
   phoneConnect: $("phone-connect"),
+  phoneConnectLabel: $("phone-connect-label"),
+  phoneNewCode: $("phone-new-code"),
   phonePairing: $("phone-pairing"),
   phoneRoom: $("phone-room"),
   phoneStatus: $("phone-status"),
@@ -448,7 +467,10 @@ let carY = track.start.y;
 let carPitch = 0;
 let impactShake = 0;
 let lastGear = 0;
-let handling = effectiveStats(carId, custom);
+let baseStats = effectiveStats(carId, custom);
+let handling = { ...baseStats };
+let playerDamage = 0;
+let smokeClock = 0;
 
 // ------------------------------------------------------------ game modes
 // Hotlap is the default sandbox, race adds the AI field, and challenge is a
@@ -476,6 +498,7 @@ let ghostSampleClock = 0;
 const ghostCar = createRivalMesh(0x62dcff, { ghost: true });
 ghostCar.group.visible = false;
 scene.add(ghostCar.group);
+const impactFx = createImpactEffects(scene);
 
 // Session replay and photo mode both live off the pause menu.
 const replay = createReplayBuffer({ hz: 10, limit: 240 });
@@ -579,6 +602,9 @@ const CAR_CORNERS = [
   [-CAR_HALF_WIDTH, -CAR_HALF_LENGTH],
   [CAR_HALF_WIDTH, -CAR_HALF_LENGTH],
 ];
+const collisionPlayerBox = { x: 0, z: 0, heading: 0 };
+const collisionRivalBox = { x: 0, z: 0, heading: 0 };
+const RIVAL_HIT_MIN_CLOSING = 1.1;
 
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
@@ -957,6 +983,34 @@ function returnFromChallenge() {
 
 // ---------------------------------------------------------------- modes UI
 
+function syncDamageHud() {
+  const rounded = Math.round(Math.max(0, Math.min(100, playerDamage)));
+  if (damageValue) damageValue.textContent = `${rounded}%`;
+  if (damageFill) {
+    damageFill.style.width = `${rounded}%`;
+    damageFill.style.background =
+      rounded >= 65 ? "#ff4a42" : rounded >= 30 ? "#ffb347" : "#3ddc84";
+  }
+  if (damageRow) {
+    damageRow.classList.toggle("warn", rounded >= 30 && rounded < 65);
+    damageRow.classList.toggle("critical", rounded >= 65);
+  }
+  if (damageVignette) {
+    damageVignette.style.opacity =
+      rounded <= 0 ? "0" : Math.min(0.9, 0.16 + (rounded / 100) * 0.74).toFixed(2);
+  }
+}
+
+function applyHandling() {
+  const wear = Math.max(0, Math.min(1, playerDamage / 100));
+  const next = { ...baseStats };
+  for (const [key, loss] of Object.entries(DAMAGE_LOSS)) {
+    if (typeof baseStats[key] === "number") next[key] = baseStats[key] * (1 - loss * wear);
+  }
+  handling = next;
+  syncDamageHud();
+}
+
 function updateModeUi() {
   if (modeBadge) {
     modeBadge.textContent = modeLabel();
@@ -967,6 +1021,7 @@ function updateModeUi() {
     lapTotalEl.textContent = `/ ${raceTotalLaps}`;
   }
   if (positionEl) positionEl.hidden = gameMode !== "race";
+  if (damageRow) damageRow.hidden = gameMode !== "race";
   if (startLabel) {
     startLabel.textContent =
       gameMode === "race"
@@ -1608,9 +1663,9 @@ function syncCustomControls() {
 }
 
 function updateStats() {
-  const stats = effectiveStats(carModel.id, custom);
-  handling = stats;
-  const readout = statReadout(stats);
+  baseStats = effectiveStats(carModel.id, custom);
+  applyHandling();
+  const readout = statReadout(baseStats);
   for (const key of ["power", "grip", "brakes", "steering"]) {
     statEls[key].style.width = `${readout[key].fill}%`;
     statValueEls[key].textContent = readout[key].value;
@@ -1857,6 +1912,10 @@ function resetCar() {
   impactShake = 0;
   lastGear = 0;
   raceFinished = false;
+  playerDamage = 0;
+  smokeClock = 0;
+  impactFx.reset();
+  applyHandling();
   ghostSamples = [];
   ghostSampleClock = 0;
   ghostCar.group.visible = false;
@@ -1932,6 +1991,106 @@ function resolveWallCollision() {
   return resolved;
 }
 
+function resolveRivalCollisions() {
+  if (gameMode !== "race" || !rivalField || !rivalField.visible) return false;
+  let touched = false;
+
+  for (const rival of rivalField.rivals) {
+    if (rival.finished) continue;
+    const dx = carState.x - rival.x;
+    const dz = carState.z - rival.z;
+    if (dx * dx + dz * dz > 36) continue;
+
+    collisionPlayerBox.x = carState.x;
+    collisionPlayerBox.z = carState.z;
+    collisionPlayerBox.heading = carState.heading;
+    collisionRivalBox.x = rival.x;
+    collisionRivalBox.z = rival.z;
+    collisionRivalBox.heading = rival.heading;
+    const contact = obbContact(
+      collisionPlayerBox,
+      collisionRivalBox,
+      CAR_COLLIDER.halfWidth,
+      CAR_COLLIDER.halfLength
+    );
+    if (!contact) continue;
+    touched = true;
+
+    const { nx, nz, depth, cx, cz } = contact;
+    // Separate both bodies. The player gives slightly more ground so contact
+    // reads as a real shove without either car teleporting.
+    carState.x += nx * depth * 0.52;
+    carState.z += nz * depth * 0.52;
+    const rivalPush = depth * 0.48;
+    const pushBack = -(nx * rival.tx + nz * rival.tz) * rivalPush;
+    const pushLateral = -(nx * rival.tz - nz * rival.tx) * rivalPush;
+    rival.s = wrapDistance(rival.s + pushBack, track.length);
+    rival.laneOffset += pushLateral;
+
+    const rvx = rival.vx;
+    const rvz = rival.vz;
+    const closing = -((carState.vx - rvx) * nx + (carState.vz - rvz) * nz);
+    if (closing > 0) {
+      const impulse = (1 + 0.28) * closing * 0.5;
+      carState.vx += nx * impulse;
+      carState.vz += nz * impulse;
+      const dvx = -nx * impulse;
+      const dvz = -nz * impulse;
+      const dvTangent = dvx * rival.tx + dvz * rival.tz;
+      const dvLateral = dvx * rival.tz - dvz * rival.tx;
+      rival.speed = Math.max(0, rival.speed + dvTangent);
+      rival.laneVel += dvLateral;
+
+      if (rival.hitCooldown <= 0 && closing > RIVAL_HIT_MIN_CLOSING) {
+        const severity = Math.max(0.08, Math.min(1, closing / 26));
+        rival.hitCooldown = 0.35;
+        rival.hitFlash = 1;
+        rival.damage = Math.min(1, rival.damage + 0.05 + closing * 0.0075);
+        playerDamage = Math.min(100, playerDamage + 6 + closing * 0.95);
+        const scrub = 1 - (0.04 + severity * 0.06);
+        carState.vx *= scrub;
+        carState.vz *= scrub;
+
+        const rx = cx - rival.x;
+        const rz = cz - rival.z;
+        const lever = rx * nz - rz * nx;
+        const torque = Math.max(
+          -5.5,
+          Math.min(5.5, lever * (0.7 + severity * 1.4))
+        );
+        rival.yawVel += torque;
+        rival.yawKick = Math.max(
+          -0.34,
+          Math.min(0.34, rival.yawKick + torque * 0.028)
+        );
+
+        impactShake = Math.max(impactShake, 0.14 + 0.32 * severity);
+        audio.clash(0.35 + 0.65 * severity);
+        impactFx.clash({
+          x: cx,
+          y: (rival.y ?? carY) + 0.55,
+          z: cz,
+          nx,
+          nz,
+          intensity: severity,
+        });
+        remote.sendEvent("impact", { intensity: Number(severity.toFixed(2)) });
+        applyHandling();
+      }
+    }
+
+    rivalField.place(rival);
+
+    const sin = Math.sin(carState.heading);
+    const cos = Math.cos(carState.heading);
+    carState.vF = carState.vx * sin + carState.vz * cos;
+    carState.vR = carState.vx * cos - carState.vz * sin;
+    carState.speed = Math.hypot(carState.vx, carState.vz);
+  }
+
+  return touched;
+}
+
 function simulate(input) {
   if (raceFinished) return;
   const before = track.nearest(carState.x, carState.z);
@@ -1939,6 +2098,10 @@ function simulate(input) {
 
   stepCar(carState, input, FIXED_STEP, surface, handling);
   resolveWallCollision();
+  if (gameMode === "race" && rivalField && rivalField.visible) {
+    rivalField.update(FIXED_STEP, raceClock);
+    if (resolveRivalCollisions()) resolveWallCollision();
+  }
 
   const hit = track.nearest(carState.x, carState.z);
   lastHit = hit;
@@ -2168,6 +2331,7 @@ function updateHud(input) {
     lastPosition = position;
     positionEl.textContent = `P${position} / ${RIVAL_COUNT + 1}`;
   }
+  syncDamageHud();
 }
 
 function startEngine() {
@@ -2182,11 +2346,11 @@ function startEngine() {
   closePhoto();
   replay.reset();
   rivalField?.setVisible(false);
-  resetCar();
-  refreshGhost();
-  handling = challengeTune
+  baseStats = challengeTune
     ? effectiveStats(carModel.id, { ...custom, tune: challengeTune })
     : effectiveStats(carModel.id, custom);
+  resetCar();
+  refreshGhost();
   if (gameMode === "race") {
     ensureRivals();
     rivalField.reset();
@@ -2820,8 +2984,9 @@ let qrModulePromise = null;
 let lastQrUrl = "";
 
 async function renderPhoneQr(url) {
+  const target = controlsUi.phoneQr;
   if (!url) {
-    controlsUi.phoneQr.innerHTML = "";
+    target.innerHTML = "";
     lastQrUrl = "";
     return;
   }
@@ -2830,25 +2995,48 @@ async function renderPhoneQr(url) {
   try {
     qrModulePromise ??= import("qrcode-generator");
     const module = await qrModulePromise;
+    // A room change while the module loads must not paint the old QR.
+    if (lastQrUrl !== url) return;
     const qrcode = module.default ?? module;
     const qr = qrcode(0, "M");
     qr.addData(url);
     qr.make();
-    controlsUi.phoneQr.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0 });
+    target.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0 });
   } catch {
-    controlsUi.phoneQr.textContent = "QR unavailable — type the link above.";
+    if (lastQrUrl !== url) return;
+    target.textContent = "QR unavailable — type the link above.";
   }
 }
 
 function syncRemoteUi(state = remote.state) {
   const live = ["connecting", "waiting", "connected"].includes(state.status);
+  const hasRoom = Boolean(state.room);
   controlsUi.button.classList.toggle("is-live", state.status === "connected");
-  controlsUi.phoneConnect.hidden = live;
-  controlsUi.phonePairing.hidden = !live;
+  // Keep the connect button visible in every state: it doubles as the
+  // reconnect button and shows the current link progress as its label.
+  controlsUi.phoneConnect.hidden = false;
+  controlsUi.phonePairing.hidden = !hasRoom;
   controlsUi.phoneRoom.textContent = state.room || "----";
   controlsUi.phoneUrl.textContent = state.url || "";
   controlsUi.phoneDot.className =
     state.status === "connected" ? "online" : state.status === "error" ? "error" : "";
+
+  const connectLabel =
+    state.status === "connecting"
+      ? "CONNECTING…"
+      : state.status === "waiting"
+        ? "WAITING FOR PHONE"
+        : state.status === "connected"
+          ? "PHONE LINKED"
+          : hasRoom
+            ? "RECONNECT PHONE"
+            : "CONNECT PHONE";
+  if (controlsUi.phoneConnectLabel) {
+    controlsUi.phoneConnectLabel.textContent = connectLabel;
+  } else {
+    controlsUi.phoneConnect.textContent = connectLabel;
+  }
+  controlsUi.phoneConnect.disabled = live;
 
   if (state.status === "connecting") {
     controlsUi.phoneStatus.textContent = "CONNECTING";
@@ -2864,11 +3052,42 @@ function syncRemoteUi(state = remote.state) {
     controlsUi.phoneStatus.textContent = "OFFLINE";
     controlsUi.phoneHint.textContent =
       state.error || "Connect the controller server, then try again.";
+  } else if (hasRoom) {
+    controlsUi.phoneStatus.textContent = "DISCONNECTED";
+    controlsUi.phoneHint.textContent = `Room ${state.room} is saved. Reconnect to reuse this code on your phone, or generate a new code.`;
   } else {
     controlsUi.phoneStatus.textContent = "IDLE";
     controlsUi.phoneHint.textContent =
       "The local controller server starts with npm run dev, preview or controller.";
   }
+
+  if (hudPhoneDot) {
+    hudPhoneDot.className =
+      state.status === "connected"
+        ? "online"
+        : state.status === "error"
+          ? "error"
+          : state.status === "connecting" || state.status === "waiting"
+            ? "connecting"
+            : "";
+  }
+  if (hudPhoneLabel) {
+    hudPhoneLabel.textContent =
+      state.status === "connected"
+        ? "PHONE LINKED"
+        : state.status === "waiting"
+          ? "PHONE WAITING"
+          : state.status === "connecting"
+            ? "PHONE LINKING"
+            : state.status === "error"
+              ? "PHONE OFFLINE"
+              : "PHONE";
+  }
+  if (hudPhone) {
+    hudPhone.title = hasRoom ? `Phone room ${state.room}` : "Connect a phone controller";
+  }
+
+  if (state.status !== "connected") inputApi.clearRemoteState?.();
   renderPhoneQr(state.url);
 }
 
@@ -3119,10 +3338,23 @@ controlsUi.phoneConnect.addEventListener("click", () => {
   remote.connect();
 });
 controlsUi.phoneCopy.addEventListener("click", copyPhoneLink);
+controlsUi.phoneNewCode?.addEventListener("click", () => {
+  if (typeof remote.regenerate !== "function") return;
+  remote.regenerate();
+  noteControls("NEW PAIRING CODE");
+});
 controlsUi.phoneDisconnect.addEventListener("click", () => {
   remote.disconnect();
   noteControls("PHONE LINK CLOSED");
 });
+hudPhone?.addEventListener("click", () => {
+  if (running && !paused && !raceFinished) {
+    paused = true;
+    showPause();
+  }
+  openControls();
+});
+pausePhone?.addEventListener("click", openControls);
 
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
@@ -3210,6 +3442,18 @@ if (import.meta.env.DEV) {
     },
     get stats() {
       return effectiveStats(carModel.id, custom);
+    },
+    get damage() {
+      return playerDamage;
+    },
+    get handling() {
+      return { ...handling };
+    },
+    get fx() {
+      return {
+        sparks: impactFx.activeSparks,
+        smoke: impactFx.activeSmoke,
+      };
     },
     get volume() {
       return volume;
@@ -3307,6 +3551,118 @@ if (import.meta.env.DEV) {
       track.setStartLights(0);
       placeCamera();
     },
+    armRivalClash() {
+      if (gameMode !== "race") return null;
+      if (!running || raceFinished) startEngine();
+      const field = ensureRivals();
+      field.reset();
+      playerDamage = 0;
+      smokeClock = 0;
+      impactFx.reset();
+      applyHandling();
+      impactShake = 0;
+
+      const baseS = track.length * 0.25;
+      const point = pointAt(track, baseS);
+      carState.x = point.x;
+      carState.z = point.z;
+      carState.heading = point.heading;
+      const playerSpeed = 30;
+      carState.vx = point.tangentX * playerSpeed;
+      carState.vz = point.tangentZ * playerSpeed;
+      carState.speed = playerSpeed;
+      carState.vF = playerSpeed;
+      carState.vR = 0;
+      carState.steer = 0;
+      carState.wheelSpin = 0;
+      carY = point.y;
+      carPitch = 0;
+      carModel.group.position.set(point.x, point.y, point.z);
+      carModel.group.rotation.set(0, point.heading, 0);
+      carModel.setSteer(0);
+
+      const rival = field.rivals[0];
+      rival.lane = 0;
+      rival.laneOffset = 0.7;
+      rival.laneVel = 0;
+      rival.yawKick = 0;
+      rival.yawVel = 0;
+      rival.hitFlash = 0;
+      rival.hitCooldown = 0;
+      rival.damage = 0;
+      rival.speed = 12;
+      rival.delay = 0;
+      rival.finished = false;
+      rival.finishTime = null;
+      rival.s = wrapDistance(baseS + 4.78, track.length);
+      rival.distance = baseS + 4.78;
+      rival.totalDistance = Math.max(
+        rival.totalDistance,
+        rival.distance + track.length * raceTotalLaps
+      );
+      field.place(rival);
+
+      const playerBox = { x: carState.x, z: carState.z, heading: carState.heading };
+      const rivalBox = { x: rival.x, z: rival.z, heading: rival.heading };
+      let gap = 4.78;
+      let contact = obbContact(
+        playerBox,
+        rivalBox,
+        CAR_COLLIDER.halfWidth,
+        CAR_COLLIDER.halfLength
+      );
+      for (let i = 0; i < 8 && (!contact || contact.depth < 0.03); i += 1) {
+        gap -= 0.04;
+        rival.s = wrapDistance(baseS + gap, track.length);
+        rival.distance -= 0.04;
+        field.place(rival);
+        rivalBox.x = rival.x;
+        rivalBox.z = rival.z;
+        rivalBox.heading = rival.heading;
+        contact = obbContact(
+          playerBox,
+          rivalBox,
+          CAR_COLLIDER.halfWidth,
+          CAR_COLLIDER.halfLength
+        );
+      }
+
+      lastHit = track.nearest(carState.x, carState.z);
+      lastIndex = indexAtDistance(track, baseS);
+      progress = baseS;
+      lap = 1;
+      lapStart = raceClock;
+      lastPosition = field.positionOf(playerRaceDistance());
+      running = true;
+      paused = false;
+      countdown = 0;
+      goTimer = 0;
+      raceFinished = false;
+      startLightsEl.classList.remove("active", "go");
+      for (const dot of startLightDots) dot.classList.remove("on", "go");
+      track.setStartLights(0);
+      hideResults();
+      pauseView.hidden = true;
+      menuView.hidden = true;
+      hideOverlay();
+      placeCamera();
+      const pre = {
+        gap,
+        playerSpeed: carState.speed,
+        rivalSpeed: rival.speed,
+        speeds: { player: carState.speed, rival: rival.speed },
+        damage: playerDamage,
+        rivalDamage: rival.damage,
+        damages: { player: playerDamage, rival: rival.damage },
+        positions: {
+          player: { x: carState.x, z: carState.z, heading: carState.heading },
+          rival: { x: rival.x, z: rival.z, heading: rival.heading },
+        },
+      };
+      pre.player = pre.positions.player;
+      pre.rival = pre.positions.rival;
+      return pre;
+    },
     snapshot() {
       return {
         lap,
@@ -3327,6 +3683,8 @@ if (import.meta.env.DEV) {
         mode: gameMode,
         raceFinished,
         position: lastPosition,
+        damage: playerDamage,
+        handling: { ...handling },
       };
     },
     get mode() {
@@ -3440,7 +3798,6 @@ function frame(nowMs) {
       if (steps === 10) accumulator = 0;
 
       if (!raceFinished) {
-        if (gameMode === "race") rivalField?.update(dt, raceClock);
         recordGhostSample(dt);
         replay.record(dt, {
           x: carState.x,
@@ -3456,6 +3813,46 @@ function frame(nowMs) {
   } else {
     accumulator = 0;
   }
+
+  const smoking =
+    running &&
+    !paused &&
+    countdown <= 0 &&
+    !replayActive &&
+    !photoActive &&
+    !raceFinished;
+  if (smoking) {
+    smokeClock += dt;
+    if (smokeClock >= 0.07) {
+      smokeClock -= 0.07;
+      if (playerDamage > 32) {
+        const sin = Math.sin(carState.heading);
+        const cos = Math.cos(carState.heading);
+        impactFx.damageSmoke(
+          carState.x + sin * 2.1,
+          carY + 0.65,
+          carState.z + cos * 2.1,
+          Math.min(1, 0.25 + (playerDamage - 32) / 80)
+        );
+      }
+      if (gameMode === "race" && rivalField && rivalField.visible) {
+        for (const rival of rivalField.rivals) {
+          if (rival.damage <= 0.32) continue;
+          const sin = Math.sin(rival.heading);
+          const cos = Math.cos(rival.heading);
+          impactFx.damageSmoke(
+            rival.x + sin * 2.0,
+            rival.y + 0.62,
+            rival.z + cos * 2.0,
+            Math.min(1, 0.25 + (rival.damage - 0.32) / 0.7)
+          );
+        }
+      }
+    }
+  } else {
+    smokeClock = 0;
+  }
+  impactFx.update(dt);
   updateGoFlash(dt);
   sceneryClock += dt;
   track.animate(dt, sceneryClock);

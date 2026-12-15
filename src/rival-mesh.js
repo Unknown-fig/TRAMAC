@@ -51,6 +51,12 @@ export function createRivalMesh(color = 0xe10600, { ghost = false } = {}) {
     : new THREE.MeshStandardMaterial({ color: 0x0d0e10, roughness: 0.95 });
 
   const materials = [bodyMat, accentMat, darkMat, tireMat];
+  const baseBodyColor = new THREE.Color(color);
+  const baseAccentColor = new THREE.Color(0xf1f0ea);
+  const scorchColor = new THREE.Color(0x1c1d20);
+  const accentScorch = new THREE.Color(0x505153);
+  let lastDamage = -1;
+  let lastFlash = -1;
 
   function mesh(geometry, material, x, y, z) {
     const item = new THREE.Mesh(geometry, material);
@@ -105,6 +111,30 @@ export function createRivalMesh(color = 0xe10600, { ghost = false } = {}) {
     setOpacity(value) {
       if (!ghost) return;
       bodyMat.opacity = Math.max(0.08, Math.min(0.6, value));
+    },
+    // Mechanical wear: dented panels read as darkened, matte paint and scuffed
+    // accent plates. Kept cheap because the field calls it every physics step.
+    setDamage(amount) {
+      if (ghost) return;
+      const value = Math.max(0, Math.min(1, Number(amount) || 0));
+      if (Math.abs(value - lastDamage) < 0.002) return;
+      lastDamage = value;
+      const wear = value * 0.78;
+      bodyMat.color.copy(baseBodyColor).lerp(scorchColor, wear);
+      accentMat.color.copy(baseAccentColor).lerp(accentScorch, wear);
+      bodyMat.roughness = 0.38 + value * 0.44;
+      bodyMat.metalness = 0.45 - value * 0.28;
+      accentMat.roughness = 0.4 + value * 0.4;
+      accentMat.metalness = 0.3 - value * 0.2;
+    },
+    setHitFlash(amount) {
+      if (ghost) return;
+      const value = Math.max(0, Math.min(1, Number(amount) || 0));
+      if (Math.abs(value - lastFlash) < 0.01) return;
+      lastFlash = value;
+      const glow = value * value * 0.9;
+      bodyMat.emissive.setRGB(glow, glow * 0.26, glow * 0.05);
+      accentMat.emissive.setRGB(glow * 0.65, glow * 0.17, glow * 0.04);
     },
     dispose() {
       for (const material of materials) material.dispose();

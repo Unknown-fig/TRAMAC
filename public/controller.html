@@ -32,6 +32,10 @@
         -webkit-tap-highlight-color: transparent;
       }
 
+      [hidden] {
+        display: none !important;
+      }
+
       html,
       body {
         margin: 0;
@@ -44,6 +48,7 @@
         touch-action: none;
         overscroll-behavior: none;
         user-select: none;
+        -webkit-user-select: none;
       }
 
       body {
@@ -60,33 +65,45 @@
         font-family: var(--font);
       }
 
+      button {
+        cursor: pointer;
+      }
+
+      /* ------------------------------------------------------------ shell */
+
       .shell {
+        width: 100%;
         height: 100%;
+        height: 100dvh;
         padding:
-          max(12px, env(safe-area-inset-top))
-          max(14px, env(safe-area-inset-right))
-          max(14px, env(safe-area-inset-bottom))
-          max(14px, env(safe-area-inset-left));
-        display: grid;
-        grid-template-rows: auto auto minmax(0, 1fr);
+          max(10px, env(safe-area-inset-top))
+          max(12px, env(safe-area-inset-right))
+          max(12px, env(safe-area-inset-bottom))
+          max(12px, env(safe-area-inset-left));
+        display: flex;
+        flex-direction: column;
         gap: 10px;
+        overflow: hidden;
       }
 
       header {
+        flex: none;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 10px;
+        min-height: 30px;
       }
 
       .brand {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         font-size: 11px;
         font-weight: 700;
         font-style: italic;
         letter-spacing: 0.16em;
+        white-space: nowrap;
       }
 
       .brand i {
@@ -97,20 +114,60 @@
         clip-path: polygon(0 100%, 50% 0, 100% 100%, 72% 100%, 50% 46%, 28% 100%);
       }
 
+      .top-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 10px;
+      }
+
+      .room-chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--ink);
+        touch-action: manipulation;
+      }
+
+      .room-chip span {
+        font-size: 7px;
+        letter-spacing: 0.16em;
+        color: var(--dim);
+      }
+
+      .room-chip b {
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        color: var(--ink);
+      }
+
+      .room-chip:active {
+        border-color: rgba(255, 255, 255, 0.4);
+        background: rgba(255, 255, 255, 0.09);
+      }
+
       .link {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
         font-family: var(--mono);
         font-size: 9px;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         color: var(--muted);
         text-transform: uppercase;
+        white-space: nowrap;
       }
 
       .dot {
         width: 7px;
         height: 7px;
+        flex: none;
         border-radius: 50%;
         background: #d9a300;
         box-shadow: 0 0 10px rgba(217, 163, 0, 0.8);
@@ -126,7 +183,27 @@
         box-shadow: 0 0 10px rgba(255, 74, 66, 0.8);
       }
 
+      .game-banner {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 7px 10px;
+        border: 1px solid rgba(255, 179, 71, 0.45);
+        background: rgba(255, 179, 71, 0.12);
+        color: #ffcf7a;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-align: center;
+        line-height: 1.2;
+      }
+
+      /* -------------------------------------------------------- telemetry */
+
       .telemetry {
+        flex: none;
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
         border: 1px solid var(--line);
@@ -134,7 +211,7 @@
       }
 
       .telemetry div {
-        padding: 8px 10px;
+        padding: 7px 8px;
         border-right: 1px solid var(--line);
         min-width: 0;
       }
@@ -146,7 +223,7 @@
       .telemetry span {
         display: block;
         font-size: 7px;
-        letter-spacing: 0.2em;
+        letter-spacing: 0.18em;
         color: var(--dim);
       }
 
@@ -154,7 +231,7 @@
         display: block;
         margin-top: 2px;
         font-family: var(--mono);
-        font-size: clamp(15px, 4vw, 22px);
+        font-size: clamp(13px, 3.8vw, 21px);
         line-height: 1;
         font-weight: 600;
         color: var(--ink);
@@ -172,12 +249,20 @@
         color: var(--red);
       }
 
+      .telemetry .time b {
+        font-size: clamp(10px, 3vw, 17px);
+        letter-spacing: -0.01em;
+      }
+
+      /* --------------------------------------------------------- controls */
+
       .controls {
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(140px, 0.65fr);
-        grid-template-rows: minmax(0, 1fr) auto;
-        gap: 10px;
+        flex: 1 1 auto;
         min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.2fr) minmax(0, 0.85fr) auto;
+        gap: 10px;
       }
 
       .steer-wrap {
@@ -246,7 +331,7 @@
 
       .wheel {
         position: relative;
-        width: min(42vw, 210px);
+        width: min(50vw, 200px);
         aspect-ratio: 1;
         border-radius: 50%;
         border: 2px solid rgba(255, 255, 255, 0.1);
@@ -312,17 +397,20 @@
 
       .pedals {
         display: grid;
-        grid-template-rows: 1fr 1fr;
-        gap: 8px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        gap: 10px;
         min-height: 0;
       }
 
       .pedal {
         position: relative;
+        min-width: 0;
+        min-height: 0;
         border: 1px solid var(--line);
         background: rgba(255, 255, 255, 0.035);
         color: var(--muted);
-        font-size: 10px;
+        font-size: 11px;
         font-weight: 700;
         letter-spacing: 0.16em;
         touch-action: none;
@@ -331,20 +419,20 @@
 
       .pedal span {
         position: absolute;
-        left: 12px;
-        bottom: 10px;
-        writing-mode: vertical-rl;
-        transform: rotate(180deg);
-        text-orientation: mixed;
+        left: 14px;
+        bottom: 12px;
+        font-size: 11px;
+        letter-spacing: 0.18em;
       }
 
       .pedal b {
         position: absolute;
-        right: 12px;
-        top: 10px;
+        right: 14px;
+        top: 12px;
         font-family: var(--mono);
-        font-size: 14px;
+        font-size: 16px;
         color: var(--dim);
+        font-variant-numeric: tabular-nums;
       }
 
       .pedal.throttle.active {
@@ -370,20 +458,22 @@
       .bottom-bar {
         grid-column: 1 / -1;
         display: grid;
-        grid-template-columns: 1fr auto auto auto auto;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 8px;
         align-items: stretch;
       }
 
       .command {
-        height: 46px;
-        padding: 0 16px;
+        height: 50px;
+        min-width: 0;
+        padding: 0 10px;
         border: 1px solid var(--line);
         background: rgba(255, 255, 255, 0.04);
         color: var(--muted);
-        font-size: 9px;
+        font-size: 10px;
         font-weight: 700;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.12em;
+        white-space: nowrap;
         touch-action: manipulation;
       }
 
@@ -395,16 +485,18 @@
       }
 
       .command.start {
+        grid-column: span 2;
         background: linear-gradient(100deg, #b80500, var(--red));
         border: 0;
         color: #fff;
-        font-size: 11px;
+        font-size: 12px;
         font-style: italic;
-        letter-spacing: 0.12em;
+        letter-spacing: 0.1em;
         box-shadow: 0 8px 24px rgba(225, 6, 0, 0.2);
       }
 
       .command.handbrake {
+        grid-column: span 1;
         writing-mode: horizontal-tb;
       }
 
@@ -413,6 +505,8 @@
         border-color: rgba(255, 220, 80, 0.7);
         color: #ffdc50;
       }
+
+      /* ------------------------------------------------------- room gate */
 
       .room-gate {
         position: fixed;
@@ -483,6 +577,16 @@
         letter-spacing: 0.14em;
       }
 
+      .room-card .room-cancel {
+        height: 42px;
+        margin-top: 8px;
+        border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.22));
+        background: transparent;
+        color: var(--muted);
+        font-style: normal;
+        letter-spacing: 0.16em;
+      }
+
       .error {
         min-height: 18px;
         margin-top: 10px;
@@ -491,60 +595,121 @@
         line-height: 1.4;
       }
 
-      @media (max-width: 520px) {
-        .telemetry {
-          grid-template-columns: repeat(2, 1fr);
+      /* ------------------------------------------------- landscape fallback */
+
+      @media (orientation: landscape) and (max-height: 560px) {
+        .shell {
+          padding:
+            max(6px, env(safe-area-inset-top))
+            max(10px, env(safe-area-inset-right))
+            max(6px, env(safe-area-inset-bottom))
+            max(10px, env(safe-area-inset-left));
+          gap: 6px;
         }
 
-        .telemetry div:nth-child(2) {
-          border-right: 0;
+        header {
+          min-height: 24px;
         }
 
-        .telemetry div:nth-child(-n + 2) {
-          border-bottom: 1px solid var(--line);
+        .brand {
+          font-size: 10px;
+        }
+
+        .room-chip {
+          height: 24px;
+          padding: 2px 7px;
+        }
+
+        .game-banner {
+          padding: 4px 8px;
+          font-size: 8px;
+        }
+
+        .telemetry div {
+          padding: 4px 8px;
+        }
+
+        .telemetry span {
+          font-size: 6px;
+        }
+
+        .telemetry b,
+        .telemetry .time b {
+          margin-top: 1px;
+          font-size: 14px;
+          letter-spacing: 0;
         }
 
         .controls {
-          grid-template-columns: minmax(0, 1.2fr) minmax(108px, 0.8fr);
+          grid-template-columns: minmax(0, 1.35fr) minmax(140px, 0.65fr);
+          grid-template-rows: minmax(0, 1fr) auto;
+          gap: 6px;
+        }
+
+        .steer-wrap {
+          grid-column: 1;
+          grid-row: 1;
+        }
+
+        .pedals {
+          grid-column: 2;
+          grid-row: 1;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 6px;
         }
 
         .bottom-bar {
-          grid-template-columns: 1fr auto auto;
+          grid-column: 1 / -1;
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          gap: 6px;
+        }
+
+        .command {
+          height: 40px;
+          padding: 0 6px;
+          font-size: 8px;
+          letter-spacing: 0.08em;
+        }
+
+        .command.start {
+          grid-column: span 2;
+          font-size: 10px;
         }
 
         .command.handbrake {
           grid-column: span 1;
         }
 
-        .command.start {
-          grid-column: span 3;
-          grid-row: 1;
-        }
-      }
-
-      @media (orientation: landscape) and (max-height: 560px) {
-        .shell {
-          grid-template-rows: auto minmax(0, 1fr);
-        }
-
-        .telemetry {
-          grid-template-columns: repeat(4, 1fr);
-        }
-
-        .telemetry div {
-          padding: 5px 8px;
-        }
-
-        .telemetry b {
-          font-size: 15px;
-        }
-
         .wheel {
-          width: min(26vh, 150px);
+          width: min(32vh, 150px);
         }
 
-        .command {
-          height: 38px;
+        .steer-label {
+          top: 6px;
+          left: 8px;
+        }
+
+        .steer-hint {
+          bottom: 6px;
+          font-size: 7px;
+        }
+
+        .steer-value {
+          right: 8px;
+          bottom: 6px;
+        }
+
+        .pedal span {
+          left: 10px;
+          bottom: 8px;
+          font-size: 10px;
+        }
+
+        .pedal b {
+          right: 10px;
+          top: 8px;
+          font-size: 13px;
         }
       }
     </style>
@@ -553,14 +718,25 @@
     <div class="shell">
       <header>
         <div class="brand"><i></i>TARMAC REMOTE</div>
-        <div class="link"><span id="link-dot" class="dot"></span><span id="link-label">CONNECTING</span></div>
+        <div class="top-right">
+          <button id="room-chip" class="room-chip" type="button" aria-label="Change room code">
+            <span>ROOM</span><b id="room-code">----</b>
+          </button>
+          <div class="link">
+            <span id="link-dot" class="dot"></span><span id="link-label">CONNECTING</span>
+          </div>
+        </div>
       </header>
+
+      <div id="game-banner" class="game-banner" role="status" hidden>
+        GAME OFFLINE · WAITING FOR PC
+      </div>
 
       <section class="telemetry" aria-label="Telemetry">
         <div class="speed"><span>SPEED</span><b id="speed">0</b></div>
         <div class="gear"><span>GEAR</span><b id="gear">N</b></div>
-        <div><span>LAP</span><b id="lap">1</b></div>
-        <div><span>TIME</span><b id="time">0:00.000</b></div>
+        <div class="lap"><span>LAP</span><b id="lap">1</b></div>
+        <div class="time"><span>TIME</span><b id="time">0:00.000</b></div>
       </section>
 
       <main class="controls">
@@ -584,9 +760,9 @@
 
         <div class="bottom-bar">
           <button id="start" class="command start" type="button">START / RESUME</button>
+          <button id="handbrake" class="command handbrake" type="button">HANDBRAKE</button>
           <button id="pause" class="command" type="button">PAUSE</button>
           <button id="camera" class="command" type="button">CAMERA</button>
-          <button id="handbrake" class="command handbrake" type="button">HANDBRAKE</button>
           <button id="tilt" class="command" type="button">TILT</button>
         </div>
       </main>
@@ -600,6 +776,7 @@
         <label for="room-input">ROOM CODE</label>
         <input id="room-input" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" />
         <button id="room-join" type="button">CONNECT</button>
+        <button id="room-cancel" class="room-cancel" type="button" hidden>CANCEL</button>
         <div id="room-error" class="error"></div>
       </div>
     </div>
@@ -611,6 +788,10 @@
         const roomInput = document.getElementById("room-input");
         const roomGate = document.getElementById("room-gate");
         const roomError = document.getElementById("room-error");
+        const roomChip = document.getElementById("room-chip");
+        const roomCode = document.getElementById("room-code");
+        const roomCancel = document.getElementById("room-cancel");
+        const gameBanner = document.getElementById("game-banner");
         const linkDot = document.getElementById("link-dot");
         const linkLabel = document.getElementById("link-label");
         const speedEl = document.getElementById("speed");
@@ -629,7 +810,10 @@
           room: "",
           socket: null,
           connected: false,
+          gameConnected: true,
+          session: 0,
           reconnectTimer: 0,
+          sendTimer: 0,
           attempts: 0,
           steer: 0,
           throttle: 0,
@@ -676,6 +860,26 @@
           state.steer = clamp(value, -1, 1);
           wheelKnob.style.transform = `translate(calc(-50% + ${state.steer * 54}%), -50%) rotate(${state.steer * 32}deg)`;
           steerValue.textContent = state.steer.toFixed(2);
+        }
+
+        function resetInputs() {
+          state.pointerId = null;
+          setSteer(0);
+          state.throttle = 0;
+          state.brake = 0;
+          state.handbrake = false;
+          throttleEl.classList.remove("active");
+          brakeEl.classList.remove("active");
+          handbrakeEl.classList.remove("on");
+          throttleEl.querySelector("b").textContent = "0%";
+          brakeEl.querySelector("b").textContent = "0%";
+        }
+
+        function resetTelemetry() {
+          speedEl.textContent = "0";
+          gearEl.textContent = "N";
+          lapEl.textContent = "1";
+          timeEl.textContent = "0:00.000";
         }
 
         function updateSteerFromEvent(event) {
@@ -819,27 +1023,72 @@
           }, 33);
         }
 
+        // Socket lifecycle is keyed by a session token. Switching rooms or
+        // tearing the page down bumps the token, so stale close/message events
+        // and old reconnect timers can never hijack the new connection.
+        function scheduleReconnect(token) {
+          if (token !== state.session) return;
+          if (state.reconnectTimer) return;
+          state.attempts += 1;
+          const delay = Math.min(5000, 800 + state.attempts * 500);
+          setLink("offline", "RECONNECTING");
+          state.reconnectTimer = window.setTimeout(() => {
+            state.reconnectTimer = 0;
+            if (token !== state.session) return;
+            connect();
+          }, delay);
+        }
+
+        function applyGamePresence() {
+          gameBanner.hidden = state.gameConnected;
+          if (!state.connected) return;
+          if (state.gameConnected) setLink("online", "LINKED");
+          else setLink("", "WAITING");
+        }
+
         function connect() {
-          if (!state.room || state.socket) return;
+          if (!state.room) return;
           clearTimeout(state.reconnectTimer);
+          state.reconnectTimer = 0;
+          const token = (state.session += 1);
+          const previous = state.socket;
+          state.socket = null;
+          state.connected = false;
+          if (previous) {
+            try {
+              previous.close();
+            } catch {
+              /* socket already gone */
+            }
+          }
           setLink("", "CONNECTING");
           const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-          const socket = new WebSocket(
-            `${protocol}://${window.location.host}/ws?role=pad&room=${state.room}`
-          );
+          let socket;
+          try {
+            socket = new WebSocket(
+              `${protocol}://${window.location.host}/ws?role=pad&room=${encodeURIComponent(state.room)}`
+            );
+          } catch {
+            setLink("offline", "LINK ERROR");
+            scheduleReconnect(token);
+            return;
+          }
           state.socket = socket;
+          const live = () => token === state.session && state.socket === socket;
 
           socket.addEventListener("open", () => {
+            if (!live()) return;
             state.connected = true;
             state.attempts = 0;
-            setLink("online", "LINKED");
             send({ type: "hello", role: "pad" });
             startSendLoop();
             requestWakeLock();
             buzz(24);
+            applyGamePresence();
           });
 
           socket.addEventListener("message", (event) => {
+            if (!live()) return;
             let message;
             try {
               message = JSON.parse(event.data);
@@ -855,24 +1104,20 @@
               if (message.name === "impact") buzz(45);
               if (message.name === "go") buzz([20, 40, 20]);
             } else if (message.type === "game") {
-              setLink(message.connected ? "online" : "", message.connected ? "LINKED" : "WAITING");
+              state.gameConnected = Boolean(message.connected);
+              applyGamePresence();
             }
           });
 
           socket.addEventListener("close", () => {
+            if (token !== state.session) return;
             state.connected = false;
-            state.socket = null;
-            if (state.reconnectTimer) return;
-            state.attempts += 1;
-            const delay = Math.min(5000, 800 + state.attempts * 500);
-            setLink("offline", "RECONNECTING");
-            state.reconnectTimer = window.setTimeout(() => {
-              state.reconnectTimer = 0;
-              connect();
-            }, delay);
+            if (state.socket === socket) state.socket = null;
+            scheduleReconnect(token);
           });
 
           socket.addEventListener("error", () => {
+            if (!live()) return;
             setLink("offline", "LINK ERROR");
           });
         }
@@ -883,10 +1128,21 @@
             roomError.textContent = "Enter the four-character code from the game.";
             return;
           }
+          roomError.textContent = "";
+          const changed = code !== state.room;
           state.room = code;
+          roomCode.textContent = code;
           roomGate.hidden = true;
+          roomCancel.hidden = true;
           // Keep the code in the address so a reload reconnects.
           history.replaceState(null, "", `/controller?room=${code}`);
+          if (changed) {
+            resetInputs();
+            resetTelemetry();
+          }
+          state.gameConnected = true;
+          state.attempts = 0;
+          gameBanner.hidden = true;
           connect();
         }
 
@@ -894,19 +1150,48 @@
         roomInput.addEventListener("keydown", (event) => {
           if (event.key === "Enter") joinRoom();
         });
+        roomInput.addEventListener("input", () => {
+          const cleaned = roomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
+          if (roomInput.value !== cleaned) roomInput.value = cleaned;
+        });
+
+        roomChip.addEventListener("click", () => {
+          roomInput.value = state.room;
+          roomError.textContent = "";
+          roomCancel.hidden = !state.room;
+          roomGate.hidden = false;
+          roomInput.focus();
+          roomInput.select?.();
+        });
+
+        roomCancel.addEventListener("click", () => {
+          roomGate.hidden = true;
+          roomError.textContent = "";
+        });
 
         const initialRoom = (query.get("room") || "").toUpperCase();
         if (/^[A-Z0-9]{4}$/.test(initialRoom)) {
           state.room = initialRoom;
+          roomCode.textContent = initialRoom;
           roomGate.hidden = true;
+          roomCancel.hidden = true;
           connect();
         } else {
           roomGate.hidden = false;
+          roomCancel.hidden = true;
         }
 
         window.addEventListener("pagehide", () => {
+          state.session += 1;
+          clearTimeout(state.reconnectTimer);
+          state.reconnectTimer = 0;
+          state.connected = false;
           send({ type: "input", steer: 0, throttle: 0, brake: 0, handbrake: false });
-          state.socket?.close();
+          try {
+            state.socket?.close();
+          } catch {
+            /* socket already gone */
+          }
         });
 
         // Stop the browser from offering text selection or the context menu

@@ -339,6 +339,40 @@ export function createEngineAudio() {
     source.stop(now + 0.32);
   }
 
+  // Car-to-car contact: sheet-metal clang from a resonant bandpass layered
+  // with a low thud for the body of the hit. Pitch rises with impact speed.
+  function clash(intensity = 0.7) {
+    if (!ctx || !master || muted || !collisionBuffer) return;
+    const amount = clamp(intensity, 0, 1);
+    const now = ctx.currentTime;
+    const source = ctx.createBufferSource();
+    source.buffer = collisionBuffer;
+    source.playbackRate.value = 0.9 + Math.random() * 0.25;
+    const metal = ctx.createBiquadFilter();
+    metal.type = "bandpass";
+    metal.frequency.value = 1450 + amount * 2300 + Math.random() * 320;
+    metal.Q.value = 3.2;
+    const metalGain = ctx.createGain();
+    metalGain.gain.setValueAtTime(0.16 + amount * 0.24, now);
+    metalGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+    source.connect(metal);
+    metal.connect(metalGain);
+
+    const thud = ctx.createBiquadFilter();
+    thud.type = "lowpass";
+    thud.frequency.value = 320 + amount * 260;
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.18 + amount * 0.26, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.3);
+    source.connect(thud);
+    thud.connect(thudGain);
+
+    metalGain.connect(master);
+    thudGain.connect(master);
+    source.start(now);
+    source.stop(now + 0.32);
+  }
+
   function clap(intensity = 0.6, delay = 0) {
     if (!ctx || !master || muted || !clapBuffer) return;
     const amount = clamp(intensity, 0, 1);
@@ -394,6 +428,7 @@ export function createEngineAudio() {
     isMuted,
     shift,
     collide,
+    clash,
     clap,
     cheer,
     get ready() {

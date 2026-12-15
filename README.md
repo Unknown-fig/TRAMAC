@@ -26,7 +26,7 @@
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
 | **Content** | 12 GLB car bodies, 5 spline-built circuits, 100% procedural scenery |
-| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode |
+| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode, phone pairing |
 | **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
 | **Deploy** | Static build to GitHub Pages via Actions |
 
@@ -80,11 +80,15 @@ Force feedback is not implemented: a wheel works as an input device, with no mot
 ### Phone as a controller
 
 1. Run `npm run dev` (or `npm run preview`, or `npm run controller` alongside a static build).
-2. Open **Controls** and press **Connect Phone**. A four-character room code, a QR code and a link appear.
+2. Open **Controls** and press **Connect Phone**. A four-character room code, a QR code and a link appear, and the pairing is saved on the game side (`tarmac.phone.room` / `tarmac.phone.url`).
 3. Scan the QR code, or open `http://<your-computer-lan-ip>:4174/controller` on the phone and type the code.
 4. Both devices must be on the same Wi-Fi network. The game lists Wi-Fi/Ethernet addresses ahead of VPN, Hyper-V and other virtual adapters, so the QR code points at the network the phone can actually reach. If the page still will not load, allow Node.js through the Windows firewall.
 
-The phone page has drag steering, optional tilt steering, throttle and brake pedals, handbrake, start/pause/camera commands, live speed/gear/lap/time telemetry and haptic feedback on impacts and the start. Keep the page open; the link reconnects automatically if the phone sleeps.
+The phone page is portrait-first: a full-width drag steering pad (or optional tilt steering), two large side-by-side throttle and brake pedals, and a two-row command bar with **Start / Resume** and **Handbrake** on top and **Pause / Camera / Tilt** below, plus live speed/gear/lap/time telemetry and haptic feedback on impacts and the start. A compact landscape fallback rearranges the same controls. Tap the room chip to type a different code without reloading (Cancel keeps the current link; switching rooms resets inputs and telemetry).
+
+The link survives interruptions on both sides. Disconnecting or reloading the game keeps the saved room code and URL, so **Reconnect Phone** reuses the same pairing; **New Code** is an explicit action that swaps the relay room, rewrites the link/QR and abandons the old code. If the PC link drops, the phone stays in the room, shows a game-offline banner and relinks automatically when the game reconnects to the same code. Pairing a new game tab replaces the stale game socket without asking the phone to re-pair.
+
+While racing, the HUD phone pill and the pause card's **Phone** button open the Controls sheet (the HUD pill auto-pauses first); the main phone button always shows the current link state (`Connect Phone`, `Reconnect Phone`, `Connecting…`, `Waiting for Phone`, `Phone Linked`).
 
 The phone link is local-network only. It cannot be reached from the static HTTPS deployment because browsers block an insecure `ws://` link from an HTTPS page; use the local dev/preview build for phone control.
 
@@ -133,6 +137,7 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 - Arcade handling at a fixed 120 Hz: engine fade, braking, reverse, quadratic drag, lateral grip with a force cap, speed-sensitive steering and handbrake.
 - Road, kerb and grass surfaces with distinct grip and top speed.
 - Barrier collisions use four corner probes. The car is pushed back inside the outer barrier or pit wall, with speed scrub, camera shake and a generated impact sound.
+- **Rivals collide and take damage.** In a race, the player and each rival are oriented boxes tested with a separating-axis check. Contact separates the cars, scrubs the player's speed, kicks the rival's lane and yaw, and adds `0–100%` player damage (rivals track their own damage too). Damage trims power, grip, brakes and steering, shows in the HUD damage row with a red screen vignette, and adds frame smoke past 32%; rivals lose pace as they take damage. Contacts throw pooled sparks, smoke puffs and a flash, add camera shake, play a clash sound and send an `impact` event to the paired phone. Restarting clears damage, effects and handling.
 - Start-light countdown, lap counting, per-layout best-lap records, live ghost delta and a minimap.
 - Chase, cockpit (model camera anchor) and bumper cameras with speed-based FOV. The cockpit and bumper mounts are rigid to the body with only a slow, low-amplitude vibration, so bumps do not translate into view shake.
 - HUD with lap and tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state.
@@ -145,7 +150,7 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 - **Ghost car.** Your best lap in a hotlap or challenge is recorded at 20 Hz as `[time, distance, x, z, heading]`, quantised and stored per scope and car, and replayed on track as a translucent car. The HUD switches from `DELTA` to `LIVE` and compares your elapsed time with the ghost's time at the same track distance.
 - **Bronze / silver / gold.** Medal targets are derived from the layout's reference pace (gold ×1.03, silver ×1.11, bronze ×1.21) and shown in the HUD and on the launch card. The best earned medal per layout persists.
 - **Daily and weekly challenges.** Seeded from the date or ISO week, so the same link gives everyone the same car, circuit and tune. Three laps, fixed setup, best lap counts. The tune is applied for the event only and never overwrites your garage setup. Challenge bests persist per event, and the results screen draws a 1200×630 share card with a PNG download or the Web Share API.
-- **AI race.** Flip the garage mode to RACE for a three-lap, six-car grid start. Five kinematic rivals follow the reference pace profile at different commitments; the HUD shows position and lap total, and the results screen classifies the field by actual or projected finish time.
+- **AI race.** Flip the garage mode to RACE for a three-lap, six-car grid start. Five kinematic rivals follow the reference pace profile at different commitments, with real car-to-car contact: a separating-axis oriented-box test separates clashing cars, kicks lanes and yaw, damages both cars and costs the damaged cars pace. The HUD shows position, lap total and damage, and the results screen classifies the field by actual or projected finish time.
 - **Replay and photo mode.** `V` replays the session from the 10 Hz pose buffer (240 s) with chase and TV cameras, scrub and play/pause. `P` is a free orbit camera with drag, scroll zoom and a PNG capture button. Both are also available from the pause card.
 
 ## Engineering notes
@@ -176,22 +181,24 @@ src/track.js          five layouts, centreline, terrain, scenery and animation
 src/track-math.js     pure track-space distance, point and pace helpers
 src/lap-data.js       ghost encode/decode/interpolation, deltas and medal targets
 src/challenge.js      seeded daily/weekly challenges and share links
-src/rivals.js         five kinematic AI rivals, grid placement and standings
+src/rivals.js         five AI rivals: grid, contact state, damage and standings
+src/collision.js      oriented-box (SAT) car-to-car contact maths
+src/impact-fx.js      pooled sparks, smoke puffs and impact flash
 src/replay.js         session pose buffer and replay interpolation
 src/rival-mesh.js     lightweight procedural rival and ghost meshes
 src/share-card.js     canvas result card and PNG/share fallback
 src/car-physics.js    pure vehicle model, testable in Node
 src/input.js          keyboard, wheel/gamepad mapping and merged input state
-src/remote.js         game-side phone-controller WebSocket link
-src/audio.js          layered engine, wind, tyre, impact and crowd audio
+src/remote.js         game-side phone link: saved pairing, reconnect, new code
+src/audio.js          layered engine, wind, tyre, impact, clash and crowd audio
 src/style.css         garage studio, controls, HUD, pause and responsive layout
-public/controller.html phone touch/tilt controller page
+public/controller.html portrait-first phone touch/tilt controller page
 src/fonts/            bundled Chakra Petch woff2 (OFL)
 public/models/        twelve GLB bodies
 scripts/smoke.mjs     physics checks, no browser needed
 scripts/capture.mjs   headless browser checks and screenshots
-scripts/controls-check.mjs wheel, gamepad, mapping and phone-link checks
-scripts/features-check.mjs ghosts, medals, challenges, race, replay and photo checks
+scripts/controls-check.mjs wheel, mapping, phone relay, reconnect and portrait checks
+scripts/features-check.mjs ghosts, medals, challenges, collisions, race, replay and photo checks
 scripts/controller-server.mjs local HTTP/WebSocket phone-controller server
 scripts/diag.mjs      loads the page and reports console/page errors
 scripts/prod-check.mjs production-build smoke check
@@ -206,8 +213,8 @@ docs/screenshots/     README images, captured from the running game
 ```bash
 npm run smoke       # physics: acceleration, top speed, braking, steering, surfaces
 npm run capture     # headless browser flow + screenshots
-npm run test:controls # wheel mapping, merged input and the phone WebSocket link
-npm run test:features # ghosts, medals, challenges, AI race, replay, photo and share cards
+npm run test:controls # wheel mapping, merged input, phone relay/pairing and portrait controller
+npm run test:features # ghosts, medals, challenges, car contact/damage, AI race, replay, photo and share cards
 npm run diag        # page-error check against the dev server
 npm run check:prod  # production build, driven for two seconds, errors asserted
 ```
@@ -218,9 +225,9 @@ npm run check:prod  # production build, driven for two seconds, errors asserted
 
 `diag.mjs` loads the dev page, waits 5 s and reports console events, page errors and the presence of the test hook and overlay, catching runtime regressions that the driven flow may skip.
 
-`controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup. In headless Edge it opens the controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, drives the game from that socket, closes the sheet with Escape without pausing, and runs a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
+`controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup, plus pads staying in the room across game disconnect/rejoin (input sent while the game is away is not buffered) and a newer game socket replacing a stale one. In headless Edge it opens the body-level controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, drives the game from that socket, checks the HUD phone pill and pause-card phone button, disconnects and reconnects on the saved code, then opens the real controller page at 390×844 and asserts portrait geometry (no scrolling, full-width tall steer pad, side-by-side pedals, two-row command bar, single-row telemetry), the room gate (prefill, invalid code, cancel, switching rooms while holding throttle resets inputs and telemetry), the game-offline banner and relink, throttle after rejoin, **New Code** regeneration (new room, host preserved, old pad input isolated) and a page reload that restores the saved pairing and reconnects. It finishes with a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
-`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, ghost round trip and distance delta, medal thresholds, standings, replay interpolation) and the real game in headless Edge: fresh-profile hotlap boot and targets, mode toggle, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a six-car race grid and results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
+`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot and targets, mode toggle, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a six-car race grid, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset) and results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
 
 `check:prod` builds, serves, drives for two seconds and confirms there are no errors and that the dev-only `window.__tarmac` test hook is absent from the production bundle.
 
