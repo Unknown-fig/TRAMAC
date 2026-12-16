@@ -50,42 +50,75 @@ const audioDefaultOk =
   initialAudio.input === "80" &&
   initialAudio.label === "80";
 
-// Circuit picker: every layout is built from LAYOUTS, the strip mode is a long
-// straight test oval, and switching circuits round-trips without reloading.
+// Circuit picker: every layout is built from LAYOUTS. The five real-world
+// venues are hand-authored closed loops with their own length, surface, pit
+// side and elevation, and switching circuits round-trips without reloading.
 const layoutButtons = await page.evaluate(() =>
   Array.from(document.querySelectorAll("#layout-picker [data-layout]")).map(
     (button) => button.dataset.layout
   )
 );
-await page.click('[data-layout="straight"]');
-await page.waitForTimeout(800);
-const stripState = await page.evaluate(() => {
-  const t = window.__tarmac.track;
-  const xs = t.points.map((p) => p.x);
-  const zs = t.points.map((p) => p.z);
-  return {
-    id: t.id,
-    length: t.length,
-    xSpan: Math.max(...xs) - Math.min(...xs),
-    zSpan: Math.max(...zs) - Math.min(...zs),
-    spec: t.spec,
-    animate: typeof t.animate,
-  };
-});
-await page.screenshot({ path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-strip.png" });
-await page.click('[data-layout="gp"]');
-await page.waitForTimeout(800);
-const backToGp = await page.evaluate(() => window.__tarmac.track.id);
+const CIRCUIT_EXPECTED = {
+  monza: { length: 5793, surface: "DRY", pitSide: 1, spec: "5.79 km · 11 turns · Dry" },
+  monaco: { length: 3337, surface: "STREET", pitSide: 1, spec: "3.34 km · 19 turns · Street" },
+  silverstone: { length: 5891, surface: "DRY", pitSide: 1, spec: "5.89 km · 18 turns · Dry" },
+  spa: { length: 7004, surface: "DRY", pitSide: -1, spec: "7.00 km · 19 turns · Dry" },
+  interlagos: { length: 4309, surface: "DRY", pitSide: 1, spec: "4.31 km · 15 turns · Dry" },
+};
+const circuitStates = {};
+for (const id of ["monaco", "spa", "silverstone", "interlagos", "monza"]) {
+  await page.click(`[data-layout="${id}"]`);
+  await page.waitForTimeout(600);
+  circuitStates[id] = await page.evaluate(() => {
+    const t = window.__tarmac.track;
+    const xs = t.points.map((p) => p.x);
+    const ys = t.points.map((p) => p.y);
+    const zs = t.points.map((p) => p.z);
+    const p0 = t.layout.pathAt(0);
+    const p1 = t.layout.pathAt(1);
+    return {
+      id: t.id,
+      length: t.length,
+      surface: t.surface,
+      pitSide: t.pitSide,
+      spec: t.spec,
+      segments: t.segments,
+      xSpan: Math.max(...xs) - Math.min(...xs),
+      zSpan: Math.max(...zs) - Math.min(...zs),
+      yRange: Math.max(...ys) - Math.min(...ys),
+      closed: Math.hypot(p1.x - p0.x, p1.z - p0.z),
+      animate: typeof t.animate,
+      label: document.getElementById("circuit-name").textContent,
+      specText: document.getElementById("circuit-spec").textContent,
+    };
+  });
+  if (id === "spa") {
+    await page.screenshot({
+      path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-circuit-spa.png",
+    });
+  }
+}
 const layoutsOk =
-  layoutButtons.join(",") === "gp,club,national,coast,straight" &&
-  stripState.id === "straight" &&
-  stripState.length > 4300 &&
-  stripState.length < 4450 &&
-  stripState.xSpan > 1900 &&
-  stripState.zSpan > 420 &&
-  stripState.zSpan < 460 &&
-  stripState.animate === "function" &&
-  backToGp === "gp";
+  layoutButtons.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+  Object.entries(CIRCUIT_EXPECTED).every(([id, expected]) => {
+    const state = circuitStates[id];
+    return (
+      state?.id === id &&
+      Math.abs(state.length - expected.length) <= expected.length * 0.002 &&
+      state.surface === expected.surface &&
+      state.pitSide === expected.pitSide &&
+      state.spec === expected.spec &&
+      state.specText === expected.spec &&
+      state.label.length > 8 &&
+      state.segments >= 600 &&
+      state.closed < 0.01 &&
+      state.xSpan > 300 &&
+      state.zSpan > 200 &&
+      state.animate === "function"
+    );
+  }) &&
+  circuitStates.spa.yRange > 25 &&
+  circuitStates.monza.yRange < 10;
 
 // Livery picker: every swatch selects, updates the active state and persists.
 await page.click('[data-livery="verde"]');
@@ -449,7 +482,7 @@ console.log(
       persistOk,
       resetCustomOk,
       layoutButtons,
-      stripState,
+      circuitStates,
       livery,
       initialAudio,
       customized,

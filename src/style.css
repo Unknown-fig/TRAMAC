@@ -287,6 +287,20 @@ body.racing #hud {
   color: #ff4a42;
 }
 
+.damage-row.retired .key,
+.damage-row.retired .damage-value {
+  color: #ff4a42;
+}
+
+.damage-row.retired .damage-value {
+  min-width: 0;
+  letter-spacing: 0.04em;
+}
+
+.damage-row.retired .damage-track b {
+  background: #ff4a42;
+}
+
 /* --------------------------------------------------------------- speed */
 
 .speed-panel {
@@ -2152,6 +2166,24 @@ body.racing.replay .hud-phone {
   color: #ffc46f;
 }
 
+.badge.difficulty.easy {
+  background: rgba(61, 220, 132, 0.12);
+  border-color: rgba(61, 220, 132, 0.5);
+  color: #6ee7a8;
+}
+
+.badge.difficulty.moderate {
+  background: rgba(245, 197, 24, 0.12);
+  border-color: rgba(245, 197, 24, 0.5);
+  color: #f5d05a;
+}
+
+.badge.difficulty.hard {
+  background: rgba(255, 74, 66, 0.14);
+  border-color: rgba(255, 74, 66, 0.55);
+  color: #ff8a80;
+}
+
 .lap-total {
   margin-left: -3px;
   font-size: 11px;
@@ -2238,8 +2270,9 @@ body.racing.replay .hud-phone {
 
 .mode-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-height: 48px;
   padding-left: 24px;
   border-left: 1px solid var(--line);
@@ -2250,7 +2283,8 @@ body.racing.replay .hud-phone {
   flex-wrap: nowrap;
 }
 
-.mode-toggle button {
+.mode-toggle button,
+.difficulty-toggle button {
   appearance: none;
   min-width: 58px;
   padding: 8px 9px;
@@ -2265,20 +2299,28 @@ body.racing.replay .hud-phone {
   transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
 }
 
-.mode-toggle button:hover:not(:disabled) {
+.mode-toggle button:hover:not(:disabled),
+.difficulty-toggle button:hover:not(:disabled) {
   color: var(--ink);
   border-color: rgba(255, 255, 255, 0.4);
 }
 
-.mode-toggle button.active {
+.mode-toggle button.active,
+.difficulty-toggle button.active {
   background: var(--red);
   border-color: var(--red);
   color: #fff;
 }
 
-.mode-toggle button:disabled {
+.mode-toggle button:disabled,
+.difficulty-toggle button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+.difficulty-toggle {
+  margin-left: 0;
+  flex-wrap: nowrap;
 }
 
 .challenge-launch {
@@ -2592,6 +2634,8 @@ body.racing.replay .hud-phone {
   padding: 0;
   display: grid;
   gap: 2px;
+  max-height: 38vh;
+  overflow-y: auto;
 }
 
 .result-row {
@@ -2606,6 +2650,20 @@ body.racing.replay .hud-phone {
 .result-row.player {
   border-color: rgba(225, 6, 0, 0.5);
   background: rgba(225, 6, 0, 0.1);
+}
+
+.result-row.retired {
+  background: rgba(255, 74, 66, 0.04);
+}
+
+.result-row.retired .result-pos,
+.result-row.retired .result-time {
+  color: #ff6d63;
+}
+
+.result-row.player.retired {
+  border-color: rgba(255, 74, 66, 0.55);
+  background: rgba(255, 74, 66, 0.1);
 }
 
 .result-pos {

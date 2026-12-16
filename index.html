@@ -18,13 +18,14 @@
       <section class="race-panel">
         <div class="race-meta">
           <span id="mode-badge" class="badge hotlap">PRACTICE</span>
-          <span id="track-label" class="track-label">TARMADROME GP · DRY</span>
+          <span id="difficulty-badge" class="badge difficulty" hidden>MODERATE</span>
+          <span id="track-label" class="track-label">MONZA · DRY</span>
         </div>
         <div class="lap-line">
           <span class="key">LAP</span>
           <span id="lap" class="value">1</span>
           <span id="lap-total" class="lap-total" hidden>/ 3</span>
-          <span id="position" class="position" hidden>P3 / 6</span>
+          <span id="position" class="position" hidden>P7 / 12</span>
         </div>
         <div id="lap-time" class="lap-time">0:00.000</div>
         <div class="timing">
@@ -318,8 +319,8 @@
               <span class="field-label">CIRCUIT</span>
               <div class="circuit-main">
                 <div class="circuit-copy">
-                  <strong id="circuit-name">Tarmadrome Grand Prix</strong>
-                  <span id="circuit-spec">5.34 km · 14 turns · Dry</span>
+                  <strong id="circuit-name">Autodromo Nazionale Monza</strong>
+                  <span id="circuit-spec">5.79 km · 11 turns · Dry</span>
                 </div>
                 <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
               </div>
@@ -330,6 +331,12 @@
               <div id="mode-toggle" class="layout-toggle mode-toggle" role="group" aria-label="Game mode">
                 <button type="button" data-mode="hotlap" class="active" aria-pressed="true">HOTLAP</button>
                 <button type="button" data-mode="race" aria-pressed="false">RACE</button>
+              </div>
+              <span class="field-label">DIFFICULTY</span>
+              <div id="difficulty-toggle" class="layout-toggle difficulty-toggle" role="group" aria-label="Race difficulty">
+                <button type="button" data-difficulty="easy" aria-pressed="false">EASY</button>
+                <button type="button" data-difficulty="moderate" class="active" aria-pressed="true">MODERATE</button>
+                <button type="button" data-difficulty="hard" aria-pressed="false">HARD</button>
               </div>
               <button id="challenges-button" class="tool-button challenge-launch" type="button">
                 CHALLENGES
@@ -362,9 +369,11 @@
             </header>
             <ul id="credits-list"></ul>
             <p class="fine">
-              TARMAC code and circuits are original. Car bodies are used under CC0,
-              CC BY 4.0 and CC BY-NC-SA 4.0. This is a free, non-commercial project
-              and is not affiliated with any manufacturer or racing series.
+              TARMAC code is original. Circuit layouts are hand-authored approximations
+              of real Grand Prix venues and are not official track data. Car bodies are
+              used under CC0, CC BY 4.0 and CC BY-NC-SA 4.0. This is a free,
+              non-commercial project and is not affiliated with any manufacturer,
+              circuit or racing series.
             </p>
           </div>
         </div>

@@ -204,6 +204,24 @@ async function main() {
       carButtons: Array.from(document.querySelectorAll("#car-picker [data-car]")).map(
         (button) => button.dataset.car
       ),
+      layouts: Array.from(document.querySelectorAll("#layout-picker [data-layout]")).map(
+        (button) => button.dataset.layout
+      ),
+      circuitName: document.getElementById("circuit-name")?.textContent ?? null,
+      circuitSpec: document.getElementById("circuit-spec")?.textContent ?? null,
+      trackLabel: document.getElementById("track-label")?.textContent ?? null,
+      difficultyButtons: Array.from(
+        document.querySelectorAll("#difficulty-toggle [data-difficulty]")
+      ).map((button) => ({
+        id: button.dataset.difficulty,
+        active: button.classList.contains("active"),
+        pressed: button.getAttribute("aria-pressed"),
+        disabled: button.disabled,
+      })),
+      difficultyBadge: document.getElementById("difficulty-badge")?.textContent ?? null,
+      difficultyHidden: document.getElementById("difficulty-badge")?.hidden ?? null,
+      positionText: document.getElementById("position")?.textContent ?? null,
+      positionHidden: document.getElementById("position")?.hidden ?? null,
     };
   });
   summary.boot = boot;
@@ -226,6 +244,31 @@ async function main() {
     "boot default hotlap mode",
     boot.startLabel === "START ENGINE" && boot.modeBadge === "PRACTICE",
     `label="${boot.startLabel}" badge="${boot.modeBadge}"`
+  );
+  check(
+    "boot circuits",
+    JSON.stringify(boot.layouts) ===
+      JSON.stringify(["monza", "monaco", "silverstone", "spa", "interlagos"]) &&
+      boot.circuitName === "Autodromo Nazionale Monza" &&
+      boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
+      boot.trackLabel === "MONZA · DRY",
+    `layouts=${JSON.stringify(boot.layouts)} circuit="${boot.circuitName}" spec="${boot.circuitSpec}" label="${boot.trackLabel}"`
+  );
+  check(
+    "boot difficulty default",
+    boot.difficultyBadge === "MODERATE" &&
+      boot.difficultyHidden === true &&
+      boot.positionHidden === true &&
+      boot.difficultyButtons.map((button) => button.id).join(",") ===
+        "easy,moderate,hard" &&
+      boot.difficultyButtons.every((button) => button.disabled === false) &&
+      boot.difficultyButtons
+        .filter((button) => button.active)
+        .map((button) => button.id)
+        .join(",") === "moderate" &&
+      boot.difficultyButtons.find((button) => button.id === "moderate").pressed ===
+        "true",
+    `badge="${boot.difficultyBadge}" hidden=${boot.difficultyHidden} positionHidden=${boot.positionHidden} buttons=${JSON.stringify(boot.difficultyButtons)}`
   );
   check(
     "boot car rail",
@@ -354,6 +397,29 @@ function checkRaceRun(label, expectedBadge, state, pixels) {
     state.glLost === false,
     `isContextLost() = ${state.glLost}`
   );
+  check(
+    `${label} circuit label`,
+    state.trackLabel === "MONZA · DRY",
+    `track label="${state.trackLabel}"`
+  );
+  if (expectedBadge === "RACE") {
+    check(
+      `${label} difficulty and grid HUD`,
+      state.difficultyBadge === "MODERATE" &&
+        state.difficultyHidden === false &&
+        state.difficultyButtons === 3 &&
+        state.difficultyDisabled === true &&
+        /^P\d+ \/ 12$/.test(state.position ?? "") &&
+        state.positionHidden === false,
+      `badge="${state.difficultyBadge}" hidden=${state.difficultyHidden} buttons=${state.difficultyButtons} disabled=${state.difficultyDisabled} position="${state.position}" positionHidden=${state.positionHidden}`
+    );
+  } else {
+    check(
+      `${label} practice HUD`,
+      state.difficultyHidden === true && state.positionHidden === true,
+      `difficultyHidden=${state.difficultyHidden} positionHidden=${state.positionHidden}`
+    );
+  }
 }
 
 function runViteBuild(outDir) {
@@ -636,6 +702,39 @@ async function inspectCar(page, carId, response, stamp, responseError = null) {
 
 async function runRaceCheck(page, mode) {
   if (mode === "race") {
+    // Difficulty lives in the garage, persists, and locks once the race runs.
+    await page.click('#difficulty-toggle [data-difficulty="hard"]');
+    await page.waitForTimeout(100);
+    const hard = await page.evaluate(() => ({
+      badge: document.getElementById("difficulty-badge")?.textContent ?? null,
+      active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty ?? null,
+      stored: window.localStorage.getItem("tarmac.difficulty"),
+      disabled: Array.from(
+        document.querySelectorAll("#difficulty-toggle button")
+      ).some((button) => button.disabled),
+    }));
+    check(
+      "difficulty toggle hard",
+      hard.badge === "HARD" &&
+        hard.active === "hard" &&
+        hard.stored === "hard" &&
+        hard.disabled === false,
+      JSON.stringify(hard)
+    );
+    await page.click('#difficulty-toggle [data-difficulty="moderate"]');
+    await page.waitForTimeout(100);
+    const moderate = await page.evaluate(() => ({
+      badge: document.getElementById("difficulty-badge")?.textContent ?? null,
+      active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty ?? null,
+      stored: window.localStorage.getItem("tarmac.difficulty"),
+    }));
+    check(
+      "difficulty toggle moderate",
+      moderate.badge === "MODERATE" &&
+        moderate.active === "moderate" &&
+        moderate.stored === "moderate",
+      JSON.stringify(moderate)
+    );
     await page.click('#mode-toggle [data-mode="race"]');
     await page.waitForFunction(
       () =>
@@ -654,12 +753,15 @@ async function runRaceCheck(page, mode) {
     );
   }
   await page.click("#start-button");
+  // The countdown runs in real frames with dt clamped to 0.1 s, so a software
+  // WebGL renderer drawing all twelve official models (~1 fps) needs close to
+  // a minute of wall-clock time for the 4.6 s start sequence.
   await page.waitForFunction(
     () =>
       document.getElementById("overlay")?.classList.contains("hidden") &&
       document.getElementById("start-lights")?.classList.contains("go"),
     null,
-    { timeout: 60000 }
+    { timeout: 240000 }
   );
   await page.evaluate(
     () =>
@@ -677,7 +779,7 @@ async function runRaceCheck(page, mode) {
     await page.waitForFunction(
       () => Number(document.getElementById("speed")?.textContent ?? "0") > 5,
       null,
-      { timeout: 8000 }
+      { timeout: 60000 }
     );
     await page.waitForTimeout(400);
     driveShot = await page.screenshot({ type: "png" });
@@ -704,6 +806,15 @@ async function runRaceCheck(page, mode) {
       menuHidden: document.getElementById("menu-view")?.hidden ?? null,
       pauseHidden: document.getElementById("pause-view")?.hidden ?? null,
       resultsHidden: document.getElementById("results")?.hidden ?? null,
+      trackLabel: document.getElementById("track-label")?.textContent ?? null,
+      difficultyBadge: document.getElementById("difficulty-badge")?.textContent ?? null,
+      difficultyHidden: document.getElementById("difficulty-badge")?.hidden ?? null,
+      difficultyDisabled: Array.from(
+        document.querySelectorAll("#difficulty-toggle button")
+      ).every((button) => button.disabled),
+      difficultyButtons: document.querySelectorAll("#difficulty-toggle button").length,
+      position: document.getElementById("position")?.textContent ?? null,
+      positionHidden: document.getElementById("position")?.hidden ?? null,
       glLost,
     };
   });

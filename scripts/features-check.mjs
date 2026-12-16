@@ -18,6 +18,7 @@ import {
 } from "../src/lap-data.js";
 import { createReplayBuffer } from "../src/replay.js";
 import { CAR_COLLIDER, obbContact } from "../src/collision.js";
+import { DEFAULT_LAYOUT, LAYOUTS } from "../src/track.js";
 
 const failures = [];
 const results = {};
@@ -28,7 +29,119 @@ function check(name, value, detail) {
 
 // ---------------------------------------------------------------- pure data
 
-const pools = { layouts: ["gp", "club"], cars: ["f26", "lmdh"] };
+const CAR_IDS = [
+  "f26",
+  "f25",
+  "lmdh",
+  "bmw",
+  "amg",
+  "porsche",
+  "ferrari",
+  "supercar",
+  "electricgt",
+  "muscle",
+  "omni",
+  "coupe",
+];
+const CIRCUIT_SPECS = {
+  monza: { length: 5793, surface: "DRY" },
+  monaco: { length: 3337, surface: "STREET" },
+  silverstone: { length: 5891, surface: "DRY" },
+  spa: { length: 7004, surface: "DRY" },
+  interlagos: { length: 4309, surface: "DRY" },
+};
+const layoutEntries = Object.entries(LAYOUTS);
+const layoutIds = layoutEntries.map(([id]) => id);
+const layoutGeometry = layoutEntries.map(([id, layout]) => {
+  const N = layout.segments;
+  const pts = [];
+  for (let i = 0; i < N; i += 1) pts.push(layout.pathAt(i / N));
+  let length = 0;
+  for (let i = 0; i < N; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % N];
+    length += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const gap = Math.ceil(N * 0.12);
+  let minSep = Infinity;
+  for (let i = 0; i < N; i += 1) {
+    for (let j = i + gap; j < N; j += 1) {
+      if (N - (j - i) < gap) continue;
+      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z);
+      if (d < minSep) minSep = d;
+    }
+  }
+  let minRadius = Infinity;
+  for (let i = 0; i < N; i += 1) {
+    const a = pts[(i - 3 + N) % N];
+    const b = pts[i];
+    const c = pts[(i + 3) % N];
+    const ab = Math.hypot(b.x - a.x, b.z - a.z);
+    const bc = Math.hypot(c.x - b.x, c.z - b.z);
+    const ca = Math.hypot(a.x - c.x, a.z - c.z);
+    const cross = Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x));
+    const radius = cross > 1e-9 ? (ab * bc * ca) / (2 * cross) : Infinity;
+    if (radius < minRadius) minRadius = radius;
+  }
+  const p0 = layout.pathAt(0);
+  const p1 = layout.pathAt(1);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < 64; i += 1) {
+    const y = layout.elevationAt(i / 64);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  return {
+    id,
+    length,
+    closed: Math.hypot(p1.x - p0.x, p1.z - p0.z),
+    minSep,
+    minRadius,
+    elevationRange: maxY - minY,
+  };
+});
+check(
+  "circuits",
+  DEFAULT_LAYOUT === "monza" &&
+    layoutIds.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+    layoutEntries.every(([id, layout]) => {
+      const spec = CIRCUIT_SPECS[id];
+      return (
+        Boolean(spec) &&
+        layout.id === id &&
+        layout.length === spec.length &&
+        layout.surface === spec.surface &&
+        layout.spec.includes(`${(spec.length / 1000).toFixed(2)} km`) &&
+        layout.name.length >= 3 &&
+        layout.label.length > 8 &&
+        layout.abbr.length >= 3 &&
+        [1, -1].includes(layout.pitSide)
+      );
+    }) &&
+    new Set(layoutEntries.map(([, layout]) => layout.abbr)).size === 5 &&
+    new Set(layoutEntries.map(([, layout]) => layout.name)).size === 5 &&
+    layoutGeometry.every(
+      (g) =>
+        Math.abs(g.length - CIRCUIT_SPECS[g.id].length) / CIRCUIT_SPECS[g.id].length < 0.002 &&
+        g.closed < 0.01 &&
+        g.minSep > 150 &&
+        g.minRadius > 20
+    ) &&
+    layoutGeometry.find((g) => g.id === "spa").elevationRange > 25 &&
+    layoutGeometry.find((g) => g.id === "monza").elevationRange < 10
+);
+
+const pools = { layouts: ["monza", "monaco"], cars: ["f26", "lmdh"] };
+const defaultLayouts = new Set();
+for (let i = 0; i < 40; i += 1) {
+  defaultLayouts.add(challengeFor("daily", new Date(2026, 0, 1 + i)).layoutId);
+}
+check(
+  "challengeCircuits",
+  [...defaultLayouts].sort().join(",") === layoutIds.slice().sort().join(",") &&
+    !defaultLayouts.has("oval")
+);
 const dailyA = challengeFor("daily", "2026-12-14", pools);
 const dailyB = challengeFor("daily", "2026-12-14", pools);
 check(
@@ -88,7 +201,7 @@ const ghostSamples = [
   [2, 40, 5, 6, 0.2],
   [3, 60, 7, 8, 0.3],
 ];
-const ghost = decodeGhost(encodeGhost({ time: 3, carId: "f26", layoutId: "gp", samples: ghostSamples }));
+const ghost = decodeGhost(encodeGhost({ time: 3, carId: "f26", layoutId: "monza", samples: ghostSamples }));
 check(
   "ghostRoundTrip",
   ghost?.time === 3 &&
@@ -171,6 +284,11 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
 const requiredIds = [
   "mode-badge",
+  "difficulty-badge",
+  "difficulty-toggle",
+  "track-label",
+  "circuit-name",
+  "circuit-spec",
   "lap-total",
   "position",
   "delta-label",
@@ -209,7 +327,13 @@ check(
   "markup",
   requiredIds.every((id) => html.includes(`id="${id}"`)) &&
     html.includes('data-medal="gold"') &&
-    html.includes('data-mode="race"')
+    html.includes('data-mode="race"') &&
+    ["easy", "moderate", "hard"].every((id) =>
+      html.includes(`data-difficulty="${id}"`)
+    ) &&
+    html.includes("Autodromo Nazionale Monza") &&
+    !html.includes("Tarmadrome") &&
+    !html.includes("TARMADROME")
 );
 check(
   "styles",
@@ -221,8 +345,12 @@ check(
     ".photo-toolbar",
     ".share-card",
     ".damage-row",
+    ".damage-row.retired",
     ".damage-track",
     ".damage-value",
+    ".result-row.retired",
+    ".difficulty-toggle",
+    ".badge.difficulty",
     ".hud-phone",
     ".phone-start:disabled",
   ].every((selector) => css.includes(selector))
@@ -302,6 +430,25 @@ try {
     weekly: window.__tarmac.weekly(),
     layout: window.__tarmac.snapshot().layout,
     car: window.__tarmac.snapshot().car,
+    difficulty: window.__tarmac.difficulty,
+    difficulties: window.__tarmac.difficulties,
+    difficultyBadge: document.getElementById("difficulty-badge").textContent,
+    difficultyHidden: document.getElementById("difficulty-badge").hidden,
+    difficultyButtons: Array.from(
+      document.querySelectorAll("#difficulty-toggle [data-difficulty]")
+    ).map((button) => ({
+      id: button.dataset.difficulty,
+      active: button.classList.contains("active"),
+      pressed: button.getAttribute("aria-pressed"),
+      disabled: button.disabled,
+    })),
+    circuitName: document.getElementById("circuit-name").textContent,
+    circuitSpec: document.getElementById("circuit-spec").textContent,
+    trackLabel: document.getElementById("track-label").textContent,
+    layoutButtons: Array.from(
+      document.querySelectorAll("#layout-picker [data-layout]")
+    ).map((button) => button.dataset.layout),
+    storedDifficulty: window.localStorage.getItem("tarmac.difficulty"),
   }));
   check(
     "bootHotlap",
@@ -319,6 +466,27 @@ try {
       boot.daily.id.startsWith("daily-") &&
       boot.weekly.id.startsWith("weekly-")
   );
+  check(
+    "bootCircuits",
+    boot.layout === "monza" &&
+      boot.layoutButtons.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+      boot.circuitName === "Autodromo Nazionale Monza" &&
+      boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
+      boot.trackLabel === "MONZA · DRY"
+  );
+  check(
+    "difficultyDefault",
+    boot.difficulty === "moderate" &&
+      boot.difficulties.join(",") === "easy,moderate,hard" &&
+      boot.storedDifficulty === null &&
+      boot.difficultyBadge === "MODERATE" &&
+      boot.difficultyHidden &&
+      boot.difficultyButtons.length === 3 &&
+      boot.difficultyButtons.every((button) => button.disabled === false) &&
+      boot.difficultyButtons.filter((button) => button.active).map((button) => button.id).join(",") ===
+        "moderate" &&
+      boot.difficultyButtons.find((button) => button.id === "moderate").pressed === "true"
+  );
 
   await page.click('#mode-toggle [data-mode="race"]');
   const raceMode = await page.evaluate(() => ({
@@ -335,6 +503,42 @@ try {
       raceMode.active
   );
   await page.click('#mode-toggle [data-mode="hotlap"]');
+
+  await page.click('#difficulty-toggle [data-difficulty="easy"]');
+  const diffEasy = await page.evaluate(() => ({
+    value: window.__tarmac.difficulty,
+    snapshot: window.__tarmac.snapshot().difficulty,
+    stored: window.localStorage.getItem("tarmac.difficulty"),
+    badge: document.getElementById("difficulty-badge").textContent,
+    badgeHidden: document.getElementById("difficulty-badge").hidden,
+    active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty,
+    pressed: document.querySelector('#difficulty-toggle [data-difficulty="easy"]').getAttribute("aria-pressed"),
+    otherPressed: document.querySelector('#difficulty-toggle [data-difficulty="moderate"]').getAttribute("aria-pressed"),
+    pressedCount: document.querySelectorAll('#difficulty-toggle [aria-pressed="true"]').length,
+  }));
+  await page.click('#difficulty-toggle [data-difficulty="moderate"]');
+  const diffBack = await page.evaluate(() => ({
+    value: window.__tarmac.difficulty,
+    stored: window.localStorage.getItem("tarmac.difficulty"),
+    badge: document.getElementById("difficulty-badge").textContent,
+    active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty,
+  }));
+  check(
+    "difficultyToggle",
+    diffEasy.value === "easy" &&
+      diffEasy.snapshot === "easy" &&
+      diffEasy.stored === "easy" &&
+      diffEasy.badge === "EASY" &&
+      diffEasy.badgeHidden &&
+      diffEasy.active === "easy" &&
+      diffEasy.pressed === "true" &&
+      diffEasy.otherPressed === "false" &&
+      diffEasy.pressedCount === 1 &&
+      diffBack.value === "moderate" &&
+      diffBack.stored === "moderate" &&
+      diffBack.badge === "MODERATE" &&
+      diffBack.active === "moderate"
+  );
 
   const beforeChallenge = await page.evaluate(() => ({
     layout: window.__tarmac.snapshot().layout,
@@ -370,6 +574,11 @@ try {
     badge: document.getElementById("mode-badge").textContent,
     label: document.getElementById("start-label").textContent,
     storedMode: window.localStorage.getItem("tarmac.mode"),
+    difficulty: window.__tarmac.difficulty,
+    difficultyDisabled: Array.from(
+      document.querySelectorAll("#difficulty-toggle button")
+    ).every((button) => button.disabled),
+    difficultyBadgeHidden: document.getElementById("difficulty-badge").hidden,
   }));
   check(
     "challengeStart",
@@ -380,7 +589,10 @@ try {
       challengeState.modalHidden &&
       challengeState.badge === "DAILY" &&
       challengeState.label === "START CHALLENGE" &&
-      challengeState.storedMode === "hotlap"
+      challengeState.storedMode === "hotlap" &&
+      challengeState.difficulty === "moderate" &&
+      challengeState.difficultyDisabled &&
+      challengeState.difficultyBadgeHidden
   );
 
   await page.evaluate(() => window.__tarmac.skipCountdown());
@@ -479,21 +691,74 @@ try {
     { timeout: 15000 }
   );
   await page.evaluate(() => window.__tarmac.skipCountdown());
-  await page.waitForTimeout(400);
+  await page.waitForFunction(
+    () =>
+      window.__tarmac.rivalEntries.length === 11 &&
+      window.__tarmac.rivalEntries.every((entry) => entry.modelStatus === "ready"),
+    null,
+    { timeout: 120000 }
+  );
+  await page.waitForTimeout(250);
   const raceHud = await page.evaluate(() => ({
     rivals: window.__tarmac.rivalEntries.length,
+    entries: window.__tarmac.rivalEntries.map((entry) => ({
+      carId: entry.carId,
+      car: entry.car,
+      name: entry.name,
+      team: entry.team,
+      modelStatus: entry.modelStatus,
+      pace: entry.pace,
+      difficulty: entry.difficulty,
+    })),
+    playerCar: window.__tarmac.snapshot().car,
     position: document.getElementById("position").textContent,
     hidden: document.getElementById("position").hidden,
     lapTotal: document.getElementById("lap-total").textContent,
     badge: document.getElementById("mode-badge").textContent,
+    difficultyBadge: document.getElementById("difficulty-badge").textContent,
+    difficultyHidden: document.getElementById("difficulty-badge").hidden,
+    difficultyClass: document.getElementById("difficulty-badge").className,
+    difficultyActive: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty,
+    difficultyDisabled: Array.from(
+      document.querySelectorAll("#difficulty-toggle button")
+    ).every((button) => button.disabled),
   }));
   check(
     "raceGrid",
-    raceHud.rivals === 5 &&
-      /^P\d \/ 6$/.test(raceHud.position) &&
+    raceHud.rivals === 11 &&
+      raceHud.entries.every((entry) => entry.modelStatus === "ready") &&
+      /^P\d+ \/ 12$/.test(raceHud.position) &&
       !raceHud.hidden &&
       raceHud.badge === "RACE" &&
-      raceHud.lapTotal.includes("3")
+      raceHud.lapTotal.includes("3") &&
+      raceHud.difficultyBadge === "MODERATE" &&
+      !raceHud.difficultyHidden &&
+      /difficulty moderate/.test(raceHud.difficultyClass) &&
+      raceHud.difficultyActive === "moderate" &&
+      raceHud.difficultyDisabled
+  );
+  const rivalCarIds = raceHud.entries.map((entry) => entry.carId);
+  check(
+    "raceRivalsOfficial",
+    raceHud.rivals === 11 &&
+      rivalCarIds.length === 11 &&
+      new Set(rivalCarIds).size === 11 &&
+      rivalCarIds.every((id) => CAR_IDS.includes(id) && id !== raceHud.playerCar) &&
+      !rivalCarIds.includes(raceHud.playerCar) &&
+      raceHud.entries.every(
+        (entry) =>
+          entry.difficulty === "moderate" &&
+          entry.modelStatus === "ready" &&
+          typeof entry.car === "string" &&
+          entry.car.length > 0 &&
+          entry.name.length > 0 &&
+          entry.team.length > 0 &&
+          Number.isFinite(entry.pace)
+      ) &&
+      raceHud.entries.every(
+        (entry, index, list) => index === 0 || list[index - 1].pace > entry.pace
+      ) &&
+      raceHud.entries[0].pace === 0.97
   );
 
   // Car-to-car clash: armRivalClash puts a faster player right behind a slower
@@ -616,7 +881,7 @@ try {
       clashDamage < 100 &&
       clash.captured.rivalDamage > 0.05 &&
       clash.captured.rivalDamage < 1 &&
-      clash.captured.entriesDamage.length === 5 &&
+      clash.captured.entriesDamage.length === 11 &&
       clash.captured.entriesDamage[0] === clash.captured.rivalDamage &&
       clash.captured.entriesDamage.slice(1).every((value) => value === 0) &&
       Number.isFinite(clash.captured.rival.x) &&
@@ -682,7 +947,7 @@ try {
       clashReset.running &&
       clashReset.reset.damage === 0 &&
       clashReset.reset.snapshot.damage === 0 &&
-      clashReset.reset.rivalDamages.length === 5 &&
+      clashReset.reset.rivalDamages.length === 11 &&
       clashReset.reset.rivalDamages.every((value) => value === 0) &&
       JSON.stringify(clashReset.reset.handling) === JSON.stringify(clashReset.reset.stats) &&
       JSON.stringify(clashReset.reset.snapshot.handling) === JSON.stringify(clashReset.reset.stats) &&
@@ -693,22 +958,317 @@ try {
       clashReset.reset.hud.vignette === "0"
   );
 
+  // 100% damage retires the car: throttle is ignored, brakes bring it to a stop
+  // without reversing, and the race ends with a DNF classification.
+  await page.keyboard.down("w");
+  const retire = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const t = window.__tarmac;
+        const index = 6;
+        t.parkAt(index);
+        const tan = t.track.tangents[index];
+        const heading = Math.atan2(tan.x, tan.z);
+        const speed = 38;
+        t.carState.heading = heading;
+        t.carState.vx = tan.x * speed;
+        t.carState.vz = tan.z * speed;
+        t.carState.speed = speed;
+        t.carState.vF = speed;
+        t.carState.vR = 0;
+        const damage = t.setDamage(100);
+        const immediate = {
+          damage,
+          retired: t.retired,
+          snapshot: t.snapshot(),
+          damageValue: document.getElementById("damage-value").textContent,
+          damageClasses: document.getElementById("damage").className,
+          fillColor: getComputedStyle(document.getElementById("damage-fill")).backgroundColor,
+          fillInline: document.getElementById("damage-fill").style.backgroundColor,
+        };
+        const samples = [];
+        const started = performance.now();
+        function poll() {
+          const snap = t.snapshot();
+          samples.push({
+            speed: snap.speed,
+            vF: t.carState.vF,
+            retired: snap.retired,
+            raceFinished: snap.raceFinished,
+            damage: snap.damage,
+            position: snap.position,
+            raceClock: snap.raceClock,
+          });
+          if (t.resultsVisible) {
+            const rows = Array.from(document.querySelectorAll("#results-list .result-row"));
+            const lastRow = rows.at(-1);
+            resolve({
+              immediate,
+              samples,
+              final: {
+                speed: snap.speed,
+                vF: t.carState.vF,
+                retired: snap.retired,
+                raceFinished: snap.raceFinished,
+                position: snap.position,
+                running: snap.running,
+                paused: snap.paused,
+                damage: snap.damage,
+              },
+              results: {
+                eyebrow: document.getElementById("results-eyebrow").textContent,
+                title: document.getElementById("results-title").textContent,
+                subtitle: document.getElementById("results-subtitle").textContent,
+                rows: rows.length,
+                playerRows: document.querySelectorAll("#results-list .result-row.player").length,
+                retiredRows: document.querySelectorAll("#results-list .result-row.retired").length,
+                lastRowText: lastRow?.textContent ?? "",
+                lastRowClass: lastRow?.className ?? "",
+                stats: Array.from(document.querySelectorAll("#results-stats .result-stat")).map(
+                  (item) => item.textContent
+                ),
+                shareHidden: document.getElementById("results-share-row").hidden,
+              },
+            });
+            return;
+          }
+          if (performance.now() - started > 20000) {
+            reject(new Error("retired car did not finish within 20s"));
+            return;
+          }
+          requestAnimationFrame(poll);
+        }
+        requestAnimationFrame(poll);
+      })
+  );
+  await page.keyboard.up("w");
+  check(
+    "retireTrigger",
+    retire.immediate.damage === 100 &&
+      retire.immediate.retired &&
+      retire.immediate.snapshot.retired &&
+      retire.immediate.snapshot.damage === 100 &&
+      retire.immediate.damageValue === "RETIRED" &&
+      retire.immediate.damageClasses.includes("critical") &&
+      retire.immediate.damageClasses.includes("retired") &&
+      retire.immediate.fillInline === "rgb(255, 74, 66)",
+    `retireTrigger: ${JSON.stringify(retire.immediate)}`
+  );
+  const retireSpeeds = retire.samples.map((sample) => sample.speed);
+  check(
+    "retireStopsCar",
+    retire.samples.length >= 2 &&
+      retire.samples[0].speed > 20 &&
+      retire.samples[0].retired === true &&
+      retireSpeeds.every((speed, i) => i === 0 || speed <= retireSpeeds[i - 1] + 0.05) &&
+      retireSpeeds.some((speed) => speed < 12) &&
+      retireSpeeds.at(-1) < 0.45 &&
+      retire.samples.every((sample) => sample.vF > -0.75 && sample.raceClock >= 0) &&
+      retire.final.speed < 0.45 &&
+      retire.final.vF > -0.6 &&
+      retire.final.retired &&
+      retire.final.raceFinished &&
+      retire.final.paused &&
+      retire.final.position === 12
+  );
+  check(
+    "retireResults",
+    retire.results.eyebrow === "RETIRED · RACE OVER" &&
+      retire.results.title === "DNF" &&
+      retire.results.subtitle.includes("DAMAGE 100%") &&
+      retire.results.subtitle.includes("MODERATE") &&
+      retire.results.rows === 12 &&
+      retire.results.playerRows === 1 &&
+      retire.results.retiredRows === 1 &&
+      retire.results.lastRowClass.includes("player") &&
+      retire.results.lastRowClass.includes("retired") &&
+      retire.results.lastRowText.includes("P12") &&
+      retire.results.lastRowText.includes("DNF") &&
+      retire.results.lastRowText.includes("TARMAC · RETIRED") &&
+      retire.results.stats.length === 4 &&
+      retire.results.stats.some((text) => text.includes("YOUR TIME") && text.includes("DNF")) &&
+      retire.results.stats.some(
+        (text) =>
+          text.includes("FIELD") && text.includes("12 CARS") && text.includes("MODERATE")
+      ) &&
+      retire.results.stats.some((text) => text.includes("MEDAL") && text.includes("—")) &&
+      !retire.results.shareHidden
+  );
+
+  await page.click("#results-garage");
+  await page.waitForFunction(
+    () => !window.__tarmac.snapshot().running && !document.getElementById("menu-view").hidden,
+    null,
+    { timeout: 15000 }
+  );
+
+  // Three difficulty modes: selecting one persists, locks once the race starts,
+  // and scales every rival's target pace from easy through moderate to hard.
+  const difficultyRuns = [];
+  for (const id of ["easy", "moderate", "hard"]) {
+    await page.click(`#difficulty-toggle [data-difficulty="${id}"]`);
+    const garage = await page.evaluate(() => ({
+      value: window.__tarmac.difficulty,
+      snapshot: window.__tarmac.snapshot().difficulty,
+      stored: window.localStorage.getItem("tarmac.difficulty"),
+      active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty,
+      pressed: Array.from(
+        document.querySelectorAll("#difficulty-toggle [data-difficulty]")
+      )
+        .filter((button) => button.getAttribute("aria-pressed") === "true")
+        .map((button) => button.dataset.difficulty),
+      disabled: Array.from(
+        document.querySelectorAll("#difficulty-toggle button")
+      ).some((button) => button.disabled),
+      badge: document.getElementById("difficulty-badge").textContent,
+    }));
+    await page.click("#start-button");
+    await page.waitForFunction(
+      () =>
+        window.__tarmac.snapshot().running && window.__tarmac.snapshot().mode === "race",
+      null,
+      { timeout: 15000 }
+    );
+    const running = await page.evaluate(() => {
+      const t = window.__tarmac;
+      const other = t.difficulty === "hard" ? "easy" : "hard";
+      const before = t.difficulty;
+      const locked = t.setDifficulty(other);
+      const entries = t.rivalEntries;
+      return {
+        value: t.difficulty,
+        snapshot: t.snapshot().difficulty,
+        badge: document.getElementById("difficulty-badge").textContent,
+        badgeHidden: document.getElementById("difficulty-badge").hidden,
+        badgeClass: document.getElementById("difficulty-badge").className,
+        disabled: Array.from(
+          document.querySelectorAll("#difficulty-toggle button")
+        ).every((button) => button.disabled),
+        active: document.querySelector("#difficulty-toggle .active")?.dataset.difficulty,
+        locked: locked === false && t.difficulty === before,
+        count: entries.length,
+        entriesDifficulty: entries.every((entry) => entry.difficulty === before),
+        paces: entries.map((entry) => entry.pace),
+      };
+    });
+    await page.evaluate(() => window.__tarmac.quitToMenu());
+    await page.waitForFunction(() => !window.__tarmac.snapshot().running, null, {
+      timeout: 15000,
+    });
+    difficultyRuns.push({ id, garage, running });
+  }
+  await page.click('#difficulty-toggle [data-difficulty="moderate"]');
+  const DIFFICULTY_SPECS = [
+    ["easy", 0.88, 0.009],
+    ["moderate", 0.97, 0.008],
+    ["hard", 1.035, 0.006],
+  ];
+  check(
+    "difficultyScaling",
+    difficultyRuns.length === 3 &&
+      difficultyRuns.every((run, index) => {
+        const [id, base, step] = DIFFICULTY_SPECS[index];
+        const paces = run.running.paces;
+        return (
+          run.id === id &&
+          run.garage.value === id &&
+          run.garage.snapshot === id &&
+          run.garage.stored === id &&
+          run.garage.active === id &&
+          run.garage.pressed.join(",") === id &&
+          run.garage.disabled === false &&
+          run.garage.badge === id.toUpperCase() &&
+          run.running.value === id &&
+          run.running.snapshot === id &&
+          run.running.badge === id.toUpperCase() &&
+          !run.running.badgeHidden &&
+          run.running.badgeClass.includes(`difficulty ${id}`) &&
+          run.running.disabled &&
+          run.running.active === id &&
+          run.running.locked &&
+          run.running.count === 11 &&
+          run.running.entriesDifficulty &&
+          paces.length === 11 &&
+          Math.abs(paces[0] - base) < 1e-9 &&
+          paces.every((pace, i) => Math.abs(pace - (base - step * i)) < 1e-9)
+        );
+      }) &&
+      difficultyRuns[0].running.paces.every(
+        (pace, i) =>
+          pace < difficultyRuns[1].running.paces[i] &&
+          difficultyRuns[1].running.paces[i] < difficultyRuns[2].running.paces[i]
+      )
+  );
+
+  // Switching the player's car in race mode rebuilds the field from the other
+  // eleven official bodies, so the new player car is excluded and the old one
+  // joins the grid.
+  const beforeCar = await page.evaluate(() => window.__tarmac.snapshot().car);
+  await page.click('[data-car="bmw"]');
+  await page.waitForFunction(
+    (prev) =>
+      window.__tarmac.snapshot().car === "bmw" &&
+      window.__tarmac.snapshot().car !== prev &&
+      window.__tarmac.modelStatus !== "loading",
+    beforeCar,
+    { timeout: 90000 }
+  );
+  await page.click("#start-button");
+  await page.waitForFunction(() => window.__tarmac.snapshot().running, null, {
+    timeout: 15000,
+  });
+  await page.evaluate(() => window.__tarmac.skipCountdown());
+  await page.waitForFunction(
+    () =>
+      window.__tarmac.rivalEntries.length === 11 &&
+      window.__tarmac.rivalEntries.every((entry) => entry.modelStatus === "ready"),
+    null,
+    { timeout: 120000 }
+  );
+  const swapField = await page.evaluate(() => ({
+    car: window.__tarmac.snapshot().car,
+    modelStatus: window.__tarmac.modelStatus,
+    carIds: window.__tarmac.rivalEntries.map((entry) => entry.carId),
+    statuses: window.__tarmac.rivalEntries.map((entry) => entry.modelStatus),
+    difficulty: window.__tarmac.difficulty,
+    badge: document.getElementById("difficulty-badge").textContent,
+  }));
+  check(
+    "raceCarSwap",
+    beforeCar === "f26" &&
+      swapField.car === "bmw" &&
+      swapField.modelStatus === "ready" &&
+      swapField.carIds.length === 11 &&
+      new Set(swapField.carIds).size === 11 &&
+      !swapField.carIds.includes("bmw") &&
+      swapField.carIds.includes(beforeCar) &&
+      swapField.statuses.every((status) => status === "ready") &&
+      swapField.difficulty === "moderate" &&
+      swapField.badge === "MODERATE"
+  );
+
   await page.evaluate(() => window.__tarmac.finishRace());
   await page.waitForFunction(() => window.__tarmac.resultsVisible, null, { timeout: 15000 });
   const raceResult = await page.evaluate(() => ({
+    eyebrow: document.getElementById("results-eyebrow").textContent,
     title: document.getElementById("results-title").textContent,
     rows: document.querySelectorAll("#results-list .result-row").length,
     playerRows: document.querySelectorAll("#results-list .result-row.player").length,
+    retiredRows: document.querySelectorAll("#results-list .result-row.retired").length,
     stats: document.querySelectorAll("#results-stats .result-stat").length,
     shareHidden: document.getElementById("results-share-row").hidden,
+    retired: window.__tarmac.snapshot().retired,
   }));
   check(
     "raceResults",
-    /^P[1-6]$/.test(raceResult.title) &&
-      raceResult.rows === 6 &&
+    raceResult.eyebrow === "RACE COMPLETE" &&
+      /^P(?:[1-9]|1[0-2])$/.test(raceResult.title) &&
+      raceResult.rows === 12 &&
       raceResult.playerRows === 1 &&
+      raceResult.retiredRows === 0 &&
       raceResult.stats === 4 &&
-      !raceResult.shareHidden
+      !raceResult.shareHidden &&
+      raceResult.retired === false
   );
 
   await page.click("#results-card-button");

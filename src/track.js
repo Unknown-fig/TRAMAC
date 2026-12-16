@@ -11,191 +11,295 @@ const smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Five original layouts. RISE Motordrome is all rights reserved, so TARMAC
-// ships its own geometry at club, national, coast and grand-prix scale, plus a
-// wide-open test oval with two long straights.
-export const LAYOUTS = {
-  gp: {
-    id: "gp",
-    name: "TARMADROME GP",
-    label: "Tarmadrome Grand Prix",
-    abbr: "GP",
-    spec: "5.34 km · 14 turns · Dry",
-    segments: 760,
-    terrainSize: 4400,
-    treeMax: 1450,
-    bushMax: 700,
-    ridgeScale: 1.85,
-    fogFar: 3600,
-    // Long sweepers, a fast esses section and a heavy braking hairpin.
-    radiusAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        726 +
-        224 * Math.sin(2 * a + 0.6) +
-        109 * Math.sin(3 * a + 2.1) +
-        55 * Math.cos(5 * a) +
-        27 * Math.sin(7 * a + 0.4) +
-        13 * Math.cos(11 * a + 1.3)
-      );
-    },
-    elevationAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        12.5 * Math.sin(a + 0.45) +
-        6.8 * Math.sin(2 * a + 1.9) +
-        3.2 * Math.sin(3 * a + 3.4) +
-        1.5 * Math.sin(5 * a + 0.7) +
-        0.7 * Math.sin(7 * a + 2.2)
-      );
-    },
-  },
-  club: {
-    id: "club",
-    name: "TARMADROME CLUB",
-    label: "Tarmadrome Club",
-    abbr: "CLUB",
-    spec: "1.66 km · 12 turns · Dry",
-    segments: 560,
-    terrainSize: 3200,
-    treeMax: 820,
-    bushMax: 392,
-    ridgeScale: 1,
-    fogFar: 2150,
-    // Smooth closed loop with long sweepers and two tighter corners.
-    radiusAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        232 +
-        64 * Math.sin(2 * a + 0.6) +
-        30 * Math.sin(3 * a + 2.1) +
-        17 * Math.cos(5 * a) +
-        9 * Math.sin(7 * a + 0.4)
-      );
-    },
-    elevationAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        7.2 * Math.sin(a + 0.45) +
-        3.4 * Math.sin(2 * a + 1.9) +
-        1.7 * Math.sin(3 * a + 3.4) +
-        0.8 * Math.sin(5 * a + 0.7)
-      );
-    },
-  },
-  national: {
-    id: "national",
-    name: "TARMADROME NATIONAL",
-    label: "Tarmadrome National",
-    abbr: "NAT",
-    spec: "2.96 km · 11 turns · Dry",
-    segments: 640,
-    terrainSize: 3600,
-    treeMax: 1080,
-    bushMax: 520,
-    ridgeScale: 1.35,
-    fogFar: 2800,
-    // Flowing medium circuit: a long back straight, a fast sweep and a tight
-    // technical infield.
-    radiusAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        431 +
-        96 * Math.sin(2 * a + 0.9) +
-        50 * Math.sin(3 * a + 2.4) +
-        24 * Math.cos(5 * a + 0.2) +
-        11 * Math.sin(7 * a + 1.1)
-      );
-    },
-    elevationAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        9.4 * Math.sin(a + 0.8) +
-        4.6 * Math.sin(2 * a + 2.7) +
-        2.1 * Math.sin(3 * a + 1.2) +
-        0.9 * Math.sin(6 * a + 0.3)
-      );
-    },
-  },
-  coast: {
-    id: "coast",
-    name: "TARMADROME COAST",
-    label: "Tarmadrome Coast",
-    abbr: "COAST",
-    spec: "4.31 km · 9 turns · Fast",
-    segments: 720,
-    terrainSize: 4200,
-    treeMax: 1250,
-    bushMax: 620,
-    ridgeScale: 1.7,
-    fogFar: 3400,
-    // Open, fast sweepers with a rising coastal section and one heavy braking
-    // corner before the pit straight.
-    radiusAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        641 +
-        134 * Math.sin(2 * a + 1.25) +
-        58 * Math.sin(3 * a + 0.25) +
-        21 * Math.cos(5 * a + 1.9) +
-        9 * Math.sin(7 * a + 0.6)
-      );
-    },
-    elevationAt(t) {
-      const a = t * Math.PI * 2;
-      return (
-        14.5 * Math.sin(a + 0.2) +
-        6.2 * Math.sin(2 * a + 1.4) +
-        2.8 * Math.sin(3 * a + 3.1) +
-        1.1 * Math.cos(6 * a)
-      );
-    },
-  },
-  straight: {
-    id: "straight",
-    name: "TARMADROME STRIP",
-    label: "Tarmadrome Strip",
-    abbr: "STRIP",
-    spec: "4.38 km · 1.5 km straights · Flat",
-    segments: 760,
-    terrainSize: 5200,
-    treeMax: 1350,
-    bushMax: 660,
-    ridgeScale: 1.85,
-    fogFar: 3600,
-    // Test-track oval: two 1.5 km straights joined by wide, flat-out bends.
-    // The lap starts halfway down the bottom straight so the pit lane is
-    // entirely straight and the return straight runs back past the garage.
-    straight: 1500,
-    bendRadius: 220,
+const TAU = Math.PI * 2;
+
+// Closed-loop circuit builder. Control points are traced in lap order on a
+// normalised sketch, smoothed with Chaikin corner cutting, centred on the
+// origin and uniformly scaled so the racing line matches the real circuit
+// length. pathAt(t) is arc-length parameterised, so `t` advances at constant
+// speed around the lap regardless of how dense the sketch was.
+function loopLayout(def) {
+  const { control, smooth = 3, ...meta } = def;
+  let pts = control.map(([x, z]) => ({ x, z }));
+  for (let k = 0; k < smooth; k += 1) {
+    const next = [];
+    for (let i = 0; i < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
+      next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+    }
+    pts = next;
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minZ = Math.min(minZ, p.z);
+    maxZ = Math.max(maxZ, p.z);
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  for (const p of pts) {
+    p.x -= cx;
+    p.z -= cz;
+  }
+
+  // Shoelace winding: a loop whose interior lies on the +offset side has a
+  // negative signed area. The pit lane is always cut on the infield side, so
+  // `pitSide` flips with the winding instead of being hardcoded to -1.
+  let doubleArea = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    doubleArea += a.x * b.z - b.x * a.z;
+  }
+
+  const cum = [0];
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    cum.push(cum[i] + Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  const total = cum[pts.length];
+  const scale = meta.length / total;
+  for (const p of pts) {
+    p.x *= scale;
+    p.z *= scale;
+  }
+  for (let i = 0; i < cum.length; i += 1) cum[i] *= scale;
+
+  const count = pts.length;
+  return {
+    ...meta,
+    pitSide: doubleArea > 0 ? -1 : 1,
     pathAt(t) {
-      const half = this.straight / 2;
-      const radius = this.bendRadius;
-      const bend = Math.PI * radius;
-      const lap = this.straight * 2 + bend * 2;
-      const s = (((t % 1) + 1) % 1) * lap;
-      if (s < half) return { x: s, z: -radius };
-      if (s < half + bend) {
-        const a = -Math.PI / 2 + (s - half) / radius;
-        return { x: half + Math.cos(a) * radius, z: Math.sin(a) * radius };
+      const frac = ((t % 1) + 1) % 1;
+      const d = frac * meta.length;
+      let lo = 0;
+      let hi = count;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid] <= d) lo = mid;
+        else hi = mid - 1;
       }
-      if (s < half + bend + this.straight) {
-        return { x: half - (s - half - bend), z: radius };
-      }
-      const afterLeftBend = half + bend + this.straight + bend;
-      if (s < afterLeftBend) {
-        const a = Math.PI / 2 + (s - half - bend - this.straight) / radius;
-        return { x: -half + Math.cos(a) * radius, z: Math.sin(a) * radius };
-      }
-      return { x: -half + (s - afterLeftBend), z: -radius };
+      const a = pts[lo];
+      const b = pts[(lo + 1) % count];
+      const span = cum[lo + 1] - cum[lo] || 1;
+      const f = clamp((d - cum[lo]) / span, 0, 1);
+      return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f };
     },
-    elevationAt() {
-      return 0;
+  };
+}
+
+// Five real Grand Prix circuits. Each control-point sketch follows the
+// circuit's actual corner sequence (chicanes, hairpins, esses, long straights)
+// and is normalised to its official lap length; elevation profiles follow the
+// character of each venue (flat Monza, climbing Monaco, rolling Spa).
+export const LAYOUTS = {
+  // Autodromo Nazionale Monza — the Temple of Speed. Long pit straight into
+  // the Rettifilo chicane, Curva Grande, Roggia, the two Lesmos, the Serraglio
+  // back straight, Ascari and the long Parabolica sweep onto the straight.
+  monza: loopLayout({
+    id: "monza",
+    name: "MONZA",
+    label: "Autodromo Nazionale Monza",
+    abbr: "MONZA",
+    spec: "5.79 km · 11 turns · Dry",
+    surface: "DRY",
+    length: 5793,
+    segments: 800,
+    terrainSize: 4800,
+    treeMax: 1500,
+    bushMax: 800,
+    ridgeScale: 1.75,
+    fogFar: 3600,
+    smooth: 3,
+    control: [
+      [-0.20, 0.585], [0.10, 0.585], [0.36, 0.57], [0.50, 0.53],
+      [0.585, 0.455], [0.605, 0.39], [0.56, 0.35], [0.585, 0.30],
+      [0.655, 0.245], [0.71, 0.14], [0.71, 0.02], [0.655, -0.065],
+      [0.585, -0.12], [0.63, -0.16], [0.60, -0.225],
+      [0.52, -0.27], [0.47, -0.34], [0.46, -0.42], [0.39, -0.47], [0.30, -0.48],
+      [0.02, -0.50], [-0.24, -0.52],
+      [-0.30, -0.47], [-0.345, -0.545], [-0.41, -0.53], [-0.45, -0.58], [-0.50, -0.53],
+      [-0.60, -0.44], [-0.70, -0.32], [-0.77, -0.18], [-0.80, -0.02],
+      [-0.79, 0.14], [-0.74, 0.29], [-0.65, 0.42], [-0.53, 0.52], [-0.38, 0.58], [-0.29, 0.585],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        2.4 * Math.sin(a + 0.4) +
+        1.3 * Math.sin(2 * a + 1.6) +
+        0.6 * Math.sin(3 * a + 0.2)
+      );
     },
-  },
+  }),
+
+  // Circuit de Monaco — a tight street loop: Sainte Devote climbs past Beau
+  // Rivage and Massenet to Casino Square, drops through Mirabeau into the
+  // Grand Hotel hairpin, then Portier, the tunnel, the harbour chicane,
+  // swimming pool, Rascasse and Antony Noghes.
+  monaco: loopLayout({
+    id: "monaco",
+    name: "MONACO",
+    label: "Circuit de Monaco",
+    abbr: "MONACO",
+    spec: "3.34 km · 19 turns · Street",
+    surface: "STREET",
+    length: 3337,
+    segments: 700,
+    terrainSize: 3200,
+    treeMax: 950,
+    bushMax: 500,
+    ridgeScale: 1.15,
+    fogFar: 2400,
+    smooth: 3,
+    control: [
+      [-0.14, 0.50], [0.06, 0.50], [0.22, 0.495], [0.34, 0.47],
+      [0.425, 0.405], [0.455, 0.315], [0.475, 0.22], [0.535, 0.135],
+      [0.54, 0.045], [0.47, -0.03], [0.36, -0.065], [0.24, -0.075],
+      [0.13, -0.06], [0.075, -0.02], [0.025, 0.02], [0.02, 0.07], [0.065, 0.095],
+      [0.14, 0.105], [0.185, 0.175], [0.13, 0.215], [0.02, 0.225],
+      [-0.16, 0.23], [-0.32, 0.245], [-0.42, 0.27], [-0.475, 0.31], [-0.46, 0.37],
+      [-0.51, 0.42], [-0.50, 0.475], [-0.44, 0.49], [-0.45, 0.535],
+      [-0.42, 0.55], [-0.36, 0.57], [-0.30, 0.545], [-0.27, 0.51],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        3.6 * Math.sin(a - 0.2) +
+        2.2 * Math.sin(2 * a + 0.8) +
+        0.8 * Math.sin(3 * a + 2.1)
+      );
+    },
+  }),
+
+  // Silverstone Circuit — fast and flowing: Abbey and Farm sweep into the
+  // Village/Loop/Aintree complex, the Wellington straight runs to
+  // Brooklands and Luffield, then Copse, the Maggotts-Becketts-Chapel esses,
+  // the Hangar straight, Stowe, Vale and Club back onto the Wing straight.
+  silverstone: loopLayout({
+    id: "silverstone",
+    name: "SILVERSTONE",
+    label: "Silverstone Circuit",
+    abbr: "SILVER",
+    spec: "5.89 km · 18 turns · Dry",
+    surface: "DRY",
+    length: 5891,
+    segments: 820,
+    terrainSize: 5000,
+    treeMax: 1550,
+    bushMax: 780,
+    ridgeScale: 1.75,
+    fogFar: 3600,
+    smooth: 3,
+    control: [
+      [-0.22, 0.56], [0.04, 0.56], [0.28, 0.555], [0.42, 0.53],
+      [0.54, 0.47], [0.60, 0.38], [0.61, 0.29],
+      [0.59, 0.205], [0.53, 0.155], [0.53, 0.085], [0.465, 0.06],
+      [0.405, 0.10], [0.425, 0.165], [0.37, 0.20], [0.30, 0.16],
+      [0.14, 0.08], [-0.06, 0.00], [-0.24, -0.06],
+      [-0.38, -0.10], [-0.50, -0.09], [-0.60, -0.02], [-0.64, 0.08],
+      [-0.63, 0.19], [-0.56, 0.25], [-0.615, 0.31], [-0.545, 0.37],
+      [-0.60, 0.43], [-0.575, 0.49], [-0.53, 0.55], [-0.45, 0.575],
+      [-0.34, 0.575],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        2.2 * Math.sin(a + 0.7) +
+        1.4 * Math.sin(2 * a + 2.4) +
+        0.5 * Math.sin(3 * a + 0.9)
+      );
+    },
+  }),
+
+  // Circuit de Spa-Francorchamps — La Source hairpin, the Eau Rouge/Raidillon
+  // climb onto the Kemmel straight, Les Combes, the long descent through
+  // Rivage and Pouhon, Stavelot, Blanchimont and the Bus Stop chicane. The
+  // elevation profile climbs to a plateau after Raidillon and drops ~30 m
+  // through the middle sector before rising back to the start line.
+  spa: loopLayout({
+    id: "spa",
+    name: "SPA",
+    label: "Circuit de Spa-Francorchamps",
+    abbr: "SPA",
+    spec: "7.00 km · 19 turns · Dry",
+    surface: "DRY",
+    length: 7004,
+    segments: 860,
+    terrainSize: 5600,
+    treeMax: 1750,
+    bushMax: 860,
+    ridgeScale: 1.85,
+    fogFar: 3700,
+    smooth: 3,
+    control: [
+      [-0.14, 0.58], [-0.30, 0.58], [-0.44, 0.555], [-0.53, 0.51],
+      [-0.575, 0.44], [-0.55, 0.375], [-0.49, 0.35], [-0.45, 0.30],
+      [-0.41, 0.23], [-0.33, 0.15], [-0.22, 0.075], [-0.06, -0.005],
+      [0.11, -0.095], [0.28, -0.19], [0.40, -0.275], [0.46, -0.40],
+      [0.50, -0.52], [0.58, -0.635], [0.67, -0.60], [0.665, -0.46],
+      [0.645, -0.34], [0.665, -0.22], [0.60, -0.12], [0.63, -0.005],
+      [0.655, 0.10], [0.58, 0.21], [0.595, 0.34], [0.50, 0.43],
+      [0.38, 0.50], [0.24, 0.54], [0.12, 0.60], [0.04, 0.55], [-0.02, 0.58],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        17.5 -
+        15.5 * Math.cos(a - 1.15) +
+        3.2 * Math.sin(2 * a + 0.7) +
+        1.6 * Math.sin(3 * a + 2.5)
+      );
+    },
+  }),
+
+  // Autódromo José Carlos Pace (Interlagos) — run anti-clockwise: the Senna
+  // S descends off the start straight, Curva do Sol feeds the Reta Oposta,
+  // then Descida do Lago, the Ferradura hairpin, Laranjinha, Pinheirinho,
+  // Bico de Pato, Mergulho and Junção climb back onto the main straight.
+  interlagos: loopLayout({
+    id: "interlagos",
+    name: "INTERLAGOS",
+    label: "Autódromo José Carlos Pace",
+    abbr: "INTER",
+    spec: "4.31 km · 15 turns · Dry",
+    surface: "DRY",
+    length: 4309,
+    segments: 760,
+    terrainSize: 4200,
+    treeMax: 1300,
+    bushMax: 660,
+    ridgeScale: 1.55,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.20, 0.55], [0.05, 0.55], [0.28, 0.545], [0.42, 0.52],
+      [0.48, 0.45], [0.44, 0.39], [0.48, 0.33], [0.56, 0.25],
+      [0.62, 0.14], [0.60, 0.02], [0.50, -0.08], [0.34, -0.14],
+      [0.10, -0.20], [-0.12, -0.225], [-0.32, -0.245], [-0.485, -0.22],
+      [-0.58, -0.13], [-0.60, -0.015], [-0.55, 0.085], [-0.44, 0.12],
+      [-0.31, 0.13], [-0.22, 0.19], [-0.10, 0.16], [-0.05, 0.24],
+      [-0.14, 0.33], [-0.25, 0.34], [-0.33, 0.42], [-0.30, 0.50],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        4.2 * Math.sin(a + 0.6) +
+        2.6 * Math.sin(2 * a + 2.0) +
+        1.1 * Math.sin(3 * a + 0.5)
+      );
+    },
+  }),
 };
 
-export const DEFAULT_LAYOUT = "gp";
+export const DEFAULT_LAYOUT = "monza";
 
 function makeAsphaltTexture() {
   const c = document.createElement("canvas");
@@ -582,6 +686,12 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     cum[i + 1] = cum[i] + Math.hypot(b.x - a.x, b.z - a.z);
   }
   const length = cum[N];
+  // +1 or -1: the side of the racing line (along ringPoint's normal) that
+  // carries the pit lane, pit wall and garages. The infield side flips with
+  // the circuit winding, so every pit-side feature below is keyed off this.
+  const pitSide = layout.pitSide ?? -1;
+  // Grandstands sit opposite the pits so they never clash with the pit lane.
+  const standsSide = -pitSide;
 
   function ringPoint(i, offset) {
     const idx = ((i % N) + N) % N;
@@ -906,13 +1016,13 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const pitI1 = Math.round(pitSegments * 0.47);
   const pitI0 = -Math.round(pitSegments * 0.53);
   for (const side of [-1, 1]) {
-    if (side === 1) {
-      group.add(buildWall(0, N, barrierOffset, 0.95, barrierMat, 0.02, 6));
+    if (side !== pitSide) {
+      group.add(buildWall(0, N, side * barrierOffset, 0.95, barrierMat, 0.02, 6));
       group.add(
         buildWall(
           0,
           N,
-          barrierOffset,
+          side * barrierOffset,
           0.14,
           new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: 0.6, side: THREE.DoubleSide }),
           0.84,
@@ -920,13 +1030,13 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
         )
       );
     } else {
-      // Leave the pit entry / exit open on the inner side.
-      group.add(buildWall(pitI1, N + pitI0, -barrierOffset, 0.95, barrierMat, 0.02, 6));
+      // Leave the pit entry / exit open on the pit side.
+      group.add(buildWall(pitI1, N + pitI0, side * barrierOffset, 0.95, barrierMat, 0.02, 6));
       group.add(
         buildWall(
           pitI1,
           N + pitI0,
-          -barrierOffset,
+          side * barrierOffset,
           0.14,
           new THREE.MeshStandardMaterial({ color: 0xd21f2c, roughness: 0.6, side: THREE.DoubleSide }),
           0.84,
@@ -951,7 +1061,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   let pi = 0;
   for (const side of [-1, 1]) {
     for (let i = 0; i < N; i += postStep) {
-      if (side === -1 && (i < pitI1 || i > N + pitI0)) continue;
+      if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
       const p = ringPoint(i, side * barrierOffset);
       v3.set(p.x, p.y + 0.6, p.z);
       quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(tangents[i].x, tangents[i].z));
@@ -1017,7 +1127,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const adStep = Math.max(18, Math.round(N * 0.0464));
   for (let i = 3; i < N; i += adStep) {
     for (const side of [-1, 1]) {
-      if (side === -1 && (i < pitI1 || i > N + pitI0)) continue;
+      if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
       const p = ringPoint(i, side * (barrierOffset + 0.3));
       const board = new THREE.Mesh(
         new THREE.BoxGeometry(5.8, 1.0, 0.14),
@@ -1034,13 +1144,17 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   }
 
   // --- pit lane and pit wall ----------------------------------------------
-  const pitMat = new THREE.MeshStandardMaterial({ color: 0x4a4d50, roughness: 0.95 });
+  const pitMat = new THREE.MeshStandardMaterial({
+    color: 0x4a4d50,
+    roughness: 0.95,
+    side: THREE.DoubleSide,
+  });
   const pitGeo = (() => {
     const pos = [];
     const uv = [];
     for (let i = pitI0; i <= pitI1; i += 1) {
-      const a = ringPoint(i, -(TRACK.halfWidth + 3.4));
-      const b = ringPoint(i, -(TRACK.halfWidth + 11.5));
+      const a = ringPoint(i, pitSide * (TRACK.halfWidth + 3.4));
+      const b = ringPoint(i, pitSide * (TRACK.halfWidth + 11.5));
       const along = i * (length / N);
       pos.push(a.x, a.y - 0.02, a.z, b.x, b.y - 0.02, b.z);
       uv.push(0, along / 9, 2, along / 9);
@@ -1077,7 +1191,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   );
   let pitPlaced = 0;
   for (let i = pitI0; i < pitI1; i += 1) {
-    const p = ringPoint(i, -(TRACK.halfWidth + 2.7));
+    const p = ringPoint(i, pitSide * (TRACK.halfWidth + 2.7));
     const ti = ((i % N) + N) % N;
     quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(tangents[ti].x, tangents[ti].z));
 
@@ -1098,11 +1212,14 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   // Pit building, garages and roof.
   {
     const i = 0;
-    const p = ringPoint(i, -(TRACK.halfWidth + 20));
+    const p = ringPoint(i, pitSide * (TRACK.halfWidth + 20));
     const baseY = terrainHeight(p.x, p.z);
     const building = new THREE.Group();
     building.position.set(p.x, baseY, p.z);
-    building.rotation.y = startHeading;
+    // Local +x points toward the track edge on the pit side: for the default
+    // negative side that is the plain start heading, and for a positive pit
+    // side the building is rotated a half-turn so the garages still face out.
+    building.rotation.y = startHeading + (pitSide === 1 ? Math.PI : 0);
 
     const shellMat = new THREE.MeshStandardMaterial({ color: 0xb7b9b5, roughness: 0.72 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.6 });
@@ -1171,12 +1288,16 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   }
 
   // --- grandstands ---------------------------------------------------------
-  function buildGrandstand(index, offset, rows, lengthZ, seed) {
-    const p = ringPoint(index, offset);
+  function buildGrandstand(index, side, offset, rows, lengthZ, seed) {
+    const p = ringPoint(index, side * (TRACK.halfWidth + offset));
     const baseY = terrainHeight(p.x, p.z);
     const stand = new THREE.Group();
     stand.position.set(p.x, baseY, p.z);
-    stand.rotation.y = Math.atan2(tangents[index].x, tangents[index].z);
+    // Tiers step up and away from the track. On the negative side the stand is
+    // rotated a half-turn so its local +x still points away from the racing
+    // line instead of poking into it.
+    stand.rotation.y =
+      Math.atan2(tangents[index].x, tangents[index].z) + (side === 1 ? 0 : Math.PI);
 
     const concrete = new THREE.MeshStandardMaterial({ color: 0xa9a9a2, roughness: 0.9 });
     const steel = new THREE.MeshStandardMaterial({
@@ -1307,7 +1428,8 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   for (const stand of grandstands) {
     buildGrandstand(
       stand.index,
-      TRACK.halfWidth + stand.offset,
+      standsSide,
+      stand.offset,
       stand.rows,
       stand.lengthZ,
       stand.seed
@@ -1335,8 +1457,8 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const marshalStep = Math.max(30, Math.round(N * 0.093));
   for (let i = marshalStart; i < N; i += marshalStep) {
     for (const side of [-1, 1]) {
-      if (side === -1 && (i < pitI1 + 8 || i > N + pitI0 - 8)) continue;
-      if (side === 1 && nearGrandstand(i, Math.round(N * 0.045))) continue;
+      if (side === pitSide && (i < pitI1 + 8 || i > N + pitI0 - 8)) continue;
+      if (side === standsSide && nearGrandstand(i, Math.round(N * 0.045))) continue;
       const p = ringPoint(i, side * (barrierOffset + 3.2));
       const base = terrainHeight(p.x, p.z);
       const heading = Math.atan2(tangents[i].x, tangents[i].z);
@@ -1536,8 +1658,8 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     guard += 1;
     const i = Math.floor(Math.random() * N);
     const side = Math.random() < 0.5 ? -1 : 1;
-    if (side === -1 && (i < pitI1 || i > N + pitI0)) continue;
-    if (side === 1 && nearGrandstand(i, Math.round(N * 0.032))) continue;
+    if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
+    if (side === standsSide && nearGrandstand(i, Math.round(N * 0.032))) continue;
     const off = TRACK.halfWidth + 21 + Math.random() * 47;
     const p = ringPoint(i, side * off);
     const baseY = terrainHeight(p.x, p.z);
@@ -1642,7 +1764,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     guard += 1;
     const i = Math.floor(Math.random() * N);
     const side = Math.random() < 0.5 ? -1 : 1;
-    if (side === -1 && (i < pitI1 || i > N + pitI0)) continue;
+    if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
     const off = TRACK.halfWidth + 14 + Math.random() * 46;
     const p = ringPoint(i, side * off);
     const s = 0.55 + Math.random() * 0.95;
@@ -1951,6 +2073,8 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     label: layout.label,
     spec: layout.spec,
     abbr: layout.abbr,
+    surface: layout.surface ?? "DRY",
+    pitSide,
     fogFar: layout.fogFar,
     points,
     tangents,
@@ -1999,7 +2123,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     // Outer limit for a car corner. The pit wall sits closer to the track than
     // the barrier on the start straight, so the inner limit tightens there.
     wallLimit(index, side) {
-      if (side < 0) {
+      if (side === pitSide) {
         const rel = (((index - pitI0) % N) + N) % N;
         if (rel <= pitI1 - pitI0) return TRACK.halfWidth + 2.2 - 0.2;
       }

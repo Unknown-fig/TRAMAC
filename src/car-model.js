@@ -1023,6 +1023,7 @@ function buildPrepared(gltf, spec) {
     object.material = Array.isArray(object.material) ? tuned : tuned[0];
     object.receiveShadow = true;
     object.castShadow = !tuned.some((mat) => mat?.transparent);
+    object.userData.tarmacCastShadow = object.castShadow;
   });
 
   const wheels = rigWheels(holder, spec);
@@ -1175,6 +1176,14 @@ function loadPrepared(spec) {
   return promise;
 }
 
+// Warm the shared GLB cache for a car without mounting it. Rival fields call
+// this for every competing model so the whole grid decodes in the background.
+export function preloadCarModel(carId) {
+  const spec = CARS[carId];
+  if (!spec) return Promise.resolve(null);
+  return loadPrepared(spec).catch(() => null);
+}
+
 function disposeFallback(group) {
   group.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -1189,7 +1198,7 @@ function disposeFallback(group) {
  * until then so the menu is never empty. Switching models re-uses the decoded
  * scene from cache.
  */
-export function createCarModel(carId = DEFAULT_CAR) {
+export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {}) {
   const spec = CARS[carId] ?? CARS[DEFAULT_CAR];
   const fixedPaint = Boolean(spec.factoryLivery || spec.fixedPaint);
   const appearance = {
@@ -1207,11 +1216,15 @@ export function createCarModel(carId = DEFAULT_CAR) {
   const fallback = createCarMesh();
   group.add(fallback.group);
 
-  const cockpit = { ...spec.fallbackCameras.cockpit };
-  const bumper = { ...spec.fallbackCameras.bumper };
+  // Always normalise the fallback camera specs to the { x, y, z, pitch, fov }
+  // shape the prepared GLB cameras use. Before the GLB decodes (or if it fails)
+  // the frame loop reads these every tick; raw { pos, pitchDeg } objects used
+  // to yield undefined coordinates and a permanently NaN camera.
+  const cockpit = cameraFrom(null, "cockpit", spec.fallbackCameras);
+  const bumper = cameraFrom(null, "bumper", spec.fallbackCameras);
   const chase = {
-    near: { ...spec.fallbackCameras.nearChase },
-    far: { ...spec.fallbackCameras.farChase },
+    near: cameraFrom(null, "nearChase", spec.fallbackCameras),
+    far: cameraFrom(null, "farChase", spec.fallbackCameras),
   };
 
   let active = null;
@@ -1238,6 +1251,13 @@ export function createCarModel(carId = DEFAULT_CAR) {
       fallback.group.visible = false;
       if (prepared.scene.parent) prepared.scene.parent.remove(prepared.scene);
       group.add(prepared.scene);
+      // Rivals reuse the same cached scene as the garage, so shadow casting
+      // is applied per mount rather than baked once.
+      prepared.scene.traverse((object) => {
+        if (!object.isMesh) return;
+        object.castShadow =
+          castShadows && object.userData.tarmacCastShadow !== false;
+      });
       active = prepared;
       applyAppearance(prepared);
 

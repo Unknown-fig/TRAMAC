@@ -1,27 +1,107 @@
 import * as THREE from "three";
-import { createRivalMesh } from "./rival-mesh.js";
+import {
+  createCarModel,
+  preloadCarModel,
+  CARS,
+  CAR_ORDER,
+} from "./car-model.js";
 import { indexAtDistance, pointAt, wrapDistance } from "./track-math.js";
 import { rankStandings } from "./lap-data.js";
 
-// Five AI rivals. Their pace still follows the reference profile, but each car
-// carries a small dynamic layer (lateral displacement, yaw kick, damage) so
-// the player can actually trade paint with them. The field is stepped inside
-// the fixed 120 Hz simulation rather than the render loop, which keeps
-// contacts deterministic regardless of frame rate.
+// Eleven AI rivals make a twelve-car grid. Every rival drives the official GLB
+// body of one of the other eleven garage cars, so the field is built from the
+// same real models the player can pick. Pace follows the reference profile
+// scaled by the selected difficulty, with a small dynamic layer (lateral
+// displacement, yaw kick, damage) so the player can trade paint. The field is
+// stepped inside the fixed 120 Hz simulation rather than the render loop,
+// which keeps contacts deterministic regardless of frame rate.
 
-export const RIVAL_COUNT = 5;
-export const PLAYER_GRID_SLOT = 2;
+export const RIVAL_COUNT = 11;
+export const PLAYER_GRID_SLOT = 6;
 
-const NAMES = ["V. KOVAC", "R. TANAKA", "M. DUVAL", "A. SANTOS", "L. FERRAND"];
-const TEAMS = ["AURORA", "KESTREL", "MERIDIAN", "VOLT", "HALO"];
-const CARS = ["LC25", "GTR-8", "OMNI R", "COUPE S", "GT-4"];
-const COLORS = [0x38bdf8, 0xf5c518, 0x39d98a, 0xff7a1a, 0xa78bfa];
-const PACES = [1.0, 0.978, 0.955, 0.932, 0.91];
+export const DIFFICULTIES = {
+  easy: {
+    id: "easy",
+    label: "EASY",
+    blurb: "Relaxed pace · lighter contact damage",
+    paceBase: 0.88,
+    paceStep: 0.009,
+    accel: 7.5,
+    brake: 22,
+    launchBase: 0.55,
+    launchStep: 0.05,
+    wobble: 0.4,
+    contactScale: 0.7,
+    rivalDamageScale: 0.8,
+  },
+  moderate: {
+    id: "moderate",
+    label: "MODERATE",
+    blurb: "Balanced pace · standard contact damage",
+    paceBase: 0.97,
+    paceStep: 0.008,
+    accel: 9.5,
+    brake: 26,
+    launchBase: 0.1,
+    launchStep: 0.045,
+    wobble: 0.22,
+    contactScale: 1,
+    rivalDamageScale: 1,
+  },
+  hard: {
+    id: "hard",
+    label: "HARD",
+    blurb: "Fast, aggressive pace · heavier contact damage",
+    paceBase: 1.035,
+    paceStep: 0.006,
+    accel: 11.2,
+    brake: 28,
+    launchBase: 0.03,
+    launchStep: 0.03,
+    wobble: 0.12,
+    contactScale: 1.2,
+    rivalDamageScale: 1.2,
+  },
+};
 
-// Grid slots: P1 and P2 ahead of the player, P4 to P6 behind.
-const GRID_OFFSET = [6, 3, 0, -4, -8, -12];
-const GRID_LANE = [-2.6, 2.6, -2.6, 2.6, -2.6, 2.6];
-const AI_SLOTS = [0, 1, 3, 4, 5];
+export const DEFAULT_DIFFICULTY = "moderate";
+
+const NAMES = [
+  "V. KOVAC",
+  "R. TANAKA",
+  "M. DUVAL",
+  "A. SANTOS",
+  "L. FERRAND",
+  "E. NOVAK",
+  "K. OSEI",
+  "S. MARINO",
+  "D. LINDQVIST",
+  "T. ALVAREZ",
+  "J. PARK",
+];
+const TEAMS = [
+  "AURORA",
+  "KESTREL",
+  "MERIDIAN",
+  "VOLT",
+  "HALO",
+  "LYRA",
+  "APEX",
+  "TALON",
+  "ORBIT",
+  "VANTA",
+  "ARROW",
+];
+const COLORS = [
+  0x38bdf8, 0xf5c518, 0x39d98a, 0xff7a1a, 0xa78bfa, 0xef4444, 0x14b8a6,
+  0xf472b6, 0x84cc16, 0x6366f1, 0xfde047,
+];
+
+// 12-slot grid, P1 at the front. The player starts P7 (slot index 6) on the
+// flat of the grid; lanes alternate left/right of the centreline.
+const GRID_OFFSET = [24, 20, 16, 12, 8, 4, 0, -4, -8, -12, -16, -20];
+const GRID_LANE = [-2.6, 2.6, -2.6, 2.6, -2.6, 2.6, -2.6, 2.6, -2.6, 2.6, -2.6, 2.6];
+const AI_SLOTS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11];
 
 // Spring constants are tuned for a 120 Hz step: a side impact slides a rival
 // sideways and then settles it back onto its lane in about a second, while a
@@ -41,28 +121,65 @@ export const PLAYER_GRID = {
   lane: GRID_LANE[PLAYER_GRID_SLOT],
 };
 
-export function createRivalField({ scene, track, pace, laps = 3 }) {
+// Warm every rival body's GLB while the player is still in the garage. The
+// createCarModel calls later reuse the decoded scenes from the shared cache.
+export function preloadRivalModels(playerCarId) {
+  return Promise.all(
+    CAR_ORDER.filter((id) => id !== playerCarId).map((id) =>
+      preloadCarModel(id)
+    )
+  );
+}
+
+function fixedLivery(car) {
+  return Boolean(car?.factoryLivery || car?.fixedPaint);
+}
+
+export function createRivalField({
+  scene,
+  track,
+  pace,
+  laps = 3,
+  playerCarId = null,
+  difficulty = DEFAULT_DIFFICULTY,
+}) {
+  const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES[DEFAULT_DIFFICULTY];
   const group = new THREE.Group();
   group.visible = false;
   scene.add(group);
 
+  const otherCars = CAR_ORDER.filter((id) => id !== playerCarId);
+  const carPool = otherCars.length ? otherCars : CAR_ORDER.slice();
+
   const rivals = AI_SLOTS.map((slot, index) => {
-    const mesh = createRivalMesh(COLORS[index], { ghost: false });
-    group.add(mesh.group);
+    const carId = carPool[index % carPool.length];
+    const spec = CARS[carId] ?? CARS[CAR_ORDER[0]];
+    const color = COLORS[index];
+    const model = createCarModel(carId, { castShadows: false });
+    if (!fixedLivery(spec)) {
+      model.setColors({
+        primary: color,
+        secondary: spec.colors.secondary,
+        accent: spec.colors.accent,
+      });
+    }
+    group.add(model.group);
+
     const totalDistance = laps * track.length + GRID_OFFSET[slot];
     return {
       index,
       slot,
       name: NAMES[index],
       team: TEAMS[index],
-      car: CARS[index],
-      color: COLORS[index],
-      pace: PACES[index],
+      car: spec.name,
+      carId,
+      model,
+      color,
+      pace: diff.paceBase - diff.paceStep * index,
       offset: GRID_OFFSET[slot],
       baseLane: GRID_LANE[slot],
       lane: GRID_LANE[slot],
-      phase: index * 1.7,
-      mesh,
+      phase: index * 1.13 + 0.4,
       s: 0,
       distance: 0,
       speed: 0,
@@ -92,12 +209,13 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
     };
   });
 
-  // Sync the mesh and cached world pose from the rival's track-space state
-  // (s, lane, dynamic offset, yaw kick). Exposed so collisions and tests can
-  // move a rival and immediately update its box.
+  // Sync the official car model and cached world pose from the rival's
+  // track-space state (s, lane, dynamic offset, yaw kick). Exposed so
+  // collisions and tests can move a rival and immediately update its box.
   function place(rival) {
     const point = pointAt(track, rival.s);
-    const wobble = Math.sin(rival.distance * 0.021 + rival.phase) * 0.22;
+    const wobble =
+      Math.sin(rival.distance * 0.021 + rival.phase) * diff.wobble;
     const lateral = rival.lane + wobble + rival.laneOffset;
     const x = point.x + point.tangentZ * lateral;
     const z = point.z - point.tangentX * lateral;
@@ -112,18 +230,23 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
     // compare relative closing speeds.
     rival.vx = point.tangentX * rival.speed + point.tangentZ * rival.laneVel;
     rival.vz = point.tangentZ * rival.speed - point.tangentX * rival.laneVel;
-    rival.mesh.group.position.set(x, point.y, z);
-    rival.mesh.group.rotation.set(
-      0,
-      heading,
-      clamp(-rival.laneVel * 0.006, -0.07, 0.07)
+
+    const flash =
+      rival.hitFlash > 0
+        ? Math.sin(rival.hitFlash * Math.PI * 5) * 0.035 * rival.hitFlash
+        : 0;
+    const roll = clamp(
+      -rival.laneVel * 0.006 + rival.yawKick * 0.22 + flash,
+      -0.11,
+      0.11
     );
-    rival.mesh.setSpin(rival.spin % (Math.PI * 2));
-    rival.mesh.setSteer(
+    const pitch = clamp(-Math.abs(rival.yawKick) * 0.18 + rival.damage * 0.015, -0.08, 0.03);
+    rival.model.group.position.set(x, point.y, z);
+    rival.model.group.rotation.set(pitch, heading, roll);
+    rival.model.setSteer(
       clamp(rival.yawKick * 0.9 - rival.laneVel * 0.018, -0.28, 0.28)
     );
-    rival.mesh.setDamage(rival.damage);
-    rival.mesh.setHitFlash(rival.hitFlash);
+    rival.model.spin(rival.spin % (Math.PI * 2));
   }
 
   function reset() {
@@ -136,17 +259,18 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
       rival.hitFlash = 0;
       rival.hitCooldown = 0;
       rival.damage = 0;
-      rival.s = rival.offset;
+      rival.s = wrapDistance(rival.offset, track.length);
       rival.distance = rival.offset;
       rival.speed = 0;
       rival.spin = 0;
-      rival.delay = 0.1 + rival.index * 0.045;
+      rival.delay = diff.launchBase + rival.index * diff.launchStep;
       rival.finished = false;
       rival.finishTime = null;
       rival.lap = 1;
       rival.totalDistance = rival.baseTotalDistance;
       place(rival);
-      rival.mesh.setSteer(0);
+      rival.model.setSteer(0);
+      rival.model.spin(0);
     }
     group.visible = true;
   }
@@ -183,7 +307,7 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
       const index = indexAtDistance(track, rival.s);
       const damageScale = 1 - DAMAGE_PACE_LOSS * clamp(rival.damage, 0, 1);
       const target = pace.speeds[index] * rival.pace * damageScale;
-      const rate = rival.speed < target ? 9.5 : 26;
+      const rate = rival.speed < target ? diff.accel : diff.brake;
       const change = target - rival.speed;
       rival.speed += clamp(change, -rate * dt, rate * dt);
       const step = rival.speed * dt;
@@ -204,7 +328,11 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
       name: rival.name,
       team: rival.team,
       car: rival.car,
+      carId: rival.carId,
       color: rival.color,
+      pace: rival.pace,
+      difficulty: diff.id,
+      modelStatus: rival.model.status,
       distance: rival.distance,
       finished: rival.finished,
       finishTime: rival.finished ? rival.finishTime : null,
@@ -216,47 +344,65 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
     }));
   }
 
-  function positionOf(playerDistance, playerFinishTime = null) {
-    const board = rankStandings([
-      { name: "YOU", player: true, distance: playerDistance, finishTime: playerFinishTime },
-      ...entries(),
-    ]);
+  function positionOf(playerDistance, playerFinishTime = null, playerRetired = false) {
+    const playerEntry = {
+      name: "YOU",
+      player: true,
+      distance: playerDistance,
+      finishTime: playerRetired ? null : playerFinishTime,
+      retired: playerRetired,
+    };
+    const others = entries();
+    if (playerRetired) {
+      // A retired car is classified behind every rival still in the race.
+      const board = [...rankStandings(others), playerEntry];
+      return board.findIndex((entry) => entry.player) + 1;
+    }
+    const board = rankStandings([playerEntry, ...others]);
     return board.findIndex((entry) => entry.player) + 1;
   }
 
   // Race results. Rivals that have not crossed the line get a projected time
-  // from their remaining distance so the gap column still makes sense.
-  function results(elapsed, playerTime, playerDistance) {
-    const list = [
-      {
-        name: "YOU",
-        team: "TARMAC",
-        car: "",
-        color: 0xe10600,
-        player: true,
-        distance: playerDistance,
-        time: playerTime,
-        finished: true,
-      },
-      ...rivals.map((rival) => {
-        const finished = rival.finished;
-        const remaining = Math.max(0, rival.totalDistance - rival.distance);
-        const projected = finished
-          ? rival.finishTime
-          : elapsed + remaining / Math.max(rival.speed, 20);
-        return {
-          name: rival.name,
-          team: rival.team,
-          car: rival.car,
-          color: rival.color,
-          player: false,
-          distance: rival.distance,
-          time: projected,
-          finished,
-        };
-      }),
-    ];
-    list.sort((a, b) => a.time - b.time);
+  // from their remaining distance so the gap column still makes sense. A
+  // retired player is classified last with `retired: true`.
+  function results(elapsed, playerTime, playerDistance, { retired = false } = {}) {
+    const rivalEntries = rivals.map((rival) => {
+      const finished = rival.finished;
+      const remaining = Math.max(0, rival.totalDistance - rival.distance);
+      const projected = finished
+        ? rival.finishTime
+        : elapsed + remaining / Math.max(rival.speed, 20);
+      return {
+        name: rival.name,
+        team: rival.team,
+        car: rival.car,
+        carId: rival.carId,
+        color: rival.color,
+        player: false,
+        retired: false,
+        distance: rival.distance,
+        time: projected,
+        finished,
+      };
+    });
+    const playerEntry = {
+      name: "YOU",
+      team: "TARMAC",
+      car: "",
+      color: 0xe10600,
+      player: true,
+      retired,
+      distance: playerDistance,
+      time: retired ? Number.POSITIVE_INFINITY : playerTime,
+      finished: !retired,
+    };
+    let list;
+    if (retired) {
+      rivalEntries.sort((a, b) => a.time - b.time);
+      list = [...rivalEntries, playerEntry];
+    } else {
+      list = [...rivalEntries, playerEntry].sort((a, b) => a.time - b.time);
+    }
     return list.map((entry, index) => ({ ...entry, position: index + 1 }));
   }
 
@@ -266,7 +412,8 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
 
   function dispose() {
     scene.remove(group);
-    for (const rival of rivals) rival.mesh.dispose();
+    for (const rival of rivals) rival.model.dispose();
+    group.clear();
   }
 
   return {
@@ -280,6 +427,9 @@ export function createRivalField({ scene, track, pace, laps = 3 }) {
     results,
     setVisible,
     dispose,
+    trackId: track.id,
+    playerCarId,
+    difficulty: diff.id,
     get visible() {
       return group.visible;
     },

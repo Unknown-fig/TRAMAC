@@ -63,7 +63,15 @@ import {
   shareUrlFor,
   weeklyChallenge,
 } from "./challenge.js";
-import { createRivalField, PLAYER_GRID, PLAYER_GRID_SLOT, RIVAL_COUNT } from "./rivals.js";
+import {
+  createRivalField,
+  DIFFICULTIES,
+  DEFAULT_DIFFICULTY,
+  PLAYER_GRID,
+  PLAYER_GRID_SLOT,
+  preloadRivalModels,
+  RIVAL_COUNT,
+} from "./rivals.js";
 import { createRivalMesh } from "./rival-mesh.js";
 import { createReplayBuffer } from "./replay.js";
 import { drawResultCard, shareCanvas } from "./share-card.js";
@@ -98,6 +106,8 @@ const medalsEl = $("medals");
 const startLabel = $("start-label");
 const launchState = $("launch-state");
 const modeToggle = $("mode-toggle");
+const difficultyToggle = $("difficulty-toggle");
+const difficultyBadge = $("difficulty-badge");
 const challengeButton = $("challenges-button");
 const challengeModal = $("challenge-modal");
 const challengeGrid = $("challenge-grid");
@@ -470,6 +480,8 @@ let lastGear = 0;
 let baseStats = effectiveStats(carId, custom);
 let handling = { ...baseStats };
 let playerDamage = 0;
+let playerRetired = false;
+let retireClock = 0;
 let smokeClock = 0;
 
 // ------------------------------------------------------------ game modes
@@ -477,6 +489,12 @@ let smokeClock = 0;
 // temporary fixed-setup time attack launched from the challenge sheet.
 const garagePools = { layouts: Object.keys(LAYOUTS), cars: CAR_ORDER };
 let garageMode = readStored("tarmac.mode", ["hotlap", "race"], "hotlap");
+let difficultyKey = readStored(
+  "tarmac.difficulty",
+  Object.keys(DIFFICULTIES),
+  DEFAULT_DIFFICULTY
+);
+let rivalWarmKey = "";
 let gameMode = garageMode;
 let raceTotalLaps = 3;
 let raceFinished = false;
@@ -605,19 +623,57 @@ const CAR_CORNERS = [
 const collisionPlayerBox = { x: 0, z: 0, heading: 0 };
 const collisionRivalBox = { x: 0, z: 0, heading: 0 };
 const RIVAL_HIT_MIN_CLOSING = 1.1;
+const RETIRE_STOP_SPEED = 0.45;
+const RETIRE_TIMEOUT = 12;
 
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 const lookTarget = new THREE.Vector3();
 const tmp = new THREE.Vector3();
 
+// Last-resort camera poses used if a model's camera rig is ever missing or
+// non-finite (for example while a GLB is still decoding).
+const SAFE_CAMERAS = {
+  near: { x: 0, y: 1.8, z: -5.1, pitch: (-5 * Math.PI) / 180, fov: 55 },
+  far: { x: 0, y: 2.5, z: -6.4, pitch: (-5 * Math.PI) / 180, fov: 55 },
+  cockpit: { x: 0, y: 0.9, z: 0.2, pitch: (-2 * Math.PI) / 180, fov: 58 },
+  bumper: { x: 0, y: 0.55, z: 2.4, pitch: (-1 * Math.PI) / 180, fov: 60 },
+};
+
+function usableCamera(cam, fallback) {
+  return cam &&
+    Number.isFinite(cam.x) &&
+    Number.isFinite(cam.y) &&
+    Number.isFinite(cam.z) &&
+    Number.isFinite(cam.pitch) &&
+    Number.isFinite(cam.fov)
+    ? cam
+    : fallback;
+}
+
+function syncCameraSafety() {
+  const finite =
+    Number.isFinite(camera.position.x) &&
+    Number.isFinite(camera.position.y) &&
+    Number.isFinite(camera.position.z) &&
+    Number.isFinite(lookTarget.x) &&
+    Number.isFinite(lookTarget.y) &&
+    Number.isFinite(lookTarget.z) &&
+    Number.isFinite(camera.fov);
+  if (finite) return;
+  const fx = Number.isFinite(carState.x) ? carState.x : track.start.x;
+  const fz = Number.isFinite(carState.z) ? carState.z : track.start.z;
+  const fy = Number.isFinite(carY) ? carY : track.start.y;
+  camera.position.set(fx, fy + 3.2, fz - 6);
+  lookTarget.set(fx, fy + 0.8, fz + 6);
+  camera.fov = 55;
+  camera.lookAt(lookTarget);
+  camera.updateProjectionMatrix();
+}
+
 function loadBest() {
   try {
-    let raw = window.localStorage.getItem(`tarmac.bestLap.${layoutId}`);
-    if (raw === null && layoutId === "club") {
-      // Carry over times from the original single-layout build.
-      raw = window.localStorage.getItem("tarmac.bestLap");
-    }
+    const raw = window.localStorage.getItem(`tarmac.bestLap.${layoutId}`);
     const value = raw ? Number(raw) : NaN;
     return Number.isFinite(value) && value > 0 ? value : null;
   } catch {
@@ -983,17 +1039,35 @@ function returnFromChallenge() {
 
 // ---------------------------------------------------------------- modes UI
 
+function activeDifficulty() {
+  return DIFFICULTIES[difficultyKey] ?? DIFFICULTIES[DEFAULT_DIFFICULTY];
+}
+
+// Decode every rival body once the player shows interest in race mode so the
+// grid arrives with real models instead of waiting on eleven downloads.
+function warmRivals() {
+  const key = carModel.id;
+  if (rivalWarmKey === key) return;
+  rivalWarmKey = key;
+  preloadRivalModels(key).catch(() => {});
+}
+
 function syncDamageHud() {
   const rounded = Math.round(Math.max(0, Math.min(100, playerDamage)));
-  if (damageValue) damageValue.textContent = `${rounded}%`;
+  if (damageValue) damageValue.textContent = playerRetired ? "RETIRED" : `${rounded}%`;
   if (damageFill) {
     damageFill.style.width = `${rounded}%`;
     damageFill.style.background =
-      rounded >= 65 ? "#ff4a42" : rounded >= 30 ? "#ffb347" : "#3ddc84";
+      playerRetired || rounded >= 65
+        ? "#ff4a42"
+        : rounded >= 30
+          ? "#ffb347"
+          : "#3ddc84";
   }
   if (damageRow) {
-    damageRow.classList.toggle("warn", rounded >= 30 && rounded < 65);
-    damageRow.classList.toggle("critical", rounded >= 65);
+    damageRow.classList.toggle("warn", !playerRetired && rounded >= 30 && rounded < 65);
+    damageRow.classList.toggle("critical", playerRetired || rounded >= 65);
+    damageRow.classList.toggle("retired", playerRetired);
   }
   if (damageVignette) {
     damageVignette.style.opacity =
@@ -1011,6 +1085,34 @@ function applyHandling() {
   syncDamageHud();
 }
 
+// At 100% damage the car is out of the race. The frame simulation then feeds
+// this neutralised input: zero throttle and steering, full brakes until the
+// car is nearly stopped, then the handbrake to settle it without reversing.
+function markPlayerRetired() {
+  if (playerRetired || raceFinished) return;
+  playerRetired = true;
+  retireClock = 0;
+  playerDamage = 100;
+  applyHandling();
+  syncDamageHud();
+  updateModeUi();
+  remote.sendEvent("retire", { lap: Math.min(lap, raceTotalLaps) });
+}
+
+function setDifficulty(id) {
+  if (!DIFFICULTIES[id] || id === difficultyKey) return false;
+  // Difficulty is locked once a race is underway or during a challenge.
+  if (gameMode === "challenge" || running) return false;
+  difficultyKey = id;
+  store("tarmac.difficulty", id);
+  if (rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+  updateModeUi();
+  return true;
+}
+
 function updateModeUi() {
   if (modeBadge) {
     modeBadge.textContent = modeLabel();
@@ -1022,6 +1124,20 @@ function updateModeUi() {
   }
   if (positionEl) positionEl.hidden = gameMode !== "race";
   if (damageRow) damageRow.hidden = gameMode !== "race";
+  const diff = activeDifficulty();
+  if (difficultyBadge) {
+    difficultyBadge.hidden = gameMode !== "race";
+    difficultyBadge.textContent = diff.label;
+    difficultyBadge.className = `badge difficulty ${diff.id}`;
+  }
+  if (difficultyToggle) {
+    for (const button of difficultyToggle.querySelectorAll("[data-difficulty]")) {
+      const active = button.dataset.difficulty === diff.id;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = gameMode === "challenge" || running;
+    }
+  }
   if (startLabel) {
     startLabel.textContent =
       gameMode === "race"
@@ -1044,7 +1160,13 @@ function updateModeUi() {
 // --------------------------------------------------------------- AI field
 
 function ensureRivals() {
-  if (rivalField && rivalField.trackId !== track.id) {
+  const diffId = activeDifficulty().id;
+  if (
+    rivalField &&
+    (rivalField.trackId !== track.id ||
+      rivalField.playerCarId !== carModel.id ||
+      rivalField.difficulty !== diffId)
+  ) {
     rivalField.dispose();
     rivalField = null;
   }
@@ -1054,8 +1176,9 @@ function ensureRivals() {
       track,
       pace: paceFor(track),
       laps: 3,
+      playerCarId: carModel.id,
+      difficulty: diffId,
     });
-    rivalField.trackId = track.id;
   }
   return rivalField;
 }
@@ -1111,18 +1234,30 @@ function renderResultList(board) {
   resultsList.hidden = false;
   const leader = board[0]?.time ?? 0;
   for (const entry of board) {
-    const row = element("li", entry.player ? "result-row player" : "result-row");
+    const row = element(
+      "li",
+      `result-row${entry.player ? " player" : ""}${entry.retired ? " retired" : ""}`
+    );
     row.append(element("span", "result-pos", `P${entry.position}`));
     const dot = element("i", "result-dot");
     dot.style.background = `#${(entry.color ?? 0x888888).toString(16).padStart(6, "0")}`;
     const name = element("span", "result-name");
     name.append(
       element("b", "", entry.player ? "YOU" : entry.name),
-      element("em", "", entry.player ? "TARMAC" : entry.team)
+      element(
+        "em",
+        "",
+        entry.player
+          ? entry.retired
+            ? "TARMAC · RETIRED"
+            : "TARMAC"
+          : entry.team
+      )
     );
     row.append(dot, name);
     let time;
-    if (entry.position === 1) time = formatTime(entry.time);
+    if (entry.retired) time = "DNF";
+    else if (entry.position === 1) time = formatTime(entry.time);
     else {
       const gap = entry.time - leader;
       time = gap < 60 ? `+${gap.toFixed(3)}` : `+${formatTime(gap)}`;
@@ -1147,32 +1282,40 @@ function finishRace() {
   overlay.classList.remove("hidden");
   document.body.classList.remove("racing", "photo", "replay");
 
+  const diff = activeDifficulty();
   const best = sessionBestLap ?? bestLap;
   const targets = currentTargets();
   const medal = best ? medalFor(best, targets) : null;
+  const retired = playerRetired;
   const board = rivalField
-    ? rivalField.results(raceClock, raceClock, raceTotalLaps * track.length)
+    ? rivalField.results(raceClock, raceClock, raceTotalLaps * track.length, {
+        retired,
+      })
     : [];
   const me = board.find((entry) => entry.player);
-  lastPosition = me?.position ?? 1;
+  lastPosition = me?.position ?? (retired ? RIVAL_COUNT + 1 : 1);
   lastResults = {
     kind: "race",
     board,
     position: lastPosition,
     best,
-    medal,
+    medal: retired ? null : medal,
     time: raceClock,
+    retired,
+    difficulty: diff.id,
   };
 
-  resultsEyebrow.textContent = "RACE COMPLETE";
-  resultsTitle.textContent = `P${lastPosition}`;
-  resultsSubtitle.textContent = `${raceTotalLaps} LAPS · ${track.label.toUpperCase()}`;
+  resultsEyebrow.textContent = retired ? "RETIRED · RACE OVER" : "RACE COMPLETE";
+  resultsTitle.textContent = retired ? "DNF" : `P${lastPosition}`;
+  resultsSubtitle.textContent = retired
+    ? `DAMAGE 100% · ${raceTotalLaps} LAPS · ${diff.label} · ${track.label.toUpperCase()}`
+    : `${raceTotalLaps} LAPS · ${track.label.toUpperCase()}`;
   resultsList.hidden = false;
   renderResultStats([
-    ["YOUR TIME", formatTime(raceClock)],
+    ["YOUR TIME", retired ? "DNF" : formatTime(raceClock)],
     ["BEST LAP", best ? formatTime(best) : "--:--.---"],
-    ["FIELD", `${RIVAL_COUNT + 1} CARS`],
-    ["MEDAL", medal ? medal.toUpperCase() : "—"],
+    ["FIELD", `${RIVAL_COUNT + 1} CARS · ${diff.label}`],
+    ["MEDAL", retired ? "—" : medal ? medal.toUpperCase() : "—"],
   ]);
   renderResultList(board);
   const againLabel = resultsAgain.querySelector("span");
@@ -1180,8 +1323,13 @@ function finishRace() {
   resultsShareRow.hidden = false;
   shareLastResult();
   resultsEl.hidden = false;
-  audio.cheer(lastPosition === 1 ? 1 : 0.5);
-  remote.sendEvent("finish", { position: lastPosition, mode: "race" });
+  updateModeUi();
+  if (!retired) audio.cheer(lastPosition === 1 ? 1 : 0.5);
+  remote.sendEvent("finish", {
+    position: lastPosition,
+    mode: "race",
+    retired,
+  });
 }
 
 function finishChallenge() {
@@ -1261,13 +1409,20 @@ function resultCardData() {
       footer: `TARMAC · BROWSER RACING · ${challenge.key}`,
     };
   }
+  const retired = Boolean(lastResults?.retired);
   return {
-    eyebrow: `RACE RESULT · ${raceTotalLaps} LAPS`,
-    headline: `P${lastResults?.position ?? lastPosition}`,
+    eyebrow: retired
+      ? `RACE RETIRED · ${raceTotalLaps} LAPS`
+      : `RACE RESULT · ${raceTotalLaps} LAPS`,
+    headline: retired ? "DNF" : `P${lastResults?.position ?? lastPosition}`,
     subline: `${track.label} · ${CARS[carModel.id]?.name ?? carModel.id}`,
     tune: currentTargets() ? "GARAGE TUNE" : "GARAGE TUNE",
-    result: best ? `BEST LAP ${formatTime(best)}` : "RACE COMPLETE",
-    medal,
+    result: retired
+      ? `RETIRED · 100% DAMAGE · ${activeDifficulty().label}`
+      : best
+        ? `BEST LAP ${formatTime(best)}`
+        : "RACE COMPLETE",
+    medal: retired ? null : medal,
     footer: `TARMAC · BROWSER RACING · ${track.name}`,
   };
 }
@@ -1687,7 +1842,7 @@ function updateMenuInfo() {
   ).padStart(2, "0")}`;
   circuitNameEl.textContent = track.label;
   circuitSpecEl.textContent = track.spec;
-  trackLabelEl.textContent = `${track.name} · DRY`;
+  trackLabelEl.textContent = `${track.name} · ${track.surface}`;
 
   stageLiveryEl.textContent = fixedLivery
     ? car.liveryNote ?? "FACTORY LIVERY"
@@ -1776,6 +1931,13 @@ function selectCar(id) {
   saveCustom(carModel.id, custom);
   store("tarmac.car", id);
 
+  // Release any rival bodies first: the cached GLB scene can only be mounted
+  // in one group at a time, and the new player car may be one of them.
+  if (rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+
   scene.remove(carModel.group);
   carModel.dispose();
   carModel = createCarModel(id);
@@ -1784,6 +1946,7 @@ function selectCar(id) {
   applyCustomToModel(carModel, custom);
   scene.add(carModel.group);
   audio.setVoice(CARS[id].audio ?? "v8");
+  if (garageMode === "race" || gameMode === "race") warmRivals();
 
   const selected = carModel;
   selected.ready.then(() => {
@@ -1832,9 +1995,9 @@ function placeMenuCamera() {
 function placeCamera() {
   const sin = Math.sin(carState.heading);
   const cos = Math.cos(carState.heading);
-  const chase = carModel.chase.near;
-  const cockpit = carModel.cockpit;
-  const bumper = carModel.bumper;
+  const chase = usableCamera(carModel.chase?.near, SAFE_CAMERAS.near);
+  const cockpit = usableCamera(carModel.cockpit, SAFE_CAMERAS.cockpit);
+  const bumper = usableCamera(carModel.bumper, SAFE_CAMERAS.bumper);
 
   if (cameraMode === "chase") {
     camera.position.set(
@@ -1879,6 +2042,7 @@ function placeCamera() {
   camera.updateProjectionMatrix();
   carModel.setDriverHidden(cameraMode === "cockpit");
   camera.lookAt(lookTarget);
+  syncCameraSafety();
 }
 
 function resetCar() {
@@ -1913,6 +2077,8 @@ function resetCar() {
   lastGear = 0;
   raceFinished = false;
   playerDamage = 0;
+  playerRetired = false;
+  retireClock = 0;
   smokeClock = 0;
   impactFx.reset();
   applyHandling();
@@ -1993,6 +2159,7 @@ function resolveWallCollision() {
 
 function resolveRivalCollisions() {
   if (gameMode !== "race" || !rivalField || !rivalField.visible) return false;
+  const diff = DIFFICULTIES[rivalField.difficulty] ?? activeDifficulty();
   let touched = false;
 
   for (const rival of rivalField.rivals) {
@@ -2045,8 +2212,15 @@ function resolveRivalCollisions() {
         const severity = Math.max(0.08, Math.min(1, closing / 26));
         rival.hitCooldown = 0.35;
         rival.hitFlash = 1;
-        rival.damage = Math.min(1, rival.damage + 0.05 + closing * 0.0075);
-        playerDamage = Math.min(100, playerDamage + 6 + closing * 0.95);
+        rival.damage = Math.min(
+          1,
+          rival.damage + (0.05 + closing * 0.0075) * diff.rivalDamageScale
+        );
+        playerDamage = Math.min(
+          100,
+          playerDamage + (6 + closing * 0.95) * diff.contactScale
+        );
+        if (playerDamage >= 100 && !playerRetired) markPlayerRetired();
         const scrub = 1 - (0.04 + severity * 0.06);
         carState.vx *= scrub;
         carState.vz *= scrub;
@@ -2093,14 +2267,39 @@ function resolveRivalCollisions() {
 
 function simulate(input) {
   if (raceFinished) return;
+  if (gameMode === "race" && playerDamage >= 100 && !playerRetired) {
+    markPlayerRetired();
+  }
+  // Retired cars ignore the driver and brake to a halt without reversing
+  // (stepCar treats brake as reverse once vF <= 0.5, so the handbrake finishes
+  // the last half metre per second).
+  let driveInput = input;
+  if (playerRetired) {
+    retireClock += FIXED_STEP;
+    const slowing = carState.vF > 0.5;
+    driveInput = {
+      throttle: 0,
+      steer: 0,
+      brake: slowing ? 1 : 0,
+      handbrake: !slowing,
+    };
+  }
   const before = track.nearest(carState.x, carState.z);
   const surface = surfaceAt(before);
 
-  stepCar(carState, input, FIXED_STEP, surface, handling);
+  stepCar(carState, driveInput, FIXED_STEP, surface, handling);
   resolveWallCollision();
   if (gameMode === "race" && rivalField && rivalField.visible) {
     rivalField.update(FIXED_STEP, raceClock);
     if (resolveRivalCollisions()) resolveWallCollision();
+  }
+
+  if (
+    playerRetired &&
+    (carState.speed < RETIRE_STOP_SPEED || retireClock >= RETIRE_TIMEOUT)
+  ) {
+    finishRace();
+    return;
   }
 
   const hit = track.nearest(carState.x, carState.z);
@@ -2195,10 +2394,10 @@ function updateCamera(dt, now) {
   const speedNorm = Math.min(carState.speed / MAX_SPEED, 1);
   const speedFactor = speedNorm * speedNorm;
 
-  const near = carModel.chase.near;
-  const far = carModel.chase.far;
-  const cockpit = carModel.cockpit;
-  const bumper = carModel.bumper;
+  const near = usableCamera(carModel.chase?.near, SAFE_CAMERAS.near);
+  const far = usableCamera(carModel.chase?.far, SAFE_CAMERAS.far);
+  const cockpit = usableCamera(carModel.cockpit, SAFE_CAMERAS.cockpit);
+  const bumper = usableCamera(carModel.bumper, SAFE_CAMERAS.bumper);
 
   if (cameraMode === "chase") {
     const back = -near.z + speedFactor * (-far.z + near.z);
@@ -2254,6 +2453,7 @@ function updateCamera(dt, now) {
 
   camera.lookAt(lookTarget);
   camera.updateProjectionMatrix();
+  syncCameraSafety();
 
   if (impactShake > 0.001) {
     const jolt = impactShake;
@@ -2326,10 +2526,12 @@ function updateHud(input) {
 
   if (gameMode === "race" && positionEl) {
     const position = rivalField
-      ? rivalField.positionOf(playerRaceDistance())
+      ? rivalField.positionOf(playerRaceDistance(), null, playerRetired)
       : PLAYER_GRID_SLOT + 1;
     lastPosition = position;
-    positionEl.textContent = `P${position} / ${RIVAL_COUNT + 1}`;
+    positionEl.textContent = playerRetired
+      ? "RETIRED"
+      : `P${position} / ${RIVAL_COUNT + 1}`;
   }
   syncDamageHud();
 }
@@ -2352,15 +2554,16 @@ function startEngine() {
   resetCar();
   refreshGhost();
   if (gameMode === "race") {
+    warmRivals();
     ensureRivals();
     rivalField.reset();
     placeOnGrid();
   } else if (gameMode === "challenge") {
     raceTotalLaps = activeChallenge?.laps ?? 3;
   }
-  updateModeUi();
   running = true;
   paused = false;
+  updateModeUi();
   countdown = COUNTDOWN_TIME;
   goTimer = 0;
   lastLights = -1;
@@ -2703,7 +2906,16 @@ if (modeToggle) {
     garageMode = button.dataset.mode === "race" ? "race" : "hotlap";
     gameMode = garageMode;
     store("tarmac.mode", garageMode);
+    if (garageMode === "race") warmRivals();
     updateModeUi();
+  });
+}
+
+if (difficultyToggle) {
+  difficultyToggle.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-difficulty]");
+    if (!button || button.disabled) return;
+    setDifficulty(button.dataset.difficulty);
   });
 }
 
@@ -3387,6 +3599,7 @@ syncAudioUi();
 updateMenuInfo();
 updateMedalHud();
 updateModeUi();
+if (garageMode === "race") warmRivals();
 carModel.ready.then(() => updateMenuInfo());
 
 // A shared challenge link opens straight into the fixed-setup time attack.
@@ -3557,6 +3770,8 @@ if (import.meta.env.DEV) {
       const field = ensureRivals();
       field.reset();
       playerDamage = 0;
+      playerRetired = false;
+      retireClock = 0;
       smokeClock = 0;
       impactFx.reset();
       applyHandling();
@@ -3682,10 +3897,33 @@ if (import.meta.env.DEV) {
         tune: { ...custom.tune },
         mode: gameMode,
         raceFinished,
+        retired: playerRetired,
+        difficulty: activeDifficulty().id,
         position: lastPosition,
         damage: playerDamage,
         handling: { ...handling },
       };
+    },
+    get difficulty() {
+      return activeDifficulty().id;
+    },
+    setDifficulty,
+    get difficulties() {
+      return Object.keys(DIFFICULTIES);
+    },
+    get retired() {
+      return playerRetired;
+    },
+    setDamage(value) {
+      const next = Number(value);
+      if (!Number.isFinite(next)) return playerDamage;
+      playerDamage = Math.max(0, Math.min(100, next));
+      if (playerDamage >= 100 && gameMode === "race" && running && !raceFinished) {
+        markPlayerRetired();
+      } else {
+        applyHandling();
+      }
+      return playerDamage;
     },
     get mode() {
       return gameMode;
@@ -3698,6 +3936,7 @@ if (import.meta.env.DEV) {
       garageMode = mode;
       gameMode = mode;
       store("tarmac.mode", mode);
+      if (mode === "race") warmRivals();
       updateModeUi();
     },
     get medals() {

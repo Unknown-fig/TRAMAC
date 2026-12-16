@@ -1,6 +1,6 @@
 # TARMAC
 
-**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, five original circuits and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
+**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, five hand-authored Grand Prix circuits and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
 
 [![build](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml/badge.svg)](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml)
 [![demo](https://img.shields.io/badge/play-in%20browser-e10600)](https://unknown-fig.github.io/TRAMAC/)
@@ -12,7 +12,7 @@
 
 ![TARMAC garage studio](docs/screenshots/garage.png)
 
-| Chase camera, Tarmadrome GP | Cockpit camera |
+| Chase camera, Autodromo Nazionale Monza | Cockpit camera |
 | --- | --- |
 | ![Chase camera](docs/screenshots/drive.png) | ![Cockpit camera](docs/screenshots/cockpit.png) |
 
@@ -25,8 +25,8 @@
 | **What** | Single-page 3D racing game, desktop-first, keyboard, wheel/gamepad and phone controller |
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
-| **Content** | 12 GLB car bodies, 5 spline-built circuits, 100% procedural scenery |
-| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode, phone pairing |
+| **Content** | 12 GLB car bodies, 5 hand-authored GP circuit layouts, 100% procedural scenery |
+| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode, difficulty, phone pairing |
 | **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
 | **Deploy** | Static build to GitHub Pages via Actions |
 
@@ -123,15 +123,16 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 
 ### Circuits and world
 
-- **Five original layouts**: four generated from the same polar spline tool, plus one hand-built test oval:
+- **Five Grand Prix circuits**, hand-authored as control-point sketches that follow each venue's corner sequence, smoothed with Chaikin corner cutting, centred and uniformly scaled to the real lap length. These are approximations built for gameplay, not official track data:
 
-  | Layout | Length | Character | Segments |
-  | --- | --- | --- | --- |
-  | Tarmadrome GP | 5.34 km, 14 turns | long sweepers, fast esses, heavy-braking hairpin | 760 |
-  | Tarmadrome Coast | 4.31 km, 9 turns | open fast sweepers, rising coastal section | 720 |
-  | Tarmadrome Strip | 4.38 km, 1.5 km straights | flat test oval, wide flat-out bends | 760 |
-  | Tarmadrome National | 2.96 km, 11 turns | long back straight, tight technical infield | 640 |
-  | Tarmadrome Club | 1.66 km, 12 turns | smooth loop, two tighter corners | 560 |
+  | Circuit | Length | Character |
+  | --- | --- | --- |
+  | Autodromo Nazionale Monza | 5.79 km, 11 turns | flat Temple of Speed: long straights, Rettifilo chicane, Lesmos, Parabolica |
+  | Circuit de Monaco | 3.34 km, 19 turns | tight street loop: Casino Square, Grand Hotel hairpin, tunnel, harbour chicane |
+  | Silverstone Circuit | 5.89 km, 18 turns | fast and flowing: Abbey, Maggotts-Becketts-Chapel esses, Hangar straight, Stowe |
+  | Circuit de Spa-Francorchamps | 7.00 km, 19 turns | Eau Rouge/Raidillon climb, Kemmel straight, roughly 34 m of elevation change |
+  | Autódromo José Carlos Pace (Interlagos) | 4.31 km, 15 turns | anti-clockwise: Senna S, Reta Oposta, Ferradura, Junção |
+- Each layout declares its own surface label (`Dry`, or `Street` for Monaco) shown in the circuit spec and HUD, plus an elevation profile, fog distance and pit side. The pit lane, wall, garages and timing tower are cut on the infield side regardless of the loop's winding, and the grandstands sit opposite the pits.
 - Circuit furniture scaled per layout: kerbs, edge lines, gravel traps, run-off aprons, barriers with posts, tyre walls, advertising boards, a start gantry with working lights, and a sponsor bridge.
 - Pit lane, continuous pit wall, garage building, timing tower, and three grandstands with tiered seating, roofs and instanced spectators.
 - Environment: terrain heightfield blended into a flat verge, conifer and broadleaf tree belts, bushes, instanced grass tufts on the verge, marshal posts, layered mountain ridges with snow caps, drifting sprite clouds, circling birds, wind-animated start-line flags and distance fog.
@@ -141,7 +142,8 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 - Arcade handling at a fixed 120 Hz: engine fade, braking, reverse, quadratic drag, lateral grip with a force cap, speed-sensitive steering and handbrake.
 - Road, kerb and grass surfaces with distinct grip and top speed.
 - Barrier collisions use four corner probes. The car is pushed back inside the outer barrier or pit wall, with speed scrub, camera shake and a generated impact sound.
-- **Rivals collide and take damage.** In a race, the player and each rival are oriented boxes tested with a separating-axis check. Contact separates the cars, scrubs the player's speed, kicks the rival's lane and yaw, and adds `0–100%` player damage (rivals track their own damage too). Damage trims power, grip, brakes and steering, shows in the HUD damage row with a red screen vignette, and adds frame smoke past 32%; rivals lose pace as they take damage. Contacts throw pooled sparks, smoke puffs and a flash, add camera shake, play a clash sound and send an `impact` event to the paired phone. Restarting clears damage, effects and handling.
+- **Rivals collide and take damage.** In a race the player and each rival are oriented boxes tested with a separating-axis check. Contact separates the cars, scrubs the player's speed, kicks the rival's lane and yaw, and adds `0–100%` player damage (rivals track their own damage too). Damage trims power, grip, brakes and steering, shows in the HUD damage row with a red screen vignette, and adds frame smoke past 32%; rivals lose pace as they take damage, up to 38%. Contacts throw pooled sparks, smoke puffs and a flash, add camera shake, play a clash sound and send an `impact` event to the paired phone. Contact damage scales with the chosen difficulty.
+- **Retirement at 100% damage.** A race car at 100% damage retires instead of driving on: driver input is ignored, the car brakes to a stop without reversing, and the race ends as a DNF once it is nearly stationary (or after 12 seconds). Restarting, quitting to the garage or starting a new race clears damage, retirement, effects and handling.
 - Start-light countdown, lap counting, per-layout best-lap records, live ghost delta and a minimap.
 - Chase, cockpit (model camera anchor) and bumper cameras with speed-based FOV. The cockpit and bumper mounts are rigid to the body with only a slow, low-amplitude vibration, so bumps do not translate into view shake.
 - HUD with lap and tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state.
@@ -154,7 +156,7 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 - **Ghost car.** Your best lap in a hotlap or challenge is recorded at 20 Hz as `[time, distance, x, z, heading]`, quantised and stored per scope and car, and replayed on track as a translucent car. The HUD switches from `DELTA` to `LIVE` and compares your elapsed time with the ghost's time at the same track distance.
 - **Bronze / silver / gold.** Medal targets are derived from the layout's reference pace (gold ×1.03, silver ×1.11, bronze ×1.21) and shown in the HUD and on the launch card. The best earned medal per layout persists.
 - **Daily and weekly challenges.** Seeded from the date or ISO week, so the same link gives everyone the same car, circuit and tune. Three laps, fixed setup, best lap counts. The tune is applied for the event only and never overwrites your garage setup. Challenge bests persist per event, and the results screen draws a 1200×630 share card with a PNG download or the Web Share API.
-- **AI race.** Flip the garage mode to RACE for a three-lap, six-car grid start. Five kinematic rivals follow the reference pace profile at different commitments, with real car-to-car contact: a separating-axis oriented-box test separates clashing cars, kicks lanes and yaw, damages both cars and costs the damaged cars pace. The HUD shows position, lap total and damage, and the results screen classifies the field by actual or projected finish time.
+- **AI race.** Flip the garage mode to RACE for a three-lap, twelve-car grid start. Eleven kinematic rivals each drive the official GLB body of one of the other eleven garage cars, so swapping your car rebuilds the field around it and the player is always the one car not duplicated. The player starts P7 on a staggered grid. Easy, Moderate (default) and Hard set rival pace (`0.88`, `0.97` and `1.035` at the front, tapering back through the field), acceleration, braking, launch delay, lane wobble and contact damage. Difficulty is chosen in the garage, persists in `tarmac.difficulty`, locks once a race is running and is shown in the HUD badge and results. Every rival follows the circuit's reference pace profile at its own commitment, with real car-to-car contact: a separating-axis oriented-box test separates clashing cars, kicks lanes and yaw, damages both cars and costs the damaged cars pace. The HUD shows position, lap total, damage and difficulty, and the results screen classifies the twelve-car field by actual or projected finish time, with a retired player classified last as DNF.
 - **Replay and photo mode.** `V` replays the session from the 10 Hz pose buffer (240 s) with chase and TV cameras, scrub and play/pause. `P` is a free orbit camera with drag, scroll zoom and a PNG capture button. Both are also available from the pause card.
 
 ## Engineering notes
@@ -169,7 +171,7 @@ The interesting problems were not rendering the cars. They were making twelve un
 - **Cockpit and bumper cameras** use anchors embedded in each GLB (`extras.cameras`), falling back to hand-tuned constants while the model decodes.
 - **Wheel spin sign.** Bodies rotated to face +Z roll about a local axis that may point backwards, so each wheel carries a spin sign derived from body orientation and forward motion always turns all four the same way in world space.
 - **The Omni is one baked mesh.** Its wheel faces are found by union-find over the index buffer, filtered to the common wheel height and radius, then cut into four meshes with their own geometry bounds. The only body whose geometry is edited at runtime.
-- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.mode`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout, medals per layout, ghosts per `scope.car` and challenge records per event. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume. Seeded challenges use a pure hash of their key, so the event is identical on every device with no server.
+- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.mode`, `tarmac.difficulty`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout, medals per layout, ghosts per `scope.car` and challenge records per event. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume. Seeded challenges use a pure hash of their key, so the event is identical on every device with no server.
 
 Full reasoning, including the reverse-engineering scope and the observed target, is in [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md).
 
@@ -177,19 +179,19 @@ Full reasoning, including the reverse-engineering scope and the observed target,
 
 ```
 index.html            garage studio, HUD, start lights and credits markup
-src/main.js           renderer, sky/sun, loop, countdown, lap logic, cameras
+src/main.js           renderer, sky/sun, loop, countdown, lap logic, cameras, race retirement
 src/car-model.js      GLB loading, paint zones, wheel rigging, material roles, model cache
 src/customization.js  per-car setup model, presets, tuning maths and persistence
 src/car-mesh.js       procedural fallback car
-src/track.js          five layouts, centreline, terrain, scenery and animation
+src/track.js          five GP circuit layouts, centreline, terrain, scenery and animation
 src/track-math.js     pure track-space distance, point and pace helpers
 src/lap-data.js       ghost encode/decode/interpolation, deltas and medal targets
 src/challenge.js      seeded daily/weekly challenges and share links
-src/rivals.js         five AI rivals: grid, contact state, damage and standings
+src/rivals.js         eleven official-model AI rivals: grid, difficulty, contact state and standings
 src/collision.js      oriented-box (SAT) car-to-car contact maths
 src/impact-fx.js      pooled sparks, smoke puffs and impact flash
 src/replay.js         session pose buffer and replay interpolation
-src/rival-mesh.js     lightweight procedural rival and ghost meshes
+src/rival-mesh.js     lightweight procedural ghost car mesh
 src/share-card.js     canvas result card and PNG/share fallback
 src/car-physics.js    pure vehicle model, testable in Node
 src/input.js          keyboard, wheel/gamepad mapping and merged input state
@@ -225,15 +227,15 @@ npm run check:prod  # /TRAMAC/ production build: all models, hotlap + race rende
 
 `smoke.mjs` runs the vehicle model in plain Node, with no browser: 5 s full-throttle above 130 km/h, top speed inside 240-275 km/h (lands near 257), braking, steering direction, a slip bound at speed, the grass penalty, the reverse cap, and a ~64 m turning radius at 100 km/h.
 
-`capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It cycles all five layouts and asserts the Strip oval's 4.38 km length and straight-mode geometry, then starts the race, runs the crowd cheer and clap hooks, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, quits back to the garage and asserts the studio overlay returns, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
+`capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It cycles all five circuits and asserts each layout's length, surface, pit side, spec text, closed loop, bounds and elevation profile (including Spa's climb), then starts the race, runs the crowd cheer and clap hooks, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, quits back to the garage and asserts the studio overlay returns, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
 
 `diag.mjs` loads the dev page, waits 5 s and reports console events, page errors and the presence of the test hook and overlay, catching runtime regressions that the driven flow may skip.
 
 `controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup, plus pads staying in the room across game disconnect/rejoin (input sent while the game is away is not buffered) and a newer game socket replacing a stale one. In headless Edge it opens the body-level controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, asserts the pairing link is HTTPS on the secure port (`4175`), drives the game from that socket, checks the HUD phone pill and pause-card phone button, disconnects and reconnects on the saved code, then opens the real HTTPS controller page at 390×844 and asserts the default forced-horizontal frame (rotated 844×390 logical geometry, every control inside the horizontal frame, accessible layout toggle), switches to natural portrait and checks persistence across reload, restores horizontal, then verifies the room gate (prefill, invalid code, cancel, switching rooms while holding throttle resets inputs and telemetry), the game-offline banner and relink, throttle after rejoin, **New Code** regeneration (new room, host preserved, old pad input isolated) and a page reload that restores the saved pairing and reconnects. It resizes the phone to 844×390 and asserts the natural landscape grid (steering fills the left column, telemetry, pedals and commands stack on the right, no scrolling or clipped commands), drives the game with landscape drag steering, then enables gyro and feeds synthetic `deviceorientation` frames: right and left roll reach the game, roll is independent of tilt-back angle, a flat phone centres, **ZERO** recalibrates, sensitivity scales and persists, all four screen orientations map correctly, rotating re-arms neutral, drag steering is locked out, forced-rotation drag maps to logical steering, and turning gyro off restores drag. It finishes with a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
-`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot and targets, mode toggle, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a six-car race grid, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset) and results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
+`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, default circuit pool, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the circuit picker, difficulty toggle, damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot, targets and circuit details, mode and difficulty toggles with persistence, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a twelve-car race grid built from the other eleven official car models, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset), retirement at 100% damage (car brakes to a stop, ignores throttle, DNF results with the player classified last), difficulty pace scaling from easy through moderate to hard, swapping the player car and rebuilding the rival field, race results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
 
-`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
+`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders with the five circuits and default Monza details, the difficulty toggle switches and persists before locking in a running race, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors; race mode also asserts the MODERATE difficulty badge, locked difficulty buttons and visible `P7 / 12` grid position. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
 
 ## Scope decisions
 
@@ -242,9 +244,9 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 | LibreCorsa | TARMAC |
 | --- | --- |
 | 500 Hz physics, 2 kHz substeps, tyre thermodynamics | 120 Hz arcade model, one grip curve |
-| 24 circuits, 40 layouts, hosted GLB assets | five original circuits |
+| 24 circuits, 40 layouts, hosted GLB assets | five hand-authored Grand Prix circuit layouts |
 | 20+ cars with per-car physics and cockpits | twelve bodies sharing one handling model, tuned per car |
-| Career, AI races, pit stops, flags, VSC | open practice plus a three-lap six-car AI race |
+| Career, AI races, pit stops, flags, VSC | open practice plus a three-lap twelve-car AI race with three difficulty modes |
 | P2P and scheduled multiplayer | none |
 | Accounts, leaderboards, stats | local best lap per layout, ghosts and medals |
 | Wheel FFB, VR, triple screens, telemetry | keyboard, wheel/gamepad input (no FFB), phone controller |
@@ -253,7 +255,7 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 
 ## Licence and attribution
 
-The TARMAC code, circuits, liveries, customization studio and procedural art are original and released under the [MIT licence](LICENSE). That applies to the source code only: the bundled 3D models keep their upstream licences.
+The TARMAC code, hand-authored circuit layouts, liveries, customization studio and procedural art are original and released under the [MIT licence](LICENSE). Circuit layouts approximate famous Grand Prix venues for gameplay and are not official track data; circuit names are used descriptively. The MIT licence applies to the source code only: the bundled 3D models keep their upstream licences.
 
 The Porsche 911 GT3 RS, Ferrari 296 GT3, Maruti Omni, TARMAC GT, VXR-12, E-GT and V8 '69 meshes are reused under [CC0](https://creativecommons.org/publicdomain/zero/1.0/); the three open-wheel and prototype meshes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the BMW and Mercedes-AMG meshes under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Authors, source links and the changes made are listed in [CREDITS.md](CREDITS.md) and in the in-game credits panel. Chakra Petch is bundled under the SIL Open Font License.
 
