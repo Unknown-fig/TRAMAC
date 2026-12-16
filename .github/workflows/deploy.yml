@@ -32,6 +32,10 @@ jobs:
       - name: Build
         run: npm run build -- --base=/TRAMAC/
 
+      # Block deploys that lose the /TRAMAC/ base for models, transcoder or UI.
+      - name: Verify production bundle
+        run: npm run check:prod -- --dist dist
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

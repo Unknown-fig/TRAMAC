@@ -205,14 +205,14 @@ scripts/controls-check.mjs wheel, mapping, phone relay, reconnect, portrait/land
 scripts/features-check.mjs ghosts, medals, challenges, collisions, race, replay and photo checks
 scripts/controller-server.mjs local HTTP/HTTPS/WebSocket phone-controller server
 scripts/diag.mjs      loads the page and reports console/page errors
-scripts/prod-check.mjs production-build smoke check
+scripts/prod-check.mjs production-build check (Pages base, models, gameplay)
 docs/screenshots/     README images, captured from the running game
 .github/workflows/    CI (physics + build) and GitHub Pages deployment
 ```
 
 ## Verification
 
-`capture`, `test:controls`, `test:features` and `diag` drive the dev server from `npm run dev`; `check:prod` expects `npm run preview` on port 4173.
+`capture`, `test:controls`, `test:features` and `diag` drive the dev server from `npm run dev`; `check:prod` is self-contained (builds, serves and drives its own browser, so no preview server is needed).
 
 ```bash
 npm run smoke       # physics: acceleration, top speed, braking, steering, surfaces
@@ -220,7 +220,7 @@ npm run capture     # headless browser flow + screenshots
 npm run test:controls # wheel mapping, merged input, phone relay/pairing, portrait, landscape and gyro
 npm run test:features # ghosts, medals, challenges, car contact/damage, AI race, replay, photo and share cards
 npm run diag        # page-error check against the dev server
-npm run check:prod  # production build, driven for two seconds, errors asserted
+npm run check:prod  # /TRAMAC/ production build: all models, hotlap + race render, errors asserted
 ```
 
 `smoke.mjs` runs the vehicle model in plain Node, with no browser: 5 s full-throttle above 130 km/h, top speed inside 240-275 km/h (lands near 257), braking, steering direction, a slip bound at speed, the grass penalty, the reverse cap, and a ~64 m turning radius at 100 km/h.
@@ -233,7 +233,7 @@ npm run check:prod  # production build, driven for two seconds, errors asserted
 
 `features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot and targets, mode toggle, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a six-car race grid, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset) and results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
 
-`check:prod` builds, serves, drives for two seconds and confirms there are no errors and that the dev-only `window.__tarmac` test hook is absent from the production bundle.
+`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
 
 ## Scope decisions
 
