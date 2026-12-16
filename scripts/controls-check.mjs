@@ -626,6 +626,181 @@ try {
     if (msg.type() === "error") phoneErrors.push(`console: ${msg.text()}`);
   });
   phonePage.on("pageerror", (err) => phoneErrors.push(`pageerror: ${err.message}`));
+
+  // Measures the controller in its logical (presented) frame. When the shell
+  // is forced into the other orientation it is rotated 90deg clockwise inside
+  // the fixed viewport, so logical left/top come from physical top/right.
+  const readPhoneLayout = () =>
+    phonePage.evaluate(() => {
+      const rawRect = (el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      };
+      const forced =
+        document.body.classList.contains("force-landscape") ||
+        document.body.classList.contains("force-portrait");
+      const mapRect = (r) => {
+        if (!forced) return r;
+        const w = window.innerWidth;
+        return {
+          left: r.top,
+          top: w - r.right,
+          right: r.bottom,
+          bottom: w - r.left,
+          width: r.height,
+          height: r.width,
+        };
+      };
+      const rect = (el) => mapRect(rawRect(el));
+      const byId = (id) => rect(document.getElementById(id));
+      const vw = forced ? window.innerHeight : window.innerWidth;
+      const vh = forced ? window.innerWidth : window.innerHeight;
+      const shell = document.querySelector(".shell");
+      const parts = {
+        header: rect(shell.querySelector(":scope > header")),
+        brand: rect(shell.querySelector(".brand")),
+        topRight: rect(shell.querySelector(".top-right")),
+        telemetry: rect(shell.querySelector(".telemetry")),
+        steerWrap: rect(document.getElementById("steer-pad").parentElement),
+        wheel: byId("wheel"),
+        throttle: byId("throttle"),
+        brake: byId("brake"),
+        start: byId("start"),
+        handbrake: byId("handbrake"),
+        pause: byId("pause"),
+        camera: byId("camera"),
+        gyro: byId("gyro"),
+        toggle: byId("layout-toggle"),
+        roomChip: byId("room-chip"),
+        link: rect(shell.querySelector(".link")),
+      };
+      const fits = Object.values(parts).every(
+        (r) =>
+          r.left >= -0.5 &&
+          r.top >= -0.5 &&
+          r.right <= vw + 0.5 &&
+          r.bottom <= vh + 0.5 &&
+          r.width > 0 &&
+          r.height > 0
+      );
+      const timeEl = document.getElementById("time");
+      const toggleEl = document.getElementById("layout-toggle");
+      const toggleLabelEl = document.getElementById("layout-toggle-label");
+      const toggleRect = parts.toggle;
+      const hit = getComputedStyle(toggleEl, "::before");
+      const tray = document.getElementById("gyro-tray");
+      const wrapRect = parts.steerWrap;
+      const trayRect = rect(tray);
+      const zeroRect = byId("gyro-zero");
+      const sensRect = byId("gyro-sens");
+      const shellRaw = rawRect(shell);
+      return {
+        vw,
+        vh,
+        physicalWidth: window.innerWidth,
+        physicalHeight: window.innerHeight,
+        forced,
+        forceLandscape: document.body.classList.contains("force-landscape"),
+        forcePortrait: document.body.classList.contains("force-portrait"),
+        shellLandscape: shell.classList.contains("landscape"),
+        dataLayout: document.body.dataset.layout,
+        storedLayout: localStorage.getItem("tarmac.phone.layout"),
+        shellTransform: getComputedStyle(shell).transform,
+        shellRaw,
+        shellFillsPhysical:
+          Math.abs(shellRaw.left) <= 0.5 &&
+          Math.abs(shellRaw.top) <= 0.5 &&
+          Math.abs(shellRaw.width - window.innerWidth) <= 0.5 &&
+          Math.abs(shellRaw.height - window.innerHeight) <= 0.5,
+        scrollWidth: document.documentElement.scrollWidth,
+        scrollHeight: document.documentElement.scrollHeight,
+        fits,
+        parts,
+        telemetryCells: Array.from(shell.querySelectorAll(".telemetry > div")).map(rect),
+        timeClipped: timeEl.scrollWidth > timeEl.clientWidth + 1,
+        clippedCommands: Array.from(shell.querySelectorAll(".bottom-bar .command"))
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.id),
+        bannerHidden: document.getElementById("game-banner").hidden,
+        toggle: {
+          label: toggleLabelEl.textContent,
+          ariaLabel: toggleEl.getAttribute("aria-label"),
+          title: toggleEl.title,
+          target: toggleEl.dataset.target,
+          type: toggleEl.getAttribute("type"),
+          labelDisplay: getComputedStyle(toggleLabelEl).display,
+          iconWidth: toggleEl.querySelector("svg").getBoundingClientRect().width,
+          width: toggleRect.width,
+          height: toggleRect.height,
+          hitWidth: toggleRect.width - parseFloat(hit.left) - parseFloat(hit.right),
+          hitHeight: toggleRect.height - parseFloat(hit.top) - parseFloat(hit.bottom),
+          touchAction: getComputedStyle(toggleEl).touchAction,
+        },
+        gyro: {
+          trayHidden: tray.hidden,
+          label: document.getElementById("gyro").textContent,
+          pressed: document.getElementById("gyro").getAttribute("aria-pressed"),
+          active: shell.classList.contains("gyro-on"),
+          hint: document.getElementById("steer-hint").textContent,
+          steer: document.getElementById("steer-value").textContent,
+          pointerEvents: getComputedStyle(document.getElementById("steer-pad")).pointerEvents,
+          trayInside:
+            trayRect.left >= wrapRect.left - 0.5 &&
+            trayRect.right <= wrapRect.right + 0.5 &&
+            trayRect.top >= wrapRect.top - 0.5 &&
+            trayRect.bottom <= wrapRect.bottom + 0.5,
+          trayHeight: trayRect.height,
+          zeroHeight: zeroRect.height,
+          zeroWidth: zeroRect.width,
+          sensWidth: sensRect.width,
+        },
+      };
+    });
+
+  // Physical viewport point for a logical (fx, fy) position on the steer pad,
+  // accounting for the 90deg clockwise rotation used by forced layouts.
+  const steerPadPoint = async (fx, fy) => {
+    const pad = await phonePage.evaluate(() => {
+      const r = document.getElementById("steer-pad").getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        rotated:
+          document.body.classList.contains("force-landscape") ||
+          document.body.classList.contains("force-portrait"),
+      };
+    });
+    return pad.rotated
+      ? { x: pad.left + (1 - fy) * pad.width, y: pad.top + fx * pad.height }
+      : { x: pad.left + fx * pad.width, y: pad.top + fy * pad.height };
+  };
+
+  // Waits until the controller has settled into an expected layout mode.
+  const waitForPhoneLayout = (expected) =>
+    phonePage.waitForFunction(
+      (want) => {
+        const body = document.body;
+        const shell = document.querySelector(".shell");
+        return (
+          body.classList.contains("force-landscape") === (want === "force-landscape") &&
+          body.classList.contains("force-portrait") === (want === "force-portrait") &&
+          shell.classList.contains("landscape") ===
+            (want === "force-landscape" || want === "natural-landscape")
+        );
+      },
+      expected,
+      { timeout: 5000 }
+    );
+
   await phonePage.goto(pairing.url, { waitUntil: "load" });
   await phonePage.waitForFunction(
     () => document.getElementById("link-label")?.textContent === "LINKED",
@@ -648,59 +823,169 @@ try {
     path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-phone.png",
   });
 
-  // The controller is portrait-first: everything fits a 390x844 phone without
-  // scrolling, with a full-width tall steer pad, side-by-side pedals and a
-  // two-row command bar (START + handbrake, then PAUSE / CAMERA / GYRO).
-  const portrait = await phonePage.evaluate(() => {
-    const rect = (el) => {
-      const r = el.getBoundingClientRect();
-      return {
-        left: r.left,
-        top: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
-      };
-    };
-    const byId = (id) => rect(document.getElementById(id));
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const parts = {
-      header: rect(document.querySelector(".shell > header")),
-      telemetryRow: rect(document.querySelector(".telemetry")),
-      steerWrap: rect(document.getElementById("steer-pad").parentElement),
-      wheel: byId("wheel"),
-      throttle: byId("throttle"),
-      brake: byId("brake"),
-      start: byId("start"),
-      handbrake: byId("handbrake"),
-      pause: byId("pause"),
-      camera: byId("camera"),
-      gyro: byId("gyro"),
-    };
-    const fits = Object.values(parts).every(
-      (r) =>
-        r.left >= -0.5 &&
-        r.top >= -0.5 &&
-        r.right <= vw + 0.5 &&
-        r.bottom <= vh + 0.5 &&
-        r.width > 0 &&
-        r.height > 0
-    );
-    return {
-      vw,
-      vh,
-      scrollWidth: document.documentElement.scrollWidth,
-      scrollHeight: document.documentElement.scrollHeight,
-      fits,
-      parts,
-      telemetryCells: Array.from(document.querySelectorAll(".telemetry > div")).map(rect),
-    };
-  });
+  const sameRow = (a, b) => Math.abs(a.top - b.top) <= 2;
+
+  // Horizontal is the default presentation even in a 390x844 portrait
+  // viewport: the shell is rotated 90deg clockwise so its logical frame is
+  // 844x390, with the same left-steer / right-controls layout as natural
+  // landscape and no page overflow.
+  const initial = await readPhoneLayout();
+  const ip = initial.parts;
+  check(
+    "portrait phone viewport defaults to forced horizontal presentation",
+    initial.physicalWidth === 390 &&
+      initial.physicalHeight === 844 &&
+      initial.forced &&
+      initial.forceLandscape &&
+      !initial.forcePortrait &&
+      initial.shellLandscape &&
+      initial.dataLayout === "landscape" &&
+      initial.storedLayout === null &&
+      initial.vw === 844 &&
+      initial.vh === 390 &&
+      initial.shellTransform !== "none" &&
+      initial.shellFillsPhysical &&
+      initial.scrollWidth <= initial.physicalWidth &&
+      initial.scrollHeight <= initial.physicalHeight &&
+      initial.bannerHidden,
+    JSON.stringify({
+      vw: initial.vw,
+      vh: initial.vh,
+      shell: [initial.forceLandscape, initial.forcePortrait, initial.shellLandscape],
+      transform: initial.shellTransform,
+      frame: initial.shellRaw,
+      scroll: [initial.scrollWidth, initial.scrollHeight],
+    })
+  );
+  check(
+    "forced horizontal layout fits every control inside the 844x390 logical frame",
+    initial.fits &&
+      ip.header.top >= 5.5 &&
+      ip.header.right <= initial.vw - 11.5 &&
+      ip.steerWrap.left >= 11.5 &&
+      ip.steerWrap.bottom <= initial.vh - 5.5 &&
+      ip.brand.right <= ip.topRight.left + 0.5 &&
+      ip.topRight.right <= ip.header.right + 0.5 &&
+      ip.toggle.right <= ip.roomChip.left + 0.5 &&
+      ip.roomChip.right <= ip.link.left + 0.5 &&
+      !initial.timeClipped &&
+      initial.clippedCommands.length === 0,
+    JSON.stringify({
+      fits: initial.fits,
+      clipped: initial.clippedCommands,
+      timeClipped: initial.timeClipped,
+      header: ip.header,
+      toggle: ip.toggle,
+      roomChip: ip.roomChip,
+    })
+  );
+  const icells = initial.telemetryCells;
+  check(
+    "forced horizontal layout keeps steering left and telemetry, pedals, commands on the right",
+    ip.steerWrap.left <= 13 &&
+      ip.steerWrap.right <= ip.throttle.left - 4 &&
+      ip.steerWrap.height >= initial.vh - 60 &&
+      ip.steerWrap.width > ip.steerWrap.height * 1.1 &&
+      ip.wheel.width >= 190 &&
+      ip.wheel.left >= ip.steerWrap.left &&
+      ip.wheel.right <= ip.steerWrap.right &&
+      ip.wheel.top >= ip.steerWrap.top &&
+      ip.wheel.bottom <= ip.steerWrap.bottom &&
+      icells.length === 4 &&
+      icells.every(
+        (cell) => Math.abs(cell.top - icells[0].top) <= 2 && cell.width > 60 && cell.height > 20
+      ) &&
+      Math.abs(ip.telemetry.left - ip.steerWrap.right) <= 9 &&
+      Math.abs(ip.throttle.left - ip.telemetry.left) <= 2 &&
+      Math.abs(ip.brake.right - ip.telemetry.right) <= 2 &&
+      Math.abs(ip.throttle.top - ip.brake.top) <= 2 &&
+      Math.abs(ip.throttle.width - ip.brake.width) <= 2 &&
+      ip.throttle.right <= ip.brake.left - 4 &&
+      ip.throttle.top >= icells[0].bottom &&
+      ip.throttle.height > 160 &&
+      ip.throttle.width > 140 &&
+      sameRow(ip.start, ip.handbrake) &&
+      ip.handbrake.left >= ip.start.right - 1 &&
+      sameRow(ip.pause, ip.camera) &&
+      sameRow(ip.camera, ip.gyro) &&
+      ip.pause.left < ip.camera.left &&
+      ip.camera.left < ip.gyro.left &&
+      ip.start.top >= ip.throttle.bottom &&
+      ip.start.bottom <= ip.pause.top + 1 &&
+      ip.start.width > ip.handbrake.width * 1.8 &&
+      Math.abs(ip.pause.left - ip.telemetry.left) <= 2 &&
+      Math.abs(ip.gyro.right - ip.telemetry.right) <= 2 &&
+      [ip.start, ip.handbrake, ip.pause, ip.camera, ip.gyro].every(
+        (command) => command.height >= 38 && command.height <= 46
+      ),
+    JSON.stringify({ steer: ip.steerWrap, throttle: ip.throttle, wheel: ip.wheel })
+  );
+  await phonePage.focus("#layout-toggle");
+  const toggleFocusable = await phonePage.evaluate(
+    () => document.activeElement?.id === "layout-toggle"
+  );
+  check(
+    "header layout toggle is accessible in forced horizontal",
+    toggleFocusable &&
+      initial.toggle.label === "PORTRAIT" &&
+      initial.toggle.ariaLabel === "Switch to portrait layout" &&
+      initial.toggle.title === "Switch to portrait layout" &&
+      initial.toggle.target === "portrait" &&
+      initial.toggle.type === "button" &&
+      initial.toggle.labelDisplay !== "none" &&
+      initial.toggle.iconWidth > 0 &&
+      initial.toggle.touchAction === "manipulation" &&
+      initial.toggle.hitWidth >= 43.5 &&
+      initial.toggle.hitHeight >= 43.5,
+    JSON.stringify(initial.toggle)
+  );
+
+  // The header toggle opts out of horizontal presentation: the persisted
+  // portrait preference renders the natural portrait layout on a portrait
+  // viewport with the toggle reduced to its rotate icon.
+  await phonePage.click("#layout-toggle");
+  await waitForPhoneLayout("portrait");
+  const toggled = await readPhoneLayout();
+  check(
+    "layout toggle switches a portrait viewport to natural portrait and persists it",
+    !toggled.forced &&
+      !toggled.forceLandscape &&
+      !toggled.forcePortrait &&
+      !toggled.shellLandscape &&
+      toggled.dataLayout === "portrait" &&
+      toggled.storedLayout === "portrait" &&
+      toggled.shellTransform === "none" &&
+      toggled.shellFillsPhysical &&
+      toggled.toggle.label === "LANDSCAPE" &&
+      toggled.toggle.ariaLabel === "Switch to landscape layout" &&
+      toggled.toggle.title === "Switch to landscape layout" &&
+      toggled.toggle.target === "landscape" &&
+      toggled.toggle.labelDisplay === "none" &&
+      toggled.toggle.iconWidth > 0 &&
+      toggled.toggle.hitWidth >= 43.5 &&
+      toggled.toggle.hitHeight >= 43.5 &&
+      toggled.vw === 390 &&
+      toggled.vh === 844 &&
+      toggled.fits &&
+      toggled.scrollWidth <= toggled.vw &&
+      toggled.scrollHeight <= toggled.vh &&
+      !toggled.timeClipped &&
+      toggled.clippedCommands.length === 0,
+    JSON.stringify({
+      toggle: toggled.toggle,
+      vw: toggled.vw,
+      vh: toggled.vh,
+      fits: toggled.fits,
+      stored: toggled.storedLayout,
+    })
+  );
+
+  // Portrait fallback stays fully supported: everything fits a 390x844 phone
+  // without scrolling, with a full-width tall steer pad, side-by-side pedals
+  // and a two-row command bar (START + handbrake, then PAUSE / CAMERA / GYRO).
+  const portrait = toggled;
   const pp = portrait.parts;
   const cells = portrait.telemetryCells;
-  const sameRow = (a, b) => Math.abs(a.top - b.top) <= 2;
   check(
     "portrait phone layout fits one screen without scrolling",
     portrait.vw === 390 &&
@@ -746,63 +1031,139 @@ try {
       )
   );
 
-  // Landscape is a first-class layout: steering fills the left column while
+  // The saved portrait preference survives a reload and keeps working there.
+  await phonePage.reload({ waitUntil: "load" });
+  await phonePage.waitForFunction(
+    () => document.getElementById("link-label")?.textContent === "LINKED",
+    null,
+    { timeout: 10000 }
+  );
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 2 && state.room === room;
+    },
+    pairing.room,
+    { timeout: 12000, polling: 100 }
+  );
+  const persisted = await readPhoneLayout();
+  check(
+    "portrait layout preference survives a reload",
+    !persisted.forced &&
+      !persisted.forceLandscape &&
+      !persisted.forcePortrait &&
+      !persisted.shellLandscape &&
+      persisted.dataLayout === "portrait" &&
+      persisted.storedLayout === "portrait" &&
+      persisted.toggle.label === "LANDSCAPE" &&
+      persisted.toggle.ariaLabel === "Switch to landscape layout" &&
+      persisted.vw === 390 &&
+      persisted.vh === 844 &&
+      persisted.fits &&
+      persisted.scrollWidth <= persisted.vw &&
+      persisted.scrollHeight <= persisted.vh &&
+      !persisted.timeClipped &&
+      persisted.clippedCommands.length === 0 &&
+      persisted.gyro.trayHidden,
+    JSON.stringify({
+      forced: [persisted.forceLandscape, persisted.forcePortrait],
+      shell: persisted.shellLandscape,
+      stored: persisted.storedLayout,
+      fits: persisted.fits,
+    })
+  );
+
+  const portraitPad = await phonePage.locator("#steer-pad").boundingBox();
+  await phonePage.mouse.move(
+    portraitPad.x + portraitPad.width * 0.8,
+    portraitPad.y + portraitPad.height * 0.5
+  );
+  await phonePage.mouse.down();
+  await page.waitForFunction(() => window.__tarmac.controls.remote.steer > 0.5, null, {
+    timeout: 12000,
+    polling: 100,
+  });
+  const portraitSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
+  await phonePage.mouse.up();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || Math.abs(remote.steer) < 0.05;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  check(
+    "portrait drag steering reaches the game and returns on release",
+    portraitSteer > 0.5,
+    `steer=${portraitSteer}`
+  );
+
+  await phonePage.click("#layout-toggle");
+  await waitForPhoneLayout("force-landscape");
+  const backToHorizontal = await readPhoneLayout();
+  check(
+    "layout toggle restores forced horizontal and stores the landscape preference",
+    backToHorizontal.forced &&
+      backToHorizontal.forceLandscape &&
+      backToHorizontal.shellLandscape &&
+      backToHorizontal.dataLayout === "landscape" &&
+      backToHorizontal.storedLayout === "landscape" &&
+      backToHorizontal.shellTransform !== "none" &&
+      backToHorizontal.shellFillsPhysical &&
+      backToHorizontal.toggle.label === "PORTRAIT" &&
+      backToHorizontal.toggle.ariaLabel === "Switch to portrait layout" &&
+      backToHorizontal.vw === 844 &&
+      backToHorizontal.vh === 390 &&
+      backToHorizontal.fits &&
+      !backToHorizontal.timeClipped &&
+      backToHorizontal.clippedCommands.length === 0,
+    JSON.stringify({
+      stored: backToHorizontal.storedLayout,
+      toggle: backToHorizontal.toggle.label,
+      fits: backToHorizontal.fits,
+    })
+  );
+
+  // Landscape is a first-class layout and, on an already-landscape viewport,
+  // stays natural and unrotated: steering fills the left column while
   // telemetry, pedals and the two-row command bar stack on the right, with no
   // gameplay rendered on the phone.
   await phonePage.setViewportSize({ width: 844, height: 390 });
-  const landscape = await phonePage.evaluate(() => {
-    const rect = (el) => {
-      const r = el.getBoundingClientRect();
-      return {
-        left: r.left,
-        top: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
-      };
-    };
-    const byId = (id) => rect(document.getElementById(id));
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const parts = {
-      header: rect(document.querySelector(".shell > header")),
-      telemetry: rect(document.querySelector(".telemetry")),
-      steerWrap: rect(document.getElementById("steer-pad").parentElement),
-      wheel: byId("wheel"),
-      throttle: byId("throttle"),
-      brake: byId("brake"),
-      start: byId("start"),
-      handbrake: byId("handbrake"),
-      pause: byId("pause"),
-      camera: byId("camera"),
-      gyro: byId("gyro"),
-    };
-    const fits = Object.values(parts).every(
-      (r) =>
-        r.left >= -0.5 &&
-        r.top >= -0.5 &&
-        r.right <= vw + 0.5 &&
-        r.bottom <= vh + 0.5 &&
-        r.width > 0 &&
-        r.height > 0
-    );
-    const timeEl = document.getElementById("time");
-    return {
-      vw,
-      vh,
-      scrollWidth: document.documentElement.scrollWidth,
-      scrollHeight: document.documentElement.scrollHeight,
-      fits,
-      parts,
-      telemetryCells: Array.from(document.querySelectorAll(".telemetry > div")).map(rect),
-      timeClipped: timeEl.scrollWidth > timeEl.clientWidth + 1,
-      clippedCommands: Array.from(document.querySelectorAll(".bottom-bar .command"))
-        .filter((el) => el.scrollWidth > el.clientWidth + 1)
-        .map((el) => el.id),
-      bannerHidden: document.getElementById("game-banner").hidden,
-    };
-  });
+  await waitForPhoneLayout("natural-landscape");
+  const landscape = await readPhoneLayout();
+  check(
+    "natural landscape renders unrotated horizontal with the toggle available",
+    !landscape.forced &&
+      !landscape.forceLandscape &&
+      !landscape.forcePortrait &&
+      landscape.shellLandscape &&
+      landscape.dataLayout === "landscape" &&
+      landscape.storedLayout === "landscape" &&
+      landscape.shellTransform === "none" &&
+      landscape.shellFillsPhysical &&
+      landscape.vw === 844 &&
+      landscape.vh === 390 &&
+      landscape.toggle.label === "PORTRAIT" &&
+      landscape.toggle.ariaLabel === "Switch to portrait layout" &&
+      landscape.toggle.title === "Switch to portrait layout" &&
+      landscape.toggle.target === "portrait" &&
+      landscape.toggle.type === "button" &&
+      landscape.toggle.labelDisplay !== "none" &&
+      landscape.toggle.iconWidth > 0 &&
+      landscape.toggle.touchAction === "manipulation" &&
+      landscape.toggle.width > landscape.toggle.height &&
+      landscape.toggle.hitWidth >= 43.5 &&
+      landscape.toggle.hitHeight >= 43.5 &&
+      landscape.parts.brand.right <= landscape.parts.topRight.left + 0.5 &&
+      landscape.parts.topRight.right <= landscape.parts.header.right + 0.5,
+    JSON.stringify({
+      forced: landscape.forced,
+      shell: landscape.shellLandscape,
+      transform: landscape.shellTransform,
+      toggle: landscape.toggle,
+    })
+  );
   const lp = landscape.parts;
   const lcells = landscape.telemetryCells;
   check(
@@ -1107,18 +1468,193 @@ try {
     { timeout: 12000, polling: 100 }
   );
 
-  await phonePage.setViewportSize({ width: 390, height: 844 });
-  const portraitPad = await phonePage.locator("#steer-pad").boundingBox();
-  await phonePage.mouse.move(
-    portraitPad.x + portraitPad.width * 0.8,
-    portraitPad.y + portraitPad.height * 0.5
+  // The header toggle stays usable while the phone is naturally horizontal:
+  // choosing portrait rotates into a fitted portrait frame and choosing
+  // landscape returns to the unrotated landscape layout.
+  await phonePage.click("#layout-toggle");
+  await waitForPhoneLayout("force-portrait");
+  const forcedPortrait = await readPhoneLayout();
+  check(
+    "layout toggle in natural landscape forces a fitted portrait frame",
+    forcedPortrait.forcePortrait &&
+      !forcedPortrait.forceLandscape &&
+      !forcedPortrait.shellLandscape &&
+      forcedPortrait.dataLayout === "portrait" &&
+      forcedPortrait.shellTransform !== "none" &&
+      forcedPortrait.shellFillsPhysical &&
+      forcedPortrait.vw === 390 &&
+      forcedPortrait.vh === 844 &&
+      forcedPortrait.fits &&
+      forcedPortrait.scrollWidth <= forcedPortrait.physicalWidth &&
+      forcedPortrait.scrollHeight <= forcedPortrait.physicalHeight &&
+      !forcedPortrait.timeClipped &&
+      forcedPortrait.clippedCommands.length === 0 &&
+      forcedPortrait.toggle.label === "LANDSCAPE" &&
+      forcedPortrait.toggle.ariaLabel === "Switch to landscape layout" &&
+      forcedPortrait.toggle.labelDisplay === "none" &&
+      forcedPortrait.toggle.iconWidth > 0 &&
+      forcedPortrait.toggle.hitWidth >= 43.5 &&
+      forcedPortrait.toggle.hitHeight >= 43.5 &&
+      forcedPortrait.storedLayout === "portrait",
+    JSON.stringify({
+      vw: forcedPortrait.vw,
+      vh: forcedPortrait.vh,
+      fits: forcedPortrait.fits,
+      frame: forcedPortrait.shellRaw,
+    })
   );
-  await phonePage.mouse.down();
-  await page.waitForFunction(() => window.__tarmac.controls.remote.steer > 0.5, null, {
+  await phonePage.click("#layout-toggle");
+  await waitForPhoneLayout("natural-landscape");
+  const restoredNatural = await readPhoneLayout();
+  check(
+    "layout toggle returns natural landscape to the unrotated horizontal frame",
+    !restoredNatural.forced &&
+      restoredNatural.shellLandscape &&
+      restoredNatural.shellTransform === "none" &&
+      restoredNatural.vw === 844 &&
+      restoredNatural.vh === 390 &&
+      restoredNatural.fits &&
+      restoredNatural.storedLayout === "landscape" &&
+      restoredNatural.toggle.label === "PORTRAIT" &&
+      restoredNatural.toggle.ariaLabel === "Switch to portrait layout" &&
+      restoredNatural.toggle.labelDisplay !== "none"
+  );
+
+  // Larger phones in natural landscape keep every control inside the frame.
+  await phonePage.setViewportSize({ width: 915, height: 412 });
+  await waitForPhoneLayout("natural-landscape");
+  const largeLandscape = await readPhoneLayout();
+  check(
+    "natural landscape fits larger phone viewports like 915x412",
+    largeLandscape.vw === 915 &&
+      largeLandscape.vh === 412 &&
+      !largeLandscape.forced &&
+      !largeLandscape.forceLandscape &&
+      !largeLandscape.forcePortrait &&
+      largeLandscape.shellLandscape &&
+      largeLandscape.shellTransform === "none" &&
+      largeLandscape.fits &&
+      largeLandscape.scrollWidth <= largeLandscape.vw &&
+      largeLandscape.scrollHeight <= largeLandscape.vh &&
+      !largeLandscape.timeClipped &&
+      largeLandscape.clippedCommands.length === 0 &&
+      largeLandscape.parts.brand.right <= largeLandscape.parts.topRight.left + 0.5 &&
+      largeLandscape.parts.topRight.right <= largeLandscape.parts.header.right + 0.5 &&
+      largeLandscape.toggle.hitWidth >= 43.5 &&
+      largeLandscape.toggle.hitHeight >= 43.5,
+    JSON.stringify({
+      fits: largeLandscape.fits,
+      clipped: largeLandscape.clippedCommands,
+      timeClipped: largeLandscape.timeClipped,
+    })
+  );
+
+  // Back in a portrait viewport the default is forced horizontal again. Gyro
+  // steering must keep working on the rotated frame, with its tray inside the
+  // logical steering panel.
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  await waitForPhoneLayout("force-landscape");
+  await phonePage.click("#gyro");
+  await phonePage.waitForFunction(() => !document.getElementById("gyro-tray").hidden, null, {
     timeout: 5000,
-    polling: 100,
   });
-  const portraitSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
+  const forcedGyroUi = await readPhoneLayout();
+  check(
+    "gyro tray fits the forced horizontal frame",
+    forcedGyroUi.forced &&
+      forcedGyroUi.forceLandscape &&
+      forcedGyroUi.shellLandscape &&
+      forcedGyroUi.fits &&
+      !forcedGyroUi.timeClipped &&
+      forcedGyroUi.clippedCommands.length === 0 &&
+      forcedGyroUi.gyro.active &&
+      !forcedGyroUi.gyro.trayHidden &&
+      forcedGyroUi.gyro.label === "GYRO ON" &&
+      forcedGyroUi.gyro.pressed === "true" &&
+      forcedGyroUi.gyro.hint.includes("ROTATE PHONE") &&
+      forcedGyroUi.gyro.pointerEvents === "none" &&
+      forcedGyroUi.gyro.trayInside &&
+      forcedGyroUi.gyro.trayHeight >= 40 &&
+      forcedGyroUi.gyro.zeroHeight >= 36 &&
+      forcedGyroUi.gyro.zeroWidth >= 44 &&
+      forcedGyroUi.gyro.sensWidth > 60,
+    JSON.stringify(forcedGyroUi.gyro)
+  );
+  await gyroAngle(0);
+  const forcedNeutral = await gyroFire(90, 0);
+  const forcedRightGyro = await gyroFire(90, 12);
+  const forcedLeftGyro = await gyroFire(90, -12);
+  check(
+    "gyro roll steers left and right in forced landscape",
+    forcedNeutral === "0.00" &&
+      Math.abs(parseFloat(forcedRightGyro) - 0.375) < 0.01 &&
+      Math.abs(parseFloat(forcedLeftGyro) + 0.375) < 0.01,
+    JSON.stringify({ forcedNeutral, forcedRightGyro, forcedLeftGyro })
+  );
+  await phonePage.click("#gyro-zero");
+  const forcedZeroPose = await gyroValue();
+  const forcedZeroSame = await gyroFire(90, -12);
+  const forcedZeroRight = await gyroFire(90, 0);
+  check(
+    "ZERO recentres gyro steering in forced landscape",
+    Math.abs(forcedZeroPose) < 0.001 &&
+      forcedZeroSame === "0.00" &&
+      Math.abs(parseFloat(forcedZeroRight) - 0.375) < 0.01,
+    JSON.stringify({ forcedZeroPose, forcedZeroSame, forcedZeroRight })
+  );
+  await phonePage.click("#gyro");
+  await phonePage.waitForFunction(() => document.getElementById("gyro-tray").hidden, null, {
+    timeout: 3000,
+  });
+  const forcedGyroOff = await readPhoneLayout();
+  check(
+    "gyro off restores drag steering in forced landscape",
+    forcedGyroOff.gyro.label === "GYRO" &&
+      forcedGyroOff.gyro.pressed === "false" &&
+      !forcedGyroOff.gyro.active &&
+      forcedGyroOff.gyro.trayHidden &&
+      forcedGyroOff.gyro.hint === "DRAG TO STEER" &&
+      forcedGyroOff.gyro.steer === "0.00" &&
+      forcedGyroOff.gyro.pointerEvents === "auto" &&
+      forcedGyroOff.forced &&
+      forcedGyroOff.fits,
+    JSON.stringify(forcedGyroOff.gyro)
+  );
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return !remote.active || Math.abs(remote.steer) < 0.05;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+
+  // Dragging in forced landscape moves along the physical vertical axis (the
+  // rotated pad's logical horizontal axis); steering must follow that axis and
+  // span left to right while the pointer stays down.
+  const forcedLeftPoint = await steerPadPoint(0.22, 0.4);
+  const forcedRightPoint = await steerPadPoint(0.8, 0.6);
+  await phonePage.mouse.move(forcedLeftPoint.x, forcedLeftPoint.y);
+  await phonePage.mouse.down();
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return remote.active && remote.steer < -0.4;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  const forcedLeftSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
+  await phonePage.mouse.move(forcedRightPoint.x, forcedRightPoint.y, { steps: 8 });
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return remote.active && remote.steer > 0.5;
+    },
+    null,
+    { timeout: 12000, polling: 100 }
+  );
+  const forcedRightSteer = await page.evaluate(() => window.__tarmac.controls.remote.steer);
   await phonePage.mouse.up();
   await page.waitForFunction(
     () => {
@@ -1129,9 +1665,9 @@ try {
     { timeout: 12000, polling: 100 }
   );
   check(
-    "portrait drag steering reaches the game and returns on release",
-    portraitSteer > 0.5,
-    `steer=${portraitSteer}`
+    "forced horizontal drag maps logical left and right and returns on release",
+    forcedLeftSteer < -0.4 && forcedRightSteer > 0.5,
+    `left=${forcedLeftSteer} right=${forcedRightSteer}`
   );
 
   const throttleBox = await phonePage.locator("#throttle").boundingBox();
@@ -1157,15 +1693,48 @@ try {
   );
 
   // The room chip opens the pairing gate with the current code filled in.
-  // Cancel leaves the live connection alone and an invalid code keeps the
-  // gate open without touching the room.
+  // On a portrait phone the gate stays upright in the physical viewport (no
+  // forced rotation behind or around it) and closing it restores the forced
+  // horizontal controller. Cancel leaves the live connection alone and an
+  // invalid code keeps the gate open without touching the room.
+  const gateState = () =>
+    phonePage.evaluate(() => {
+      const gate = document.getElementById("room-gate");
+      const card = gate.querySelector(".room-card");
+      const input = document.getElementById("room-input");
+      const join = document.getElementById("room-join");
+      const box = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      };
+      const inside = (r, outer) =>
+        r.left >= outer.left - 0.5 &&
+        r.top >= outer.top - 0.5 &&
+        r.right <= outer.right + 0.5 &&
+        r.bottom <= outer.bottom + 0.5;
+      const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+      const gateRect = box(gate);
+      const cardRect = box(card);
+      return {
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        gateHidden: gate.hidden,
+        cancelHidden: document.getElementById("room-cancel").hidden,
+        inputValue: input.value,
+        chip: document.getElementById("room-code").textContent,
+        forcedLandscape: document.body.classList.contains("force-landscape"),
+        forcedPortrait: document.body.classList.contains("force-portrait"),
+        shellLandscape: document.querySelector(".shell").classList.contains("landscape"),
+        gateTransform: getComputedStyle(gate).transform,
+        cardTransform: getComputedStyle(card).transform,
+        shellTransform: getComputedStyle(document.querySelector(".shell")).transform,
+        gateCoversViewport: inside(viewport, gateRect) && inside(gateRect, viewport),
+        cardInsideGate: inside(cardRect, gateRect),
+        controlsInsideCard: inside(box(input), cardRect) && inside(box(join), cardRect),
+      };
+    });
   await phonePage.click("#room-chip");
-  const gateOpen = await phonePage.evaluate(() => ({
-    gateHidden: document.getElementById("room-gate").hidden,
-    cancelHidden: document.getElementById("room-cancel").hidden,
-    inputValue: document.getElementById("room-input").value,
-    chip: document.getElementById("room-code").textContent,
-  }));
+  const gateOpenLayout = await gateState();
   await phonePage.fill("#room-input", "ZZ");
   await phonePage.click("#room-join");
   const gateInvalid = await phonePage.evaluate(() => ({
@@ -1174,32 +1743,79 @@ try {
     chip: document.getElementById("room-code").textContent,
     search: window.location.search,
     linkLabel: document.getElementById("link-label").textContent,
+    forcedLandscape: document.body.classList.contains("force-landscape"),
+    shellLandscape: document.querySelector(".shell").classList.contains("landscape"),
   }));
   await phonePage.click("#room-cancel");
+  await waitForPhoneLayout("force-landscape");
   const gateCancelled = await phonePage.evaluate(() => ({
     gateHidden: document.getElementById("room-gate").hidden,
     error: document.getElementById("room-error").textContent,
     chip: document.getElementById("room-code").textContent,
     linkLabel: document.getElementById("link-label").textContent,
+    forcedLandscape: document.body.classList.contains("force-landscape"),
+    forcedPortrait: document.body.classList.contains("force-portrait"),
+    shellLandscape: document.querySelector(".shell").classList.contains("landscape"),
+    storedLayout: localStorage.getItem("tarmac.phone.layout"),
   }));
+  const gateClosedLayout = await readPhoneLayout();
   const gameDuringGate = await page.evaluate(() => window.__tarmac.remoteState);
   check(
+    "room gate opens upright without forced rotation on a portrait phone",
+    !gateOpenLayout.gateHidden &&
+      !gateOpenLayout.cancelHidden &&
+      gateOpenLayout.vw === 390 &&
+      gateOpenLayout.vh === 844 &&
+      !gateOpenLayout.forcedLandscape &&
+      !gateOpenLayout.forcedPortrait &&
+      !gateOpenLayout.shellLandscape &&
+      gateOpenLayout.gateTransform === "none" &&
+      gateOpenLayout.cardTransform === "none" &&
+      gateOpenLayout.shellTransform === "none" &&
+      gateOpenLayout.gateCoversViewport &&
+      gateOpenLayout.cardInsideGate &&
+      gateOpenLayout.controlsInsideCard,
+    JSON.stringify(gateOpenLayout)
+  );
+  check(
     "room chip opens a gate that validates and cancels safely",
-    !gateOpen.gateHidden &&
-      !gateOpen.cancelHidden &&
-      gateOpen.inputValue === pairing.room &&
-      gateOpen.chip === pairing.room &&
+    !gateOpenLayout.gateHidden &&
+      !gateOpenLayout.cancelHidden &&
+      gateOpenLayout.inputValue === pairing.room &&
+      gateOpenLayout.chip === pairing.room &&
       gateInvalid.error.length > 0 &&
       !gateInvalid.gateHidden &&
       gateInvalid.chip === pairing.room &&
       gateInvalid.search === `?room=${pairing.room}` &&
       gateInvalid.linkLabel === "LINKED" &&
+      !gateInvalid.forcedLandscape &&
+      !gateInvalid.shellLandscape &&
       gateCancelled.gateHidden &&
       gateCancelled.error === "" &&
       gateCancelled.chip === pairing.room &&
       gateCancelled.linkLabel === "LINKED" &&
       gameDuringGate.room === pairing.room &&
       gameDuringGate.status === "connected"
+  );
+  check(
+    "closing the room gate restores forced horizontal presentation",
+    gateCancelled.forcedLandscape &&
+      !gateCancelled.forcedPortrait &&
+      gateCancelled.shellLandscape &&
+      gateCancelled.storedLayout === "landscape" &&
+      gateClosedLayout.forced &&
+      gateClosedLayout.forceLandscape &&
+      gateClosedLayout.shellLandscape &&
+      gateClosedLayout.vw === 844 &&
+      gateClosedLayout.vh === 390 &&
+      gateClosedLayout.fits &&
+      !gateClosedLayout.timeClipped &&
+      gateClosedLayout.clippedCommands.length === 0,
+    JSON.stringify({
+      forced: [gateCancelled.forcedLandscape, gateCancelled.forcedPortrait],
+      shell: gateCancelled.shellLandscape,
+      fits: gateClosedLayout.fits,
+    })
   );
 
   // Switching rooms while holding the throttle must release every control
@@ -1502,6 +2118,102 @@ try {
   check(
     "touch throttle drives the game again after the link returns",
     rejoinInput.remote.active && rejoinInput.remote.throttle > 0.5
+  );
+
+  // Opening the controller without a room code shows the pairing gate upright
+  // in the physical portrait viewport even though horizontal is the saved
+  // default; joining from it switches straight to forced horizontal.
+  const bareUrl = new URL("/controller", pairing.url).href;
+  await phonePage.goto(bareUrl, { waitUntil: "load" });
+  await phonePage.waitForFunction(() => !document.getElementById("room-gate").hidden, null, {
+    timeout: 5000,
+  });
+  const initialGate = await phonePage.evaluate(() => {
+    const gate = document.getElementById("room-gate");
+    const card = gate.querySelector(".room-card");
+    const input = document.getElementById("room-input");
+    const join = document.getElementById("room-join");
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const inside = (r, outer) =>
+      r.left >= outer.left - 0.5 &&
+      r.top >= outer.top - 0.5 &&
+      r.right <= outer.right + 0.5 &&
+      r.bottom <= outer.bottom + 0.5;
+    const gateRect = box(gate);
+    const cardRect = box(card);
+    return {
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      gateHidden: gate.hidden,
+      forcedLandscape: document.body.classList.contains("force-landscape"),
+      forcedPortrait: document.body.classList.contains("force-portrait"),
+      shellLandscape: document.querySelector(".shell").classList.contains("landscape"),
+      storedLayout: localStorage.getItem("tarmac.phone.layout"),
+      gateTransform: getComputedStyle(gate).transform,
+      cardTransform: getComputedStyle(card).transform,
+      shellTransform: getComputedStyle(document.querySelector(".shell")).transform,
+      gateCoversViewport:
+        inside(gateRect, { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }) &&
+        gateRect.left <= 0.5 &&
+        gateRect.top <= 0.5,
+      cardInsideGate:
+        inside(cardRect, gateRect) &&
+        cardRect.right - cardRect.left >= 240 &&
+        cardRect.bottom - cardRect.top > 250,
+      controlsInsideCard: inside(box(input), cardRect) && inside(box(join), cardRect),
+    };
+  });
+  check(
+    "room gate without a code stays upright and unrotated on a portrait phone",
+    initialGate.vw === 390 &&
+      initialGate.vh === 844 &&
+      !initialGate.gateHidden &&
+      !initialGate.forcedLandscape &&
+      !initialGate.forcedPortrait &&
+      !initialGate.shellLandscape &&
+      initialGate.storedLayout === "landscape" &&
+      initialGate.gateTransform === "none" &&
+      initialGate.cardTransform === "none" &&
+      initialGate.shellTransform === "none" &&
+      initialGate.gateCoversViewport &&
+      initialGate.cardInsideGate &&
+      initialGate.controlsInsideCard,
+    JSON.stringify(initialGate)
+  );
+  await phonePage.fill("#room-input", pairing.room);
+  await phonePage.click("#room-join");
+  await waitForPhoneLayout("force-landscape");
+  await phonePage.waitForFunction(
+    () => document.getElementById("link-label").textContent === "LINKED",
+    null,
+    { timeout: 10000 }
+  );
+  const joinedFromGate = await readPhoneLayout();
+  check(
+    "joining from the upright room gate switches straight to forced horizontal",
+    joinedFromGate.forced &&
+      joinedFromGate.forceLandscape &&
+      joinedFromGate.shellLandscape &&
+      joinedFromGate.dataLayout === "landscape" &&
+      joinedFromGate.storedLayout === "landscape" &&
+      joinedFromGate.vw === 844 &&
+      joinedFromGate.vh === 390 &&
+      joinedFromGate.fits &&
+      joinedFromGate.scrollWidth <= joinedFromGate.physicalWidth &&
+      joinedFromGate.scrollHeight <= joinedFromGate.physicalHeight &&
+      !joinedFromGate.timeClipped &&
+      joinedFromGate.clippedCommands.length === 0 &&
+      joinedFromGate.bannerHidden &&
+      joinedFromGate.toggle.label === "PORTRAIT" &&
+      joinedFromGate.toggle.ariaLabel === "Switch to portrait layout",
+    JSON.stringify({
+      forced: [joinedFromGate.forceLandscape, joinedFromGate.forcePortrait],
+      fits: joinedFromGate.fits,
+      toggle: joinedFromGate.toggle.label,
+    })
   );
 
   check("no errors on the phone page", phoneErrors.length === 0, phoneErrors.join(" | "));

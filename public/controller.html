@@ -25,6 +25,46 @@
         --panel: rgba(14, 16, 20, 0.92);
         --font: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
         --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+        /* Logical frame size. Follows the physical viewport normally and swaps
+           when the shell is rotated on a mismatched viewport, so sizing always
+           matches the presented orientation. */
+        --lw: 100vw;
+        --lh: 100vh;
+        /* Logical safe-area insets; remapped when the shell is rotated. */
+        --sat: env(safe-area-inset-top, 0px);
+        --sar: env(safe-area-inset-right, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --sal: env(safe-area-inset-left, 0px);
+      }
+
+      @supports (width: 100dvw) {
+        :root {
+          --lw: 100dvw;
+          --lh: 100dvh;
+        }
+      }
+
+      /* Forced layout: the logical frame differs from the physical viewport by
+         a quarter turn, so rotate the shell 90deg clockwise. Logical width
+         comes from the physical height and logical height from the physical
+         width. Logical top/right/bottom/left map to physical right/bottom/left/
+         top edges, which is how the safe-area insets are remapped here. */
+      body.force-landscape,
+      body.force-portrait {
+        --lw: 100vh;
+        --lh: 100vw;
+        --sat: env(safe-area-inset-right, 0px);
+        --sar: env(safe-area-inset-bottom, 0px);
+        --sab: env(safe-area-inset-left, 0px);
+        --sal: env(safe-area-inset-top, 0px);
+      }
+
+      @supports (width: 100dvw) {
+        body.force-landscape,
+        body.force-portrait {
+          --lw: 100dvh;
+          --lh: 100dvw;
+        }
       }
 
       * {
@@ -76,14 +116,29 @@
         height: 100%;
         height: 100dvh;
         padding:
-          max(10px, env(safe-area-inset-top))
-          max(12px, env(safe-area-inset-right))
-          max(12px, env(safe-area-inset-bottom))
-          max(12px, env(safe-area-inset-left));
+          max(10px, var(--sat))
+          max(12px, var(--sar))
+          max(12px, var(--sab))
+          max(12px, var(--sal));
         display: flex;
         flex-direction: column;
         gap: 10px;
         overflow: hidden;
+      }
+
+      /* Forced rotation is only applied while the room gate is closed, so the
+         pairing form always stays upright in the physical viewport. */
+      body.force-landscape .shell,
+      body.force-portrait .shell {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        width: 100vh;
+        width: 100dvh;
+        height: 100vw;
+        height: 100dvw;
+        transform: translate(-50%, -50%) rotate(90deg);
+        transform-origin: center;
       }
 
       header {
@@ -119,6 +174,61 @@
         align-items: center;
         gap: 8px;
         min-width: 10px;
+      }
+
+      .layout-toggle {
+        position: relative;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+        width: 40px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--muted);
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        white-space: nowrap;
+        touch-action: manipulation;
+      }
+
+      /* Keep a 44px touch target without making the compact header taller. */
+      .layout-toggle::before {
+        content: "";
+        position: absolute;
+        inset: -6px -3px;
+      }
+
+      .layout-toggle svg {
+        width: 13px;
+        height: 13px;
+        flex: none;
+        display: block;
+      }
+
+      .layout-toggle .layout-label {
+        display: none;
+      }
+
+      .layout-toggle:active {
+        border-color: rgba(255, 255, 255, 0.4);
+        background: rgba(255, 255, 255, 0.09);
+        color: var(--ink);
+      }
+
+      .room-chip:focus-visible,
+      .layout-toggle:focus-visible,
+      .command:focus-visible,
+      .pedal:focus-visible,
+      .gyro-zero:focus-visible,
+      .room-card button:focus-visible,
+      .room-card input:focus-visible {
+        outline: 2px solid var(--red);
+        outline-offset: 2px;
       }
 
       .room-chip {
@@ -231,7 +341,7 @@
         display: block;
         margin-top: 2px;
         font-family: var(--mono);
-        font-size: clamp(13px, 3.8vw, 21px);
+        font-size: clamp(13px, calc(var(--lw) * 0.038), 21px);
         line-height: 1;
         font-weight: 600;
         color: var(--ink);
@@ -250,7 +360,7 @@
       }
 
       .telemetry .time b {
-        font-size: clamp(10px, 3vw, 17px);
+        font-size: clamp(10px, calc(var(--lw) * 0.03), 17px);
         letter-spacing: -0.01em;
       }
 
@@ -331,7 +441,7 @@
 
       .wheel {
         position: relative;
-        width: min(50vw, 200px);
+        width: min(calc(var(--lw) * 0.5), 200px);
         aspect-ratio: 1;
         border-radius: 50%;
         border: 2px solid rgba(255, 255, 255, 0.1);
@@ -478,7 +588,7 @@
       }
 
       .shell.gyro-on .wheel {
-        width: min(42vw, 160px);
+        width: min(calc(var(--lw) * 0.42), 160px);
       }
 
       .shell.gyro-on .steer-hint,
@@ -687,168 +797,182 @@
       }
 
       /* ------------------------------------------------------------ landscape */
-      /* Landscape is a first-class controller layout: the steering pad fills
-         the left half like a wheel, while telemetry, pedals and commands stack
-         in a right-hand column. The phone never renders gameplay. */
+      /* Landscape is the controller's default layout and a first-class one: the
+         steering pad fills the left half like a wheel, while telemetry, pedals
+         and commands stack in a right-hand column. The phone never renders
+         gameplay. `.shell.landscape` is shared by natural landscape viewports
+         and by the forced-landscape rotation used on portrait viewports. */
 
-      @media (orientation: landscape) {
-        .shell {
-          display: grid;
-          grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-          grid-template-rows: auto auto minmax(0, 1fr) auto;
-          grid-template-areas:
-            "header header"
-            "steer telemetry"
-            "steer pedals"
-            "steer commands";
-          gap: 8px;
-          padding:
-            max(6px, env(safe-area-inset-top))
-            max(12px, env(safe-area-inset-right))
-            max(6px, env(safe-area-inset-bottom))
-            max(12px, env(safe-area-inset-left));
-        }
-
-        header {
-          grid-area: header;
-          min-height: 26px;
-        }
-
-        .brand {
-          font-size: 10px;
-        }
-
-        .room-chip {
-          height: 26px;
-          padding: 2px 8px;
-        }
-
-        /* Only take a grid row for the offline notice while it is shown. */
-        .shell:has(> .game-banner:not([hidden])) {
-          grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-          grid-template-areas:
-            "header header"
-            "banner banner"
-            "steer telemetry"
-            "steer pedals"
-            "steer commands";
-        }
-
-        .game-banner {
-          grid-area: banner;
-          padding: 5px 10px;
-          font-size: 8px;
-        }
-
-        .controls {
-          display: contents;
-        }
-
-        .steer-wrap {
-          grid-area: steer;
-        }
-
-        .telemetry {
-          grid-area: telemetry;
-        }
-
-        .telemetry div {
-          padding: 4px 6px;
-        }
-
-        .telemetry span {
-          font-size: 6px;
-        }
-
-        .telemetry b {
-          margin-top: 1px;
-          font-size: clamp(12px, 3.6vh, 17px);
-          letter-spacing: 0;
-        }
-
-        .telemetry .time b {
-          font-size: clamp(10px, 3.1vh, 15px);
-          letter-spacing: -0.03em;
-        }
-
-        .pedals {
-          grid-area: pedals;
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-          grid-template-rows: minmax(0, 1fr);
-          gap: 8px;
-        }
-
-        .bottom-bar {
-          grid-area: commands;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 6px;
-        }
-
-        .command {
-          height: 42px;
-          padding: 0 6px;
-          font-size: 9px;
-          letter-spacing: 0.08em;
-        }
-
-        .command.start {
-          grid-column: span 2;
-          font-size: 11px;
-        }
-
-        .command.handbrake {
-          grid-column: span 1;
-        }
-
-        .wheel {
-          width: min(58vh, 220px);
-        }
-
-        .shell.gyro-on .wheel {
-          width: min(46vh, 190px);
-        }
-
-        .steer-label {
-          top: 8px;
-          left: 10px;
-        }
-
-        .steer-hint {
-          bottom: 8px;
-          left: 10px;
-          right: 10px;
-          font-size: 7px;
-        }
-
-        .steer-value {
-          right: 10px;
-          bottom: 8px;
-        }
-
-        .gyro-tray {
-          left: 8px;
-          right: 8px;
-          bottom: 8px;
-          padding: 5px 6px;
-        }
-
-        .shell.gyro-on .steer-hint,
-        .shell.gyro-on .steer-value {
-          bottom: 62px;
-        }
-
-        .pedal span {
-          left: 12px;
-          bottom: 10px;
-          font-size: 10px;
-        }
-
-        .pedal b {
-          right: 12px;
-          top: 10px;
-          font-size: 14px;
-        }
+      .shell.landscape {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        grid-template-areas:
+          "header header"
+          "steer telemetry"
+          "steer pedals"
+          "steer commands";
+        gap: 8px;
+        padding:
+          max(6px, var(--sat))
+          max(12px, var(--sar))
+          max(6px, var(--sab))
+          max(12px, var(--sal));
       }
+
+      .shell.landscape > header {
+        grid-area: header;
+        min-height: 26px;
+      }
+
+      .shell.landscape .brand {
+        font-size: 10px;
+      }
+
+      .shell.landscape .room-chip {
+        height: 26px;
+        padding: 2px 8px;
+      }
+
+      .shell.landscape .layout-toggle {
+        width: auto;
+        height: 32px;
+        padding: 0 9px;
+        gap: 5px;
+      }
+
+      .shell.landscape .layout-toggle .layout-label {
+        display: inline;
+      }
+
+      /* Only take a grid row for the offline notice while it is shown. */
+      .shell.landscape:has(> .game-banner:not([hidden])) {
+        grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+        grid-template-areas:
+          "header header"
+          "banner banner"
+          "steer telemetry"
+          "steer pedals"
+          "steer commands";
+      }
+
+      .shell.landscape .game-banner {
+        grid-area: banner;
+        padding: 5px 10px;
+        font-size: 8px;
+      }
+
+      .shell.landscape .controls {
+        display: contents;
+      }
+
+      .shell.landscape .steer-wrap {
+        grid-area: steer;
+      }
+
+      .shell.landscape .telemetry {
+        grid-area: telemetry;
+      }
+
+      .shell.landscape .telemetry div {
+        padding: 4px 6px;
+      }
+
+      .shell.landscape .telemetry span {
+        font-size: 6px;
+      }
+
+      .shell.landscape .telemetry b {
+        margin-top: 1px;
+        font-size: clamp(12px, calc(var(--lh) * 0.036), 17px);
+        letter-spacing: 0;
+      }
+
+      .shell.landscape .telemetry .time b {
+        font-size: clamp(10px, calc(var(--lh) * 0.031), 15px);
+        letter-spacing: -0.03em;
+      }
+
+      .shell.landscape .pedals {
+        grid-area: pedals;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        gap: 8px;
+      }
+
+      .shell.landscape .bottom-bar {
+        grid-area: commands;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+
+      .shell.landscape .command {
+        height: 42px;
+        padding: 0 6px;
+        font-size: 9px;
+        letter-spacing: 0.08em;
+      }
+
+      .shell.landscape .command.start {
+        grid-column: span 2;
+        font-size: 11px;
+      }
+
+      .shell.landscape .command.handbrake {
+        grid-column: span 1;
+      }
+
+      .shell.landscape .wheel {
+        width: min(calc(var(--lh) * 0.58), 220px);
+      }
+
+      .shell.landscape.gyro-on .wheel {
+        width: min(calc(var(--lh) * 0.46), 190px);
+      }
+
+      .shell.landscape .steer-label {
+        top: 8px;
+        left: 10px;
+      }
+
+      .shell.landscape .steer-hint {
+        bottom: 8px;
+        left: 10px;
+        right: 10px;
+        font-size: 7px;
+      }
+
+      .shell.landscape .steer-value {
+        right: 10px;
+        bottom: 8px;
+      }
+
+      .shell.landscape .gyro-tray {
+        left: 8px;
+        right: 8px;
+        bottom: 8px;
+        padding: 5px 6px;
+      }
+
+      .shell.landscape.gyro-on .steer-hint,
+      .shell.landscape.gyro-on .steer-value {
+        bottom: 62px;
+      }
+
+      .shell.landscape .pedal span {
+        left: 12px;
+        bottom: 10px;
+        font-size: 10px;
+      }
+
+      .shell.landscape .pedal b {
+        right: 12px;
+        top: 10px;
+        font-size: 14px;
+      }
+
+      /* The room gate is never rotated; compact it for short physical
+         landscape viewports (phones held sideways). */
 
       @media (orientation: landscape) and (max-height: 480px) {
         .room-gate {
@@ -897,6 +1021,28 @@
       <header>
         <div class="brand"><i></i>TARMAC REMOTE</div>
         <div class="top-right">
+          <button
+            id="layout-toggle"
+            class="layout-toggle"
+            type="button"
+            aria-label="Switch to portrait layout"
+            title="Switch to portrait layout"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M20 11a8 8 0 1 0-2.3 6.3"></path>
+              <polyline points="20 4 20 11 13 11"></polyline>
+            </svg>
+            <span id="layout-toggle-label" class="layout-label">PORTRAIT</span>
+          </button>
           <button id="room-chip" class="room-chip" type="button" aria-label="Change room code">
             <span>ROOM</span><b id="room-code">----</b>
           </button>
@@ -1007,11 +1153,15 @@
         const gyroZeroBtn = document.getElementById("gyro-zero");
         const gyroSensEl = document.getElementById("gyro-sens");
         const gyroSensValue = document.getElementById("gyro-sens-value");
+        const layoutToggle = document.getElementById("layout-toggle");
+        const layoutToggleLabel = document.getElementById("layout-toggle-label");
 
         const GYRO_LOCK = (30 * Math.PI) / 180; // 30 degrees of roll = full lock
         const GYRO_DEADZONE = 0.04;
         const GYRO_MIN_SENS = 0.5;
         const GYRO_MAX_SENS = 2;
+        const LAYOUT_KEY = "tarmac.phone.layout";
+        const LAYOUT_DEFAULT = "landscape";
 
         const state = {
           room: "",
@@ -1032,6 +1182,7 @@
           gyroRaw: null,
           gyroSensitivity: 1,
           gyroLabel: "",
+          layout: LAYOUT_DEFAULT,
           pointerId: null,
           interacted: false,
         };
@@ -1040,6 +1191,10 @@
           const storedSens = parseFloat(localStorage.getItem("tarmac.phone.gyroSens"));
           if (Number.isFinite(storedSens)) {
             state.gyroSensitivity = clamp(storedSens, GYRO_MIN_SENS, GYRO_MAX_SENS);
+          }
+          const storedLayout = localStorage.getItem(LAYOUT_KEY);
+          if (storedLayout === "landscape" || storedLayout === "portrait") {
+            state.layout = storedLayout;
           }
         } catch {
           /* storage is optional */
@@ -1050,6 +1205,44 @@
           gyroSensValue.textContent = `${state.gyroSensitivity.toFixed(1)}×`;
         }
         renderGyroSensitivity();
+
+        // The controller presents horizontally by default. The persisted
+        // preference chooses the logical layout; when it differs from the
+        // physical viewport the shell is rotated 90deg clockwise to fit the
+        // presented frame. The room gate always stays upright in the physical
+        // viewport, so it temporarily suppresses any forced rotation.
+        let appliedLayout = "";
+
+        function applyLayout() {
+          const physical = window.innerHeight > window.innerWidth ? "portrait" : "landscape";
+          const gateOpen = !roomGate.hidden;
+          const logical = gateOpen ? physical : state.layout;
+          const forced = logical !== physical;
+          shellEl.classList.toggle("landscape", logical === "landscape");
+          document.body.classList.toggle("force-landscape", forced && logical === "landscape");
+          document.body.classList.toggle("force-portrait", forced && logical === "portrait");
+          document.body.dataset.layout = logical;
+          const target = logical === "landscape" ? "portrait" : "landscape";
+          layoutToggleLabel.textContent = target.toUpperCase();
+          layoutToggle.dataset.target = target;
+          const description = `Switch to ${target} layout`;
+          layoutToggle.setAttribute("aria-label", description);
+          layoutToggle.title = description;
+          const signature = `${logical}:${forced ? "forced" : "natural"}`;
+          if (appliedLayout && appliedLayout !== signature) recentreGyro();
+          appliedLayout = signature;
+        }
+
+        layoutToggle.addEventListener("click", () => {
+          state.layout = state.layout === "landscape" ? "portrait" : "landscape";
+          try {
+            localStorage.setItem(LAYOUT_KEY, state.layout);
+          } catch {
+            /* storage is optional */
+          }
+          applyLayout();
+          buzz(12);
+        });
 
         // Chrome rejects vibration until the page has seen a real gesture, so
         // only buzz after the first touch. Game events can arrive before that.
@@ -1115,7 +1308,14 @@
 
         function updateSteerFromEvent(event) {
           const rect = steerPad.getBoundingClientRect();
-          const relative = (event.clientX - rect.left) / rect.width;
+          // A forced layout rotates the pad 90deg clockwise, so its logical
+          // horizontal axis runs down the physical viewport.
+          const rotated =
+            document.body.classList.contains("force-landscape") ||
+            document.body.classList.contains("force-portrait");
+          const relative = rotated
+            ? (event.clientY - rect.top) / rect.height
+            : (event.clientX - rect.left) / rect.width;
           // Give the centre a small soft zone, then scale the outer half.
           setSteer((relative - 0.5) * 2.2);
         }
@@ -1329,15 +1529,22 @@
         });
 
         // Rotating the phone to the other orientation changes the screen axes,
-        // so the next reading becomes the new neutral.
+        // so the next reading becomes the new neutral. The layout also follows
+        // the viewport size so forced rotation is used only when it differs
+        // from the logical layout.
         function recentreGyro() {
           if (!state.gyro) return;
           state.gyroNeutral = null;
           state.gyroRaw = null;
           setSteer(0);
         }
-        window.addEventListener("orientationchange", recentreGyro);
-        screen.orientation?.addEventListener?.("change", recentreGyro);
+        function handleOrientationChange() {
+          applyLayout();
+          recentreGyro();
+        }
+        window.addEventListener("orientationchange", handleOrientationChange);
+        window.addEventListener("resize", applyLayout);
+        screen.orientation?.addEventListener?.("change", handleOrientationChange);
 
         function requestWakeLock() {
           if ("wakeLock" in navigator) {
@@ -1470,6 +1677,7 @@
           roomCode.textContent = code;
           roomGate.hidden = true;
           roomCancel.hidden = true;
+          applyLayout();
           // Keep the code in the address so a reload reconnects.
           history.replaceState(null, "", `/controller?room=${code}`);
           if (changed) {
@@ -1496,6 +1704,7 @@
           roomError.textContent = "";
           roomCancel.hidden = !state.room;
           roomGate.hidden = false;
+          applyLayout();
           roomInput.focus();
           roomInput.select?.();
         });
@@ -1503,6 +1712,7 @@
         roomCancel.addEventListener("click", () => {
           roomGate.hidden = true;
           roomError.textContent = "";
+          applyLayout();
         });
 
         const initialRoom = (query.get("room") || "").toUpperCase();
@@ -1516,6 +1726,7 @@
           roomGate.hidden = false;
           roomCancel.hidden = true;
         }
+        applyLayout();
 
         window.addEventListener("pagehide", () => {
           state.session += 1;
