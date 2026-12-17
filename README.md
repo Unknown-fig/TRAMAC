@@ -1,6 +1,6 @@
 # TARMAC
 
-**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, all 24 hand-authored Grand Prix circuits of the 2026 calendar and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
+**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, all 24 hand-authored Grand Prix circuits of the 2026 calendar at their real lap lengths, F1-style weather and tyre compounds, and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
 
 [![build](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml/badge.svg)](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml)
 [![demo](https://img.shields.io/badge/play-in%20browser-e10600)](https://unknown-fig.github.io/TRAMAC/)
@@ -26,7 +26,7 @@
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
 | **Content** | 12 GLB car bodies, 24 hand-authored GP circuit layouts, 100% procedural scenery |
-| **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode, difficulty, phone pairing |
+| **Persistence** | `localStorage` only: per-car setup, layout, weather, tyre compound, volume, best laps, ghosts, medals, challenge records, mode, difficulty, phone pairing |
 | **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
 | **Deploy** | Static build to GitHub Pages via Actions |
 
@@ -123,38 +123,45 @@ The phone link is local-network only: the game must be on the same machine as th
 
 ### Circuits and world
 
-- **All 24 Grand Prix circuits of the 2026 calendar**, hand-authored as control-point sketches that follow each venue's corner sequence, smoothed with Chaikin corner cutting, centred and uniformly scaled to the venue's official lap length. These are approximations built for gameplay, not official track data. The garage footer shows every round as a 12×2 picker (four rows on phones) with the venue's three-letter code:
+- **All 24 Grand Prix circuits of the 2026 calendar**, hand-authored as control-point sketches that follow each venue's corner sequence, smoothed with Chaikin corner cutting, centred and then rescaled so the driven centreline is exactly the venue's official lap length to the metre (raw chord length matches the official figure to under 0.0005%). These are approximations built for gameplay, not official track data. The garage footer shows every round as a 12×2 picker (four rows on phones) with the venue's three-letter code:
 
   | Circuit | Length | Surface | Character |
   | --- | --- | --- | --- |
-  | Autodromo Nazionale Monza | 5.79 km, 11 turns | Dry | flat Temple of Speed: long straights, Rettifilo chicane, Lesmos, Parabolica |
-  | Circuit de Monaco | 3.34 km, 19 turns | Street | tight street loop: Casino Square, Grand Hotel hairpin, tunnel, harbour chicane |
-  | Silverstone Circuit | 5.89 km, 18 turns | Dry | fast and flowing: Abbey, Maggotts-Becketts-Chapel esses, Hangar straight, Stowe |
-  | Circuit de Spa-Francorchamps | 7.00 km, 19 turns | Dry | Eau Rouge/Raidillon climb, Kemmel straight, roughly 30 m of elevation change |
-  | Autódromo José Carlos Pace (Interlagos) | 4.31 km, 15 turns | Dry | anti-clockwise: Senna S, Reta Oposta, Ferradura, Junção |
-  | Albert Park Circuit (Melbourne) | 5.28 km, 14 turns | Park | lakeside parkland loop: fast Turns 1-3, chicane, tight final complex |
-  | Shanghai International Circuit | 5.45 km, 16 turns | Dry | the "Shang" snail: tightening Turns 1-4 spiral, multi-apex complex, long hairpin |
-  | Suzuka International Racing Course | 5.81 km, 18 turns | Dry | flowing figure-eight character: first-curve sweep, climbing esses, Degner, 130R |
-  | Bahrain International Circuit | 5.41 km, 15 turns | Dry | stop-and-go desert loop: long straight, Turn 1 braking zone, Turn 8 hairpin |
-  | Jeddah Corniche Circuit | 6.17 km, 27 turns | Street | fastest street circuit: high-speed sweeps along the Red Sea corniche |
-  | Miami International Autodrome | 5.41 km, 19 turns | Dry | stadium infield section and a 180-degree final complex |
-  | Circuit Gilles Villeneuve (Montreal) | 4.36 km, 14 turns | Park | island park loop: Casino straight, Turn 6 hairpin, Pont de la Concorde, final chicane |
-  | Circuit de Barcelona-Catalunya | 4.66 km, 14 turns | Dry | long main straight uphill to Turn 1, Turn 3 sweep, stadium final sector |
-  | Red Bull Ring (Austria) | 4.32 km, 10 turns | Dry | steep alpine climbs: uphill Turn 1, fast downhill sweep, tight final two corners |
-  | Hungaroring | 4.38 km, 14 turns | Dry | tight dusty bowl: constant medium-speed corners with almost no rest |
-  | Circuit Zandvoort | 4.26 km, 14 turns | Dry | dune circuit: fast banked opening sweep, technical middle, flat-out final corner |
-  | Madring (Madrid) | 5.47 km, 22 turns | Dry | modern street circuit around the IFEMA exhibition centre |
-  | Baku City Circuit | 6.00 km, 20 turns | Street | flat-out run past the old city walls, tight castle section, 2.2 km main straight |
-  | Marina Bay Street Circuit (Singapore) | 4.94 km, 19 turns | Street | floodlit 90-degree street loop, Anderson Bridge, long final straight |
-  | Circuit of the Americas (Austin) | 5.51 km, 20 turns | Dry | uphill Turn 1 hairpin, fast esses, long back straight, stadium section |
-  | Autódromo Hermanos Rodríguez (Mexico City) | 4.30 km, 17 turns | Dry | high-altitude loop: long straight, fast esses, stadium hairpin, Peraltada |
-  | Las Vegas Strip Circuit | 6.20 km, 17 turns | Street | flat-out dash down the Strip, Koval Lane chicane, sweeping final corner |
-  | Lusail International Circuit (Qatar) | 5.42 km, 16 turns | Dry | flowing high-speed sweeps: long straight, Turn 1 complex, medium-speed esses |
-  | Yas Marina Circuit (Abu Dhabi) | 5.28 km, 16 turns | Dry | marina loop: long straight, tight marina hairpin, floodlit hotel section |
-- Each layout declares its own surface label (`Dry`, `Street` or `Park`) shown in the circuit spec and HUD, plus an elevation profile, fog distance and pit side. The pit lane, wall, garages and timing tower are cut on the infield side regardless of the loop's winding, and the grandstands sit opposite the pits. Scenery (trees, bushes, grass tufts) is placed with a whole-centreline clearance test, so nothing lands on the road, kerbs, gravel, barriers, grandstands or pit complex even where a winding lap passes close to itself.
+  | Autodromo Nazionale Monza | 5.793 km, 11 turns | Road | flat Temple of Speed: long straights, Rettifilo chicane, Lesmos, Parabolica |
+  | Circuit de Monaco | 3.337 km, 19 turns | Street | tight street loop: Casino Square, Grand Hotel hairpin, tunnel, harbour chicane |
+  | Silverstone Circuit | 5.891 km, 18 turns | Road | fast and flowing: Abbey, Maggotts-Becketts-Chapel esses, Hangar straight, Stowe |
+  | Circuit de Spa-Francorchamps | 7.004 km, 19 turns | Road | Eau Rouge/Raidillon climb, Kemmel straight, roughly 30 m of elevation change |
+  | Autódromo José Carlos Pace (Interlagos) | 4.309 km, 15 turns | Road | anti-clockwise: Senna S, Reta Oposta, Ferradura, Junção |
+  | Albert Park Circuit (Melbourne) | 5.278 km, 14 turns | Park | lakeside parkland loop: fast Turns 1-3, chicane, tight final complex |
+  | Shanghai International Circuit | 5.451 km, 16 turns | Road | the "Shang" snail: tightening Turns 1-4 spiral, multi-apex complex, long hairpin |
+  | Suzuka International Racing Course | 5.807 km, 18 turns | Road | flowing figure-eight character: first-curve sweep, climbing esses, Degner, 130R |
+  | Bahrain International Circuit | 5.412 km, 15 turns | Road | stop-and-go desert loop: long straight, Turn 1 braking zone, Turn 8 hairpin |
+  | Jeddah Corniche Circuit | 6.174 km, 27 turns | Street | fastest street circuit: high-speed sweeps along the Red Sea corniche |
+  | Miami International Autodrome | 5.412 km, 19 turns | Road | stadium infield section and a 180-degree final complex |
+  | Circuit Gilles Villeneuve (Montreal) | 4.361 km, 14 turns | Park | island park loop: Casino straight, Turn 6 hairpin, Pont de la Concorde, final chicane |
+  | Circuit de Barcelona-Catalunya | 4.657 km, 14 turns | Road | long main straight uphill to Turn 1, Turn 3 sweep, stadium final sector |
+  | Red Bull Ring (Austria) | 4.318 km, 10 turns | Road | steep alpine climbs: uphill Turn 1, fast downhill sweep, tight final two corners |
+  | Hungaroring | 4.381 km, 14 turns | Road | tight dusty bowl: constant medium-speed corners with almost no rest |
+  | Circuit Zandvoort | 4.259 km, 14 turns | Road | dune circuit: fast banked opening sweep, technical middle, flat-out final corner |
+  | Madring (Madrid) | 5.474 km, 22 turns | Road | modern street circuit around the IFEMA exhibition centre |
+  | Baku City Circuit | 6.003 km, 20 turns | Street | flat-out run past the old city walls, tight castle section, 2.2 km main straight |
+  | Marina Bay Street Circuit (Singapore) | 4.940 km, 19 turns | Street | floodlit 90-degree street loop, Anderson Bridge, long final straight |
+  | Circuit of the Americas (Austin) | 5.513 km, 20 turns | Road | uphill Turn 1 hairpin, fast esses, long back straight, stadium section |
+  | Autódromo Hermanos Rodríguez (Mexico City) | 4.304 km, 17 turns | Road | high-altitude loop: long straight, fast esses, stadium hairpin, Peraltada |
+  | Las Vegas Strip Circuit | 6.201 km, 17 turns | Street | flat-out dash down the Strip, Koval Lane chicane, sweeping final corner |
+  | Lusail International Circuit (Qatar) | 5.419 km, 16 turns | Road | flowing high-speed sweeps: long straight, Turn 1 complex, medium-speed esses |
+  | Yas Marina Circuit (Abu Dhabi) | 5.281 km, 16 turns | Road | marina loop: long straight, tight marina hairpin, floodlit hotel section |
+- Each layout declares its own surface label (`Road`, `Street` or `Park`) shown in the circuit spec and HUD, plus an elevation profile, fog distance and pit side. The pit lane, wall, garages and timing tower are cut on the infield side regardless of the loop's winding, and the grandstands sit opposite the pits. Scenery (trees, bushes, grass tufts) is placed with a whole-centreline clearance test, so nothing lands on the road, kerbs, gravel, barriers, grandstands or pit complex even where a winding lap passes close to itself.
 - Circuit furniture scaled per layout: kerbs, edge lines, gravel traps, run-off aprons, barriers with posts, tyre walls, advertising boards, a start gantry with working lights, and a sponsor bridge.
 - Pit lane, continuous pit wall, garage building, timing tower, and three grandstands with tiered seating, roofs and instanced spectators.
 - Environment: terrain heightfield blended into a flat verge, conifer and broadleaf tree belts, bushes, instanced grass tufts on the verge, marshal posts, layered mountain ridges with snow caps, drifting sprite clouds, circling birds, wind-animated start-line flags and distance fog.
+
+### Weather and tyres
+
+- **Four track conditions**: `CLEAR`, `OVERCAST`, `LIGHT RAIN` and `HEAVY RAIN`, picked in the garage **TYRES** tab (hidden in the minimap chip while driving). Each condition reshapes the whole scene — sky dome colours and sun strength, hemisphere and sun light, fog distance and tint, exposure — and sets track wetness (dry, damp, wet sheen, standing water), animated rain streaks (495 or 1100 instances) and overall grip loss (100%, 98.5%, 90% or 80% even on the right tyre).
+- **Five F1-style compounds**: `SOFT` (red S), `MEDIUM` (yellow M), `HARD` (white H), `INTERMEDIATE` (green I) and `WET` (blue W). Slicks lose grip sharply as the track wets up; intermediates peak on a damp track and wets on standing water. Each garage card shows dry and wet grip and the compound's pace; the HUD shows the fitted compound, a live life bar and a status line (`OPTIMAL`, `MATCHED`, `OFF PACE` or `WRONG TYRE`) that warns in red when the compound is wrong for the weather.
+- **Handling and wear are physical, not cosmetic.** Weather and compound multiply the tuned power, grip, brakes and steering, and tyres wear per metre travelled (faster on the wrong compound, plus kerbs ×1.25 and grass ×1.5). Worn tyres lose grip progressively; the default clear/medium setup on fresh tyres leaves the tuned handling exactly unchanged. Fitting new tyres or quitting to the garage resets wear; restarting resets wear too.
+- **Conditions are part of the event.** Daily and weekly challenges seed their own weather and tyre compound along with the circuit, car and tune, show them on the challenge tile, lock the pickers for the event and restore your garage setup on exit. In a race, the AI field slows to match the conditions. Weather and compound persist in `tarmac.weather` and `tarmac.tyre`.
 
 ### Driving
 
@@ -175,7 +182,7 @@ The phone link is local-network only: the game must be on the same machine as th
 - **Ghost car.** Your best lap in a hotlap or challenge is recorded at 20 Hz as `[time, distance, x, z, heading]`, quantised and stored per scope and car, and replayed on track as a translucent car. The HUD switches from `DELTA` to `LIVE` and compares your elapsed time with the ghost's time at the same track distance.
 - **Bronze / silver / gold.** Medal targets are derived from the layout's reference pace (gold ×1.03, silver ×1.11, bronze ×1.21) and shown in the HUD and on the launch card. The best earned medal per layout persists.
 - **Daily and weekly challenges.** Seeded from the date or ISO week, so the same link gives everyone the same car, circuit and tune. Three laps, fixed setup, best lap counts. The tune is applied for the event only and never overwrites your garage setup. Challenge bests persist per event, and the results screen draws a 1200×630 share card with a PNG download or the Web Share API.
-- **AI race.** Flip the garage mode to RACE for a three-lap, twelve-car grid start. Eleven kinematic rivals each drive the official GLB body of one of the other eleven garage cars, so swapping your car rebuilds the field around it and the player is always the one car not duplicated. The player starts P7 on a staggered grid. Easy, Moderate (default) and Hard set rival pace (`0.88`, `0.97` and `1.035` at the front, tapering back through the field), acceleration, braking, launch delay, lane wobble and contact damage. Difficulty is chosen in the garage, persists in `tarmac.difficulty`, locks once a race is running and is shown in the HUD badge and results. Every rival follows the circuit's reference pace profile at its own commitment, with real car-to-car contact: a separating-axis oriented-box test separates clashing cars, kicks lanes and yaw, damages both cars and costs the damaged cars pace. The HUD shows position, lap total, damage and difficulty, and the results screen classifies the twelve-car field by actual or projected finish time, with a retired player classified last as DNF.
+- **AI race.** Flip the garage mode to RACE for a three-lap, twelve-car grid start. Eleven kinematic rivals each drive the official GLB body of one of the other eleven garage cars, so swapping your car rebuilds the field around it and the player is always the one car not duplicated. The player starts P7 on a staggered grid. Easy, Moderate (default) and Hard set rival pace (`0.88`, `0.97` and `1.035` at the front, tapering back through the field), acceleration, braking, launch delay, lane wobble and contact damage; rain also slows the field through the weather's `rivalPace` factor. Difficulty is chosen in the garage, persists in `tarmac.difficulty`, locks once a race is running and is shown in the HUD badge and results. Every rival follows the circuit's reference pace profile at its own commitment, with real car-to-car contact: a separating-axis oriented-box test separates clashing cars, kicks lanes and yaw, damages both cars and costs the damaged cars pace. The HUD shows position, lap total, damage and difficulty, and the results screen classifies the twelve-car field by actual or projected finish time, with a retired player classified last as DNF.
 - **Replay and photo mode.** `V` replays the session from the 10 Hz pose buffer (240 s) with chase and TV cameras, scrub and play/pause. `P` is a free orbit camera with drag, scroll zoom and a PNG capture button. Both are also available from the pause card.
 
 ## Engineering notes
@@ -190,7 +197,7 @@ The interesting problems were not rendering the cars. They were making twelve un
 - **Cockpit and bumper cameras** use anchors embedded in each GLB (`extras.cameras`), falling back to hand-tuned constants while the model decodes.
 - **Wheel spin sign.** Bodies rotated to face +Z roll about a local axis that may point backwards, so each wheel carries a spin sign derived from body orientation and forward motion always turns all four the same way in world space.
 - **The Omni is one baked mesh.** Its wheel faces are found by union-find over the index buffer, filtered to the common wheel height and radius, then cut into four meshes with their own geometry bounds. The only body whose geometry is edited at runtime.
-- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.mode`, `tarmac.difficulty`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout, medals per layout, ghosts per `scope.car` and challenge records per event. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume. Seeded challenges use a pure hash of their key, so the event is identical on every device with no server.
+- **Persistence without a backend.** `tarmac.car`, `tarmac.custom.<id>`, `tarmac.layout`, `tarmac.mode`, `tarmac.difficulty`, `tarmac.weather`, `tarmac.tyre`, `tarmac.volume`, `tarmac.muted`, plus best laps keyed per layout, medals per layout, ghosts per `scope.car` and challenge records per event. A missing numeric key falls back to its default instead of `Number(null)`, so a fresh profile opens at 80% volume. Seeded challenges use a pure hash of their key, so the event is identical on every device with no server.
 
 Full reasoning, including the reverse-engineering scope and the observed target, is in [ARCHITECTURE-NOTES.md](ARCHITECTURE-NOTES.md).
 
@@ -206,7 +213,9 @@ src/track.js          24 GP circuit layouts, centreline, terrain, scenery and an
 src/track-math.js     pure track-space distance, point and pace helpers
 src/lap-data.js       ghost encode/decode/interpolation, deltas and medal targets
 src/challenge.js      seeded daily/weekly challenges and share links
-src/rivals.js         eleven official-model AI rivals: grid, difficulty, contact state and standings
+src/rivals.js         eleven official-model AI rivals: grid, difficulty, weather pace, contact state and standings
+src/weather.js        pure weather/tyre data: grip curves, handling factors, wear and compound status
+src/weather-fx.js     pooled rain-streak effect driven by track wetness
 src/collision.js      oriented-box (SAT) car-to-car contact maths
 src/impact-fx.js      pooled sparks, smoke puffs and impact flash
 src/replay.js         session pose buffer and replay interpolation
@@ -221,9 +230,9 @@ public/controller.html phone controller page (horizontal by default, portrait fa
 src/fonts/            bundled Chakra Petch woff2 (OFL)
 public/models/        twelve GLB bodies
 scripts/smoke.mjs     physics checks, no browser needed
-scripts/capture.mjs   headless browser checks and screenshots
+scripts/capture.mjs   headless browser checks and screenshots, including the exact circuit-length sweep
 scripts/controls-check.mjs wheel, mapping, phone relay, reconnect, portrait/landscape and gyro checks
-scripts/features-check.mjs ghosts, medals, challenges, collisions, race, replay and photo checks
+scripts/features-check.mjs pure weather/tyre model, ghosts, medals, challenges, collisions, race, weather UI, replay and photo checks
 scripts/controller-server.mjs local HTTP/HTTPS/WebSocket phone-controller server
 scripts/diag.mjs      loads the page and reports console/page errors
 scripts/prod-check.mjs production-build check (Pages base, models, gameplay)
@@ -239,7 +248,7 @@ docs/screenshots/     README images, captured from the running game
 npm run smoke       # physics: acceleration, top speed, braking, steering, surfaces
 npm run capture     # headless browser flow + screenshots
 npm run test:controls # wheel mapping, merged input, phone relay/pairing, portrait, landscape and gyro
-npm run test:features # ghosts, medals, challenges, car contact/damage, AI race, replay, photo and share cards
+npm run test:features # weather/tyres, ghosts, medals, challenges, car contact/damage, AI race, replay, photo and share cards
 npm run diag        # page-error check against the dev server
 npm run check:prod  # /TRAMAC/ production build: all models, hotlap + race render, errors asserted
 ```
@@ -252,9 +261,9 @@ npm run check:prod  # /TRAMAC/ production build: all models, hotlap + race rende
 
 `controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup, plus pads staying in the room across game disconnect/rejoin (input sent while the game is away is not buffered) and a newer game socket replacing a stale one. In headless Edge it opens the body-level controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, asserts the pairing link is HTTPS on the secure port (`4175`), drives the game from that socket, checks the HUD phone pill and pause-card phone button, disconnects and reconnects on the saved code, then opens the real HTTPS controller page at 390×844 and asserts the default forced-horizontal frame (rotated 844×390 logical geometry, every control inside the horizontal frame, accessible layout toggle), switches to natural portrait and checks persistence across reload, restores horizontal, then verifies the room gate (prefill, invalid code, cancel, switching rooms while holding throttle resets inputs and telemetry), the game-offline banner and relink, throttle after rejoin, **New Code** regeneration (new room, host preserved, old pad input isolated) and a page reload that restores the saved pairing and reconnects. It resizes the phone to 844×390 and asserts the natural landscape grid (steering fills the left column, telemetry, pedals and commands stack on the right, no scrolling or clipped commands), drives the game with landscape drag steering, then enables gyro and feeds synthetic `deviceorientation` frames: right and left roll reach the game, roll is independent of tilt-back angle, a flat phone centres, **ZERO** recalibrates, sensitivity scales and persists, all four screen orientations map correctly, rotating re-arms neutral, drag steering is locked out, forced-rotation drag maps to logical steering, and turning gyro off restores drag. It finishes with a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
-`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, the 24-circuit data set and geometry including uniform arc-length sampling, non-degenerate tangents and a trackside-furniture clearance audit against the whole road corridor, default circuit pool, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the circuit picker, difficulty toggle, damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot, targets and circuit details, a sweep through all 24 picker buttons asserting each circuit's name, spec, HUD label, official length, surface, elevation, unit tangents, three mountain ridge rings enclosing the circuit by at least 400 m and that every instanced tree, bush and grass tuft clears the whole centreline by at least 14 m beyond the road edge, mode and difficulty toggles with persistence, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a twelve-car race grid built from the other eleven official car models, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset), retirement at 100% damage (car brakes to a stop, ignores throttle, DNF results with the player classified last), difficulty pace scaling from easy through moderate to hard, swapping the player car and rebuilding the rival field, race results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
+`features-check.mjs` exercises the pure modules in Node (weather and tyre model: defaults, grip curves, compound status per condition, condition factors, wear model, weather selection for seeded challenges across a 60-day sweep; challenge determinism and seeding, the 24-circuit data set and geometry including uniform arc-length sampling, exact official length to the metre, non-degenerate tangents and a trackside-furniture clearance audit against the whole road corridor, default circuit pool, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the circuit picker, difficulty toggle, damage HUD, pause tools, weather picker, tyre picker and TYRES tab, and the real game in headless Edge: fresh-profile hotlap boot, targets and circuit details, a sweep through all 24 picker buttons asserting each circuit's name, exact 3-decimal spec, HUD label, official length, surface (`Road`/`Street`/`Park`), elevation, unit tangents, three mountain ridge rings enclosing the circuit by at least 400 m and that every instanced tree, bush and grass tuft clears the whole centreline by at least 14 m beyond the road edge, mode and difficulty toggles with persistence, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a twelve-car race grid built from the other eleven official car models, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset), retirement at 100% damage (car brakes to a stop, ignores throttle, DNF results with the player classified last), difficulty pace scaling from easy through moderate to hard, rain slowing rival pace, swapping the player car and rebuilding the rival field, race results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event. The weather/tyre section then clears the stored keys, reloads to prove a fresh profile opens on clear/medium with handling identical to the tuned stats, opens the TYRES tab, picks heavy rain and wets with real clicks, drives single-condition checks for light rain + intermediates and all 20 weather × compound combinations (handling, HUD, garage readouts, scene palette and rain count), steps wear through low/half/high/full/clamp/zero/invalid values against quantised handling, fits fresh tyres, drives on softs to accrue real wear, quits to confirm wear resets, checks daily challenge tiles show their seeded conditions and lock the pickers without touching stored preferences, restores the garage setup on exit, and reloads to prove overcast/hard persists.
 
-`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders with all 24 circuits and default Monza details, the difficulty toggle switches and persists before locking in a running race, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors; race mode also asserts the MODERATE difficulty badge, locked difficulty buttons and visible `P7 / 12` grid position. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
+`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders with all 24 circuits and default Monza details (`5.793 km · 11 turns · Road`) and default clear/medium weather and tyre readouts, the difficulty toggle switches and persists before locking in a running race, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors; race mode also asserts the MODERATE difficulty badge, locked difficulty buttons and visible `P7 / 12` grid position. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
 
 ## Scope decisions
 
@@ -269,7 +278,7 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 | P2P and scheduled multiplayer | none |
 | Accounts, leaderboards, stats | local best lap per layout, ghosts and medals |
 | Wheel FFB, VR, triple screens, telemetry | keyboard, wheel/gamepad input (no FFB), phone controller |
-| Rain, time of day, dynamic rubber | fixed dry afternoon |
+| Rain, time of day, dynamic rubber | four fixed weather states (clear to heavy rain) with five tyre compounds, wear and wet-track grip; no time-of-day cycle or dynamic rubber |
 | Next.js static app + Cloudflare Worker | Vite static build, no server |
 
 ## Licence and attribution

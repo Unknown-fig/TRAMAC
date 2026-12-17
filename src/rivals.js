@@ -7,6 +7,7 @@ import {
 } from "./car-model.js";
 import { indexAtDistance, pointAt, wrapDistance } from "./track-math.js";
 import { rankStandings } from "./lap-data.js";
+import { WEATHERS } from "./weather.js";
 
 // Eleven AI rivals make a twelve-car grid. Every rival drives the official GLB
 // body of one of the other eleven garage cars, so the field is built from the
@@ -142,8 +143,12 @@ export function createRivalField({
   laps = 3,
   playerCarId = null,
   difficulty = DEFAULT_DIFFICULTY,
+  weather = "clear",
 }) {
   const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES[DEFAULT_DIFFICULTY];
+  // AI rivals slow down in poor conditions by the same kind of margin a
+  // well-tyred player loses, so wet races stay competitive.
+  const conditions = WEATHERS[weather] ?? WEATHERS.clear;
   const group = new THREE.Group();
   group.visible = false;
   scene.add(group);
@@ -306,7 +311,8 @@ export function createRivalField({
       }
       const index = indexAtDistance(track, rival.s);
       const damageScale = 1 - DAMAGE_PACE_LOSS * clamp(rival.damage, 0, 1);
-      const target = pace.speeds[index] * rival.pace * damageScale;
+      const target =
+        pace.speeds[index] * rival.pace * damageScale * conditions.rivalPace;
       const rate = rival.speed < target ? diff.accel : diff.brake;
       const change = target - rival.speed;
       rival.speed += clamp(change, -rate * dt, rate * dt);
@@ -430,6 +436,7 @@ export function createRivalField({
     trackId: track.id,
     playerCarId,
     difficulty: diff.id,
+    weather: conditions.id,
     get visible() {
       return group.visible;
     },

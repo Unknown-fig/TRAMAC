@@ -210,6 +210,27 @@ async function main() {
       circuitName: document.getElementById("circuit-name")?.textContent ?? null,
       circuitSpec: document.getElementById("circuit-spec")?.textContent ?? null,
       trackLabel: document.getElementById("track-label")?.textContent ?? null,
+      weatherChip: document.getElementById("weather-badge")?.dataset.weather ?? null,
+      weatherLabel: document.getElementById("weather-label")?.textContent ?? null,
+      weatherGrip: document.getElementById("weather-grip")?.textContent ?? null,
+      tyreRow: document.getElementById("tyre-row")?.dataset.tyre ?? null,
+      tyreDot: document.getElementById("tyre-dot")?.textContent ?? null,
+      tyreName: document.getElementById("tyre-name")?.textContent ?? null,
+      tyreLife: document.getElementById("tyre-life")?.textContent ?? null,
+      tyreNote: document.getElementById("tyre-note")?.textContent ?? null,
+      tyreTone: document.getElementById("tyre-note")?.dataset.tone ?? null,
+      tyreOptions: Array.from(
+        document.querySelectorAll("#tyre-picker [data-tyre]")
+      ).map((button) => button.dataset.tyre),
+      tyreBadges: Array.from(
+        document.querySelectorAll("#tyre-picker .tyre-badge")
+      ).map((badge) => badge.textContent),
+      weatherOptions: Array.from(
+        document.querySelectorAll("#weather-picker [data-weather]")
+      ).map((button) => button.dataset.weather),
+      configTabs: Array.from(
+        document.querySelectorAll(".config-tabs [data-tab]")
+      ).map((button) => button.dataset.tab),
       difficultyButtons: Array.from(
         document.querySelectorAll("#difficulty-toggle [data-difficulty]")
       ).map((button) => ({
@@ -275,9 +296,26 @@ async function main() {
         "abudhabi",
       ]) &&
       boot.circuitName === "Autodromo Nazionale Monza" &&
-      boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
-      boot.trackLabel === "MONZA · DRY",
+      boot.circuitSpec === "5.793 km · 11 turns · Road" &&
+      boot.trackLabel === "MONZA · ROAD",
     `layouts=${JSON.stringify(boot.layouts)} circuit="${boot.circuitName}" spec="${boot.circuitSpec}" label="${boot.trackLabel}"`
+  );
+  check(
+    "boot weather and tyres",
+    boot.weatherChip === "clear" &&
+      boot.weatherLabel === "CLEAR" &&
+      boot.weatherGrip === "100% GRIP" &&
+      boot.tyreRow === "medium" &&
+      boot.tyreDot === "M" &&
+      boot.tyreName === "MEDIUM" &&
+      boot.tyreLife === "100%" &&
+      boot.tyreNote === "MEDIUM · MATCHED · Balanced pace · race default" &&
+      boot.tyreTone === "matched" &&
+      boot.tyreOptions.join(",") === "soft,medium,hard,intermediate,wet" &&
+      boot.tyreBadges.join("") === "SMHIW" &&
+      boot.weatherOptions.join(",") === "clear,overcast,light_rain,heavy_rain" &&
+      boot.configTabs.join(",") === "paint,wheels,tune,tyres",
+    `weather=${boot.weatherChip}/${boot.weatherLabel}/${boot.weatherGrip} tyre=${boot.tyreRow}/${boot.tyreDot}/${boot.tyreName}/${boot.tyreLife} note="${boot.tyreNote}" tone=${boot.tyreTone} options=${JSON.stringify(boot.tyreOptions)}/${JSON.stringify(boot.weatherOptions)} badges=${JSON.stringify(boot.tyreBadges)} tabs=${JSON.stringify(boot.configTabs)}`
   );
   check(
     "boot difficulty default",
@@ -424,7 +462,7 @@ function checkRaceRun(label, expectedBadge, state, pixels) {
   );
   check(
     `${label} circuit label`,
-    state.trackLabel === "MONZA · DRY",
+    state.trackLabel === "MONZA · ROAD",
     `track label="${state.trackLabel}"`
   );
   if (expectedBadge === "RACE") {

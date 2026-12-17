@@ -114,8 +114,8 @@ export const LAYOUTS = {
     name: "MONZA",
     label: "Autodromo Nazionale Monza",
     abbr: "MONZA",
-    spec: "5.79 km · 11 turns · Dry",
-    surface: "DRY",
+    spec: "5.793 km · 11 turns · Road",
+    surface: "ROAD",
     length: 5793,
     segments: 800,
     terrainSize: 4800,
@@ -154,7 +154,7 @@ export const LAYOUTS = {
     name: "MONACO",
     label: "Circuit de Monaco",
     abbr: "MONACO",
-    spec: "3.34 km · 19 turns · Street",
+    spec: "3.337 km · 19 turns · Street",
     surface: "STREET",
     length: 3337,
     segments: 700,
@@ -193,8 +193,8 @@ export const LAYOUTS = {
     name: "SILVERSTONE",
     label: "Silverstone Circuit",
     abbr: "SILVER",
-    spec: "5.89 km · 18 turns · Dry",
-    surface: "DRY",
+    spec: "5.891 km · 18 turns · Road",
+    surface: "ROAD",
     length: 5891,
     segments: 820,
     terrainSize: 5000,
@@ -234,8 +234,8 @@ export const LAYOUTS = {
     name: "SPA",
     label: "Circuit de Spa-Francorchamps",
     abbr: "SPA",
-    spec: "7.00 km · 19 turns · Dry",
-    surface: "DRY",
+    spec: "7.004 km · 19 turns · Road",
+    surface: "ROAD",
     length: 7004,
     segments: 860,
     terrainSize: 5600,
@@ -274,8 +274,8 @@ export const LAYOUTS = {
     name: "INTERLAGOS",
     label: "Autódromo José Carlos Pace",
     abbr: "INTER",
-    spec: "4.31 km · 15 turns · Dry",
-    surface: "DRY",
+    spec: "4.309 km · 15 turns · Road",
+    surface: "ROAD",
     length: 4309,
     segments: 760,
     terrainSize: 4200,
@@ -311,7 +311,7 @@ export const LAYOUTS = {
     name: "MELBOURNE",
     label: "Albert Park Circuit",
     abbr: "AUS",
-    spec: "5.28 km · 14 turns · Park",
+    spec: "5.278 km · 14 turns · Park",
     surface: "PARK",
     length: 5278,
     segments: 780,
@@ -348,8 +348,8 @@ export const LAYOUTS = {
     name: "SHANGHAI",
     label: "Shanghai International Circuit",
     abbr: "CHN",
-    spec: "5.45 km · 16 turns · Dry",
-    surface: "DRY",
+    spec: "5.451 km · 16 turns · Road",
+    surface: "ROAD",
     length: 5451,
     segments: 800,
     terrainSize: 4800,
@@ -388,8 +388,8 @@ export const LAYOUTS = {
     name: "SUZUKA",
     label: "Suzuka International Racing Course",
     abbr: "JPN",
-    spec: "5.81 km · 18 turns · Dry",
-    surface: "DRY",
+    spec: "5.807 km · 18 turns · Road",
+    surface: "ROAD",
     length: 5807,
     segments: 810,
     terrainSize: 5000,
@@ -426,8 +426,8 @@ export const LAYOUTS = {
     name: "BAHRAIN",
     label: "Bahrain International Circuit",
     abbr: "BHR",
-    spec: "5.41 km · 15 turns · Dry",
-    surface: "DRY",
+    spec: "5.412 km · 15 turns · Road",
+    surface: "ROAD",
     length: 5412,
     segments: 790,
     terrainSize: 5000,
@@ -463,7 +463,7 @@ export const LAYOUTS = {
     name: "JEDDAH",
     label: "Jeddah Corniche Circuit",
     abbr: "JED",
-    spec: "6.17 km · 27 turns · Street",
+    spec: "6.174 km · 27 turns · Street",
     surface: "STREET",
     length: 6174,
     segments: 840,
@@ -500,8 +500,8 @@ export const LAYOUTS = {
     name: "MIAMI",
     label: "Miami International Autodrome",
     abbr: "MIA",
-    spec: "5.41 km · 19 turns · Dry",
-    surface: "DRY",
+    spec: "5.412 km · 19 turns · Road",
+    surface: "ROAD",
     length: 5412,
     segments: 790,
     terrainSize: 4800,
@@ -537,7 +537,7 @@ export const LAYOUTS = {
     name: "MONTREAL",
     label: "Circuit Gilles Villeneuve",
     abbr: "CAN",
-    spec: "4.36 km · 14 turns · Park",
+    spec: "4.361 km · 14 turns · Park",
     surface: "PARK",
     length: 4361,
     segments: 750,
@@ -574,8 +574,8 @@ export const LAYOUTS = {
     name: "BARCELONA",
     label: "Circuit de Barcelona-Catalunya",
     abbr: "BCN",
-    spec: "4.66 km · 14 turns · Dry",
-    surface: "DRY",
+    spec: "4.657 km · 14 turns · Road",
+    surface: "ROAD",
     length: 4657,
     segments: 770,
     terrainSize: 4600,
@@ -612,8 +612,8 @@ export const LAYOUTS = {
     name: "AUSTRIA",
     label: "Red Bull Ring",
     abbr: "AUT",
-    spec: "4.32 km · 10 turns · Dry",
-    surface: "DRY",
+    spec: "4.318 km · 10 turns · Road",
+    surface: "ROAD",
     length: 4318,
     segments: 750,
     terrainSize: 4800,
@@ -648,8 +648,8 @@ export const LAYOUTS = {
     name: "HUNGARORING",
     label: "Hungaroring",
     abbr: "HUN",
-    spec: "4.38 km · 14 turns · Dry",
-    surface: "DRY",
+    spec: "4.381 km · 14 turns · Road",
+    surface: "ROAD",
     length: 4381,
     segments: 755,
     terrainSize: 4600,
@@ -685,8 +685,8 @@ export const LAYOUTS = {
     name: "ZANDVOORT",
     label: "Circuit Zandvoort",
     abbr: "NED",
-    spec: "4.26 km · 14 turns · Dry",
-    surface: "DRY",
+    spec: "4.259 km · 14 turns · Road",
+    surface: "ROAD",
     length: 4259,
     segments: 745,
     terrainSize: 4400,
@@ -721,8 +721,8 @@ export const LAYOUTS = {
     name: "MADRID",
     label: "Madring",
     abbr: "MAD",
-    spec: "5.47 km · 22 turns · Dry",
-    surface: "DRY",
+    spec: "5.474 km · 22 turns · Road",
+    surface: "ROAD",
     length: 5474,
     segments: 790,
     terrainSize: 4800,
@@ -758,7 +758,7 @@ export const LAYOUTS = {
     name: "BAKU",
     label: "Baku City Circuit",
     abbr: "AZE",
-    spec: "6.00 km · 20 turns · Street",
+    spec: "6.003 km · 20 turns · Street",
     surface: "STREET",
     length: 6003,
     segments: 830,
@@ -794,7 +794,7 @@ export const LAYOUTS = {
     name: "SINGAPORE",
     label: "Marina Bay Street Circuit",
     abbr: "SGP",
-    spec: "4.94 km · 19 turns · Street",
+    spec: "4.940 km · 19 turns · Street",
     surface: "STREET",
     length: 4940,
     segments: 760,
@@ -831,8 +831,8 @@ export const LAYOUTS = {
     name: "AUSTIN",
     label: "Circuit of the Americas",
     abbr: "USA",
-    spec: "5.51 km · 20 turns · Dry",
-    surface: "DRY",
+    spec: "5.513 km · 20 turns · Road",
+    surface: "ROAD",
     length: 5513,
     segments: 800,
     terrainSize: 4900,
@@ -871,8 +871,8 @@ export const LAYOUTS = {
     name: "MEXICO",
     label: "Autódromo Hermanos Rodríguez",
     abbr: "MEX",
-    spec: "4.30 km · 17 turns · Dry",
-    surface: "DRY",
+    spec: "4.304 km · 17 turns · Road",
+    surface: "ROAD",
     length: 4304,
     segments: 750,
     terrainSize: 4600,
@@ -907,7 +907,7 @@ export const LAYOUTS = {
     name: "LAS VEGAS",
     label: "Las Vegas Strip Circuit",
     abbr: "LAS",
-    spec: "6.20 km · 17 turns · Street",
+    spec: "6.201 km · 17 turns · Street",
     surface: "STREET",
     length: 6201,
     segments: 840,
@@ -944,8 +944,8 @@ export const LAYOUTS = {
     name: "QATAR",
     label: "Lusail International Circuit",
     abbr: "QAT",
-    spec: "5.42 km · 16 turns · Dry",
-    surface: "DRY",
+    spec: "5.419 km · 16 turns · Road",
+    surface: "ROAD",
     length: 5419,
     segments: 790,
     terrainSize: 4900,
@@ -981,8 +981,8 @@ export const LAYOUTS = {
     name: "ABU DHABI",
     label: "Yas Marina Circuit",
     abbr: "UAE",
-    spec: "5.28 km · 16 turns · Dry",
-    surface: "DRY",
+    spec: "5.281 km · 16 turns · Road",
+    surface: "ROAD",
     length: 5281,
     segments: 780,
     terrainSize: 4800,
@@ -1392,13 +1392,29 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     tangents.push({ x: dx / len, z: dz / len });
   }
 
-  const cum = new Float32Array(N + 1);
+  // Accumulate the raw chord lengths in double precision. Summing into the
+  // Float32Array directly drifted up to 4 cm over a long lap, which made the
+  // rescaled polyline miss the official length by that much.
+  const rawCum = new Float64Array(N + 1);
   for (let i = 0; i < N; i += 1) {
     const a = points[i];
     const b = points[(i + 1) % N];
-    cum[i + 1] = cum[i] + Math.hypot(b.x - a.x, b.z - a.z);
+    rawCum[i + 1] = rawCum[i] + Math.hypot(b.x - a.x, b.z - a.z);
   }
-  const length = cum[N];
+  // The sampled chords fall a fraction of a percent short of the smooth
+  // racing line, so the raw loop measures a metre or so under the official
+  // lap distance. Scale the whole loop (and its distance table) uniformly
+  // until the driven lap equals the circuit's real length exactly. Tangents
+  // and elevation are unchanged because the scaling is uniform in x/z.
+  const lengthScale = layout.length / rawCum[N];
+  for (const p of points) {
+    p.x *= lengthScale;
+    p.z *= lengthScale;
+  }
+  const cum = new Float32Array(N + 1);
+  for (let i = 0; i <= N; i += 1) cum[i] = rawCum[i] * lengthScale;
+  const length = layout.length;
+  cum[N] = length;
   // +1 or -1: the side of the racing line (along ringPoint's normal) that
   // carries the pit lane, pit wall and garages. The infield side flips with
   // the circuit winding, so every pit-side feature below is keyed off this.
@@ -2764,11 +2780,12 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const cloudTex = makeCloudTexture();
   const clouds = [];
   for (let i = 0; i < 24; i += 1) {
+    const baseOpacity = 0.38 + Math.random() * 0.26;
     const mat = new THREE.SpriteMaterial({
       map: cloudTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.38 + Math.random() * 0.26,
+      opacity: baseOpacity,
       fog: false,
       color: 0xe7eef7,
     });
@@ -2781,6 +2798,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     group.add(sprite);
     clouds.push({
       sprite,
+      baseOpacity,
       angle,
       radius,
       height,
@@ -2827,6 +2845,50 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const birdScale = new THREE.Vector3();
   const birdAxis = new THREE.Vector3(0, 1, 0);
 
+  // --- wet-track treatment -------------------------------------------------
+  // `wetness` runs 0 (bone dry) to 1 (standing water). Rain darkens and
+  // polishes the asphalt and kerbs, dims the painted lines and cools the
+  // grass, while the cloud bank takes the current weather's tint/opacity.
+  const DRY_LOOK = {
+    roadColor: new THREE.Color(0xffffff),
+    apronColor: new THREE.Color(0x70736f),
+    kerbColor: new THREE.Color(0xffffff),
+    lineColor: new THREE.Color(0xefefe8),
+    gravelColor: new THREE.Color(0xffffff),
+    terrainColor: new THREE.Color(0xffffff),
+  };
+  const WET_LOOK = {
+    roadColor: new THREE.Color(0x7b8591),
+    apronColor: new THREE.Color(0x3d444c),
+    kerbColor: new THREE.Color(0xc2cad3),
+    lineColor: new THREE.Color(0xb9c2cb),
+    gravelColor: new THREE.Color(0x8c949c),
+    terrainColor: new THREE.Color(0x8fa38c),
+  };
+  let currentWetness = 0;
+  function setWetness(wetness = 0, cloudTint = 0xe7eef7, cloudOpacity = 1) {
+    const w = clamp(Number(wetness) || 0, 0, 1);
+    currentWetness = w;
+    const roadMat = road.material;
+    roadMat.color.copy(DRY_LOOK.roadColor).lerp(WET_LOOK.roadColor, w);
+    roadMat.roughness = 0.94 + (0.34 - 0.94) * w;
+    roadMat.metalness = 0.02 + (0.16 - 0.02) * w;
+    apronMat.color.copy(DRY_LOOK.apronColor).lerp(WET_LOOK.apronColor, w);
+    apronMat.roughness = 1 - 0.52 * w;
+    kerbMat.color.copy(DRY_LOOK.kerbColor).lerp(WET_LOOK.kerbColor, w);
+    kerbMat.roughness = 0.82 - 0.4 * w;
+    lineMat.color.copy(DRY_LOOK.lineColor).lerp(WET_LOOK.lineColor, w);
+    lineMat.roughness = 0.7 - 0.35 * w;
+    gravelMat.color.copy(DRY_LOOK.gravelColor).lerp(WET_LOOK.gravelColor, w);
+    terrain.material.color.copy(DRY_LOOK.terrainColor).lerp(WET_LOOK.terrainColor, w);
+    terrain.material.roughness = 1 - 0.25 * w;
+    birds.visible = w < 0.5;
+    for (const cloud of clouds) {
+      cloud.sprite.material.color.setHex(cloudTint);
+      cloud.sprite.material.opacity = Math.min(1, cloud.baseOpacity * cloudOpacity);
+    }
+  }
+
   return {
     group,
     layout,
@@ -2835,7 +2897,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     label: layout.label,
     spec: layout.spec,
     abbr: layout.abbr,
-    surface: layout.surface ?? "DRY",
+    surface: layout.surface ?? "ROAD",
     pitSide,
     fogFar: layout.fogFar,
     points,
@@ -2846,6 +2908,9 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     halfWidth: TRACK.halfWidth,
     kerbWidth: TRACK.kerbWidth,
     barrierOffset,
+    get wetness() {
+      return currentWetness;
+    },
     animate(dt, elapsed) {
       for (const cloud of clouds) {
         cloud.angle += cloud.speed * dt;
@@ -2860,27 +2925,29 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
           flag.baseYaw + Math.sin(elapsed * 2.6 + flag.phase) * 0.22;
         flag.cloth.rotation.z = Math.sin(elapsed * 3.7 + flag.phase * 1.7) * 0.055;
       }
-      for (let i = 0; i < birdData.length; i += 1) {
-        const bird = birdData[i];
-        bird.angle += bird.speed * dt;
-        const flap = 0.78 + Math.sin(elapsed * 8.5 + bird.phase) * 0.22;
-        birdPos.set(
-          Math.cos(bird.angle) * bird.radius,
-          bird.height + Math.sin(elapsed * 0.4 + bird.phase) * 5,
-          Math.sin(bird.angle) * bird.radius
-        );
-        birdQuat.setFromAxisAngle(
-          birdAxis,
-          Math.atan2(
-            -Math.cos(bird.angle) * Math.sign(bird.speed),
-            -Math.sin(bird.angle) * Math.sign(bird.speed)
-          )
-        );
-        birdScale.set(bird.size, bird.size, bird.size * flap);
-        birdMatrix.compose(birdPos, birdQuat, birdScale);
-        birds.setMatrixAt(i, birdMatrix);
+      if (birds.visible) {
+        for (let i = 0; i < birdData.length; i += 1) {
+          const bird = birdData[i];
+          bird.angle += bird.speed * dt;
+          const flap = 0.78 + Math.sin(elapsed * 8.5 + bird.phase) * 0.22;
+          birdPos.set(
+            Math.cos(bird.angle) * bird.radius,
+            bird.height + Math.sin(elapsed * 0.4 + bird.phase) * 5,
+            Math.sin(bird.angle) * bird.radius
+          );
+          birdQuat.setFromAxisAngle(
+            birdAxis,
+            Math.atan2(
+              -Math.cos(bird.angle) * Math.sign(bird.speed),
+              -Math.sin(bird.angle) * Math.sign(bird.speed)
+            )
+          );
+          birdScale.set(bird.size, bird.size, bird.size * flap);
+          birdMatrix.compose(birdPos, birdQuat, birdScale);
+          birds.setMatrixAt(i, birdMatrix);
+        }
+        birds.instanceMatrix.needsUpdate = true;
       }
-      birds.instanceMatrix.needsUpdate = true;
     },
     // Outer limit for a car corner. The pit wall sits closer to the track than
     // the barrier on the start straight, so the inner limit tightens there.
@@ -2899,6 +2966,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
       return a.y + (b.y - a.y) * clamp(t ?? 0, 0, 1);
     },
     setStartLights,
+    setWetness,
     startHeading,
     start: { x: points[0].x, y: points[0].y, z: points[0].z },
   };

@@ -19,7 +19,7 @@
         <div class="race-meta">
           <span id="mode-badge" class="badge hotlap">PRACTICE</span>
           <span id="difficulty-badge" class="badge difficulty" hidden>MODERATE</span>
-          <span id="track-label" class="track-label">MONZA · DRY</span>
+          <span id="track-label" class="track-label">MONZA · ROAD</span>
         </div>
         <div class="lap-line">
           <span class="key">LAP</span>
@@ -32,6 +32,14 @@
           <div class="timing-row best"><span>BEST</span><b id="best">--:--.---</b></div>
           <div class="timing-row"><span>LAST</span><b id="last">--:--.---</b></div>
           <div class="timing-row"><span id="delta-label">DELTA</span><b id="delta">--.---</b></div>
+        </div>
+        <div id="tyre-row" class="tyre-row" data-tyre="medium" aria-label="Tyre compound and life">
+          <span id="tyre-dot" class="tyre-dot">M</span>
+          <span class="tyre-copy">
+            <span class="tyre-head"><span class="key">TYRE</span><b id="tyre-name" class="tyre-name">MEDIUM</b></span>
+            <i class="tyre-track"><b id="tyre-fill"></b></i>
+          </span>
+          <b id="tyre-life" class="tyre-life">100%</b>
         </div>
         <div id="damage" class="damage-row" hidden>
           <span class="key">DAMAGE</span>
@@ -57,7 +65,14 @@
 
       <section class="map-panel">
         <canvas id="minimap" width="300" height="300"></canvas>
-        <div id="surface" class="surface">TRACK</div>
+        <div class="map-meta">
+          <div id="surface" class="surface">TRACK</div>
+          <div id="weather-badge" class="weather-chip" data-weather="clear">
+            <i></i>
+            <span id="weather-label">CLEAR</span>
+            <b id="weather-grip">100% GRIP</b>
+          </div>
+        </div>
       </section>
 
       <section class="speed-panel">
@@ -188,6 +203,7 @@
                 <button class="config-tab active" data-tab="paint" type="button" role="tab" aria-selected="true">PAINT</button>
                 <button class="config-tab" data-tab="wheels" type="button" role="tab" aria-selected="false">WHEELS</button>
                 <button class="config-tab" data-tab="tune" type="button" role="tab" aria-selected="false">TUNE</button>
+                <button class="config-tab" data-tab="tyres" type="button" role="tab" aria-selected="false">TYRES</button>
               </div>
 
               <div class="config-scroll">
@@ -305,6 +321,37 @@
                     <button id="reset-tune-button" class="ghost-button" type="button">RESET TUNE</button>
                   </section>
                 </div>
+
+                <div class="tab-panel" data-panel="tyres" hidden>
+                  <section class="control-block">
+                    <header><span>TYRE COMPOUND</span><em>01</em></header>
+                    <div id="tyre-picker" class="tyre-grid" role="group" aria-label="Tyre compound"></div>
+                    <div class="tyre-meters">
+                      <div class="tyre-meter">
+                        <span>DRY GRIP</span>
+                        <i class="tyre-meter-track"><b id="tyre-dry-fill"></b></i>
+                        <b id="tyre-dry-val">100%</b>
+                      </div>
+                      <div class="tyre-meter">
+                        <span>WET GRIP</span>
+                        <i class="tyre-meter-track"><b id="tyre-wet-fill"></b></i>
+                        <b id="tyre-wet-val">44%</b>
+                      </div>
+                      <div class="tyre-meter">
+                        <span>TYRE LIFE</span>
+                        <i class="tyre-meter-track"><b id="tyre-life-fill"></b></i>
+                        <b id="tyre-life-val">100%</b>
+                      </div>
+                    </div>
+                    <p id="tyre-note" class="tyre-note" data-tone="matched">MEDIUM · MATCHED · Balanced pace · race default</p>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>WEATHER</span><em>02</em></header>
+                    <div id="weather-picker" class="weather-grid" role="group" aria-label="Weather"></div>
+                    <p id="weather-note" class="panel-hint"></p>
+                  </section>
+                </div>
               </div>
 
               <div class="config-actions">
@@ -320,7 +367,7 @@
               <div class="circuit-main">
                 <div class="circuit-copy">
                   <strong id="circuit-name">Autodromo Nazionale Monza</strong>
-                  <span id="circuit-spec">5.79 km · 11 turns · Dry</span>
+                  <span id="circuit-spec">5.793 km · 11 turns · Road</span>
                 </div>
                 <div id="layout-picker" class="layout-toggle" role="group" aria-label="Circuit layout"></div>
               </div>

@@ -75,6 +75,21 @@ import {
 import { createRivalMesh } from "./rival-mesh.js";
 import { createReplayBuffer } from "./replay.js";
 import { drawResultCard, shareCanvas } from "./share-card.js";
+import {
+  WEATHERS,
+  TYRES,
+  WEATHER_ORDER,
+  TYRE_ORDER,
+  DEFAULT_WEATHER,
+  DEFAULT_TYRE,
+  weatherFor,
+  tyreFor,
+  conditionFactors,
+  tyreGripAtWetness,
+  tyreStatus,
+  formatWeatherGrip,
+} from "./weather.js";
+import { createWeatherFx } from "./weather-fx.js";
 
 const FIXED_STEP = 1 / 120;
 const MAX_SPEED = 74;
@@ -156,6 +171,24 @@ const startLightDots = Array.from(startLightsEl.querySelectorAll("i"));
 const revSegments = Array.from(document.querySelectorAll("#rev-bar span"));
 const minimap = $("minimap");
 const mapCtx = minimap.getContext("2d");
+const weatherBadge = $("weather-badge");
+const weatherLabel = $("weather-label");
+const weatherGrip = $("weather-grip");
+const tyreRow = $("tyre-row");
+const tyreDot = $("tyre-dot");
+const tyreName = $("tyre-name");
+const tyreFill = $("tyre-fill");
+const tyreLife = $("tyre-life");
+const tyrePicker = $("tyre-picker");
+const tyreNote = $("tyre-note");
+const tyreDryFill = $("tyre-dry-fill");
+const tyreDryVal = $("tyre-dry-val");
+const tyreWetFill = $("tyre-wet-fill");
+const tyreWetVal = $("tyre-wet-val");
+const tyreLifeFill = $("tyre-life-fill");
+const tyreLifeVal = $("tyre-life-val");
+const weatherPicker = $("weather-picker");
+const weatherNote = $("weather-note");
 const trackLabelEl = $("track-label");
 const circuitNameEl = $("circuit-name");
 const circuitSpecEl = $("circuit-spec");
@@ -305,6 +338,7 @@ const sky = new THREE.Mesh(
       horizonColor: { value: new THREE.Color(0xdcebf5) },
       sunColor: { value: new THREE.Color(0xfff3d6) },
       sunDir: { value: new THREE.Vector3(0.5, 0.62, 0.32).normalize() },
+      sunStrength: { value: 1 },
     },
     vertexShader: `
       varying vec3 vPos;
@@ -320,14 +354,15 @@ const sky = new THREE.Mesh(
       uniform vec3 horizonColor;
       uniform vec3 sunColor;
       uniform vec3 sunDir;
+      uniform float sunStrength;
       void main() {
         vec3 dir = normalize(vPos);
         float h = clamp(dir.y, 0.0, 1.0);
         vec3 col = mix(horizonColor, midColor, pow(h, 0.42));
         col = mix(col, topColor, pow(h, 1.5));
         float sun = max(dot(dir, normalize(sunDir)), 0.0);
-        col += sunColor * pow(sun, 1400.0) * 2.2;
-        col += sunColor * pow(sun, 22.0) * 0.14;
+        col += sunColor * pow(sun, 1400.0) * 2.2 * sunStrength;
+        col += sunColor * pow(sun, 22.0) * 0.14 * sunStrength;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -342,7 +377,8 @@ const camera = new THREE.PerspectiveCamera(
   4200
 );
 
-scene.add(new THREE.HemisphereLight(0xdcecff, 0x3c5036, 1.0));
+const hemi = new THREE.HemisphereLight(0xdcecff, 0x3c5036, 1.0);
+scene.add(hemi);
 
 const sun = new THREE.DirectionalLight(0xfff1da, 2.9);
 sun.castShadow = true;
@@ -396,6 +432,14 @@ let layoutId = readStored("tarmac.layout", Object.keys(LAYOUTS), DEFAULT_LAYOUT)
 let track = createTrack(layoutId);
 scene.add(track.group);
 scene.fog.far = track.fogFar;
+
+// Weather and tyre selection persist across sessions. A challenge applies its
+// own fixed conditions and restores these when the player returns to the garage.
+let weatherId = readStored("tarmac.weather", WEATHER_ORDER, DEFAULT_WEATHER);
+let tyreId = readStored("tarmac.tyre", TYRE_ORDER, DEFAULT_TYRE);
+let tyreWear = 0;
+let wearPerLap = 1 / TYRES[DEFAULT_TYRE].wearLaps;
+const weatherFx = createWeatherFx(scene);
 
 // A simple in-world turntable ring marks the menu stage without covering the
 // car with more DOM. It is hidden as soon as the race starts.
@@ -564,12 +608,22 @@ function trackShape(layoutId) {
     const len = Math.hypot(dx, dz) || 1;
     tangents.push({ x: dx / len, z: dz / len });
   }
-  const cum = new Float32Array(N + 1);
+  // Match createTrack: raw chords accumulate in double precision, then the
+  // loop and its distance table scale uniformly to the official lap length.
+  const rawCum = new Float64Array(N + 1);
   for (let i = 0; i < N; i += 1) {
     const a = points[i];
     const b = points[(i + 1) % N];
-    cum[i + 1] = cum[i] + Math.hypot(b.x - a.x, b.z - a.z);
+    rawCum[i + 1] = rawCum[i] + Math.hypot(b.x - a.x, b.z - a.z);
   }
+  const lengthScale = layout.length / rawCum[N];
+  for (const p of points) {
+    p.x *= lengthScale;
+    p.z *= lengthScale;
+  }
+  const cum = new Float32Array(N + 1);
+  for (let i = 0; i <= N; i += 1) cum[i] = rawCum[i] * lengthScale;
+  cum[N] = layout.length;
   const shape = {
     id: layout.id,
     name: layout.name,
@@ -578,7 +632,7 @@ function trackShape(layoutId) {
     points,
     tangents,
     cum,
-    length: cum[N],
+    length: layout.length,
     halfWidth: TRACK.halfWidth,
   };
   shapeCache.set(layoutId, shape);
@@ -915,7 +969,9 @@ function challengeTile(challenge) {
   const meta = element(
     "p",
     "challenge-meta",
-    `${challengeCarName(challenge)} · ${challenge.laps} LAPS · FIXED SETUP`
+    `${challengeCarName(challenge)} · ${challenge.laps} LAPS · ${weatherFor(
+      challenge.weatherId
+    ).label} · ${tyreFor(challenge.tyreId).name} TYRES`
   );
   const tune = element("p", "challenge-tune", challenge.tuneLabel);
 
@@ -1006,7 +1062,12 @@ function copyChallengeLink(challenge) {
 function startChallenge(challenge) {
   if (!challenge) return;
   if (activeChallenge) returnFromChallenge();
-  challengeReturn = { carId: carModel.id, layoutId: track.id };
+  challengeReturn = {
+    carId: carModel.id,
+    layoutId: track.id,
+    weatherId,
+    tyreId,
+  };
   activeChallenge = challenge;
   challengeTune = { ...challenge.tune };
   challengeBest = loadChallengeBest(challenge.id);
@@ -1015,6 +1076,10 @@ function startChallenge(challenge) {
   closeChallenges();
   if (track.id !== challenge.layoutId) selectLayout(challenge.layoutId);
   if (carModel.id !== challenge.carId) selectCar(challenge.carId);
+  // Fixed conditions for the event. They are not written to the player's
+  // garage preferences and are restored when the challenge ends.
+  applyWeather(challenge.weatherId ?? DEFAULT_WEATHER, { persist: false });
+  applyTyre(challenge.tyreId ?? DEFAULT_TYRE, { persist: false, fresh: true });
   refreshGhost();
   updateModeUi();
   startEngine();
@@ -1031,6 +1096,8 @@ function returnFromChallenge() {
   if (back) {
     if (track.id !== back.layoutId) selectLayout(back.layoutId);
     if (carModel.id !== back.carId) selectCar(back.carId);
+    if (back.weatherId) applyWeather(back.weatherId, { persist: false });
+    if (back.tyreId) applyTyre(back.tyreId, { persist: false, fresh: true });
   }
   refreshGhost();
   updateMedalHud();
@@ -1075,14 +1142,174 @@ function syncDamageHud() {
   }
 }
 
+// ------------------------------------------------------- weather and tyres
+
+function quantizedWear(wear = tyreWear) {
+  // Handling follows wear in 0.5% steps so the 120 Hz physics loop only
+  // rebuilds the multipliers a couple of hundred times per lap. With the
+  // default clear/medium setup below 0.5% wear every factor is exactly 1, so
+  // the handling object still equals the tuned base stats.
+  return Math.min(1, Math.floor(Math.max(0, wear) * 200) / 200);
+}
+
+function applyWeatherScene() {
+  const weather = weatherFor(weatherId);
+  const p = weather.palette;
+  sky.material.uniforms.topColor.value.setHex(p.skyTop);
+  sky.material.uniforms.midColor.value.setHex(p.skyMid);
+  sky.material.uniforms.horizonColor.value.setHex(p.skyHorizon);
+  sky.material.uniforms.sunColor.value.setHex(p.sunColor);
+  sky.material.uniforms.sunStrength.value = p.sunStrength;
+  hemi.color.setHex(p.hemiSky);
+  hemi.groundColor.setHex(p.hemiGround);
+  hemi.intensity = p.hemiIntensity;
+  sun.color.setHex(p.sunLight);
+  sun.intensity = p.sunIntensity;
+  fill.color.setHex(p.fillColor);
+  fill.intensity = p.fillIntensity;
+  scene.fog.color.setHex(p.fogColor);
+  scene.fog.near = 520 * p.fogNear;
+  scene.fog.far = track.fogFar * p.fogFar;
+  renderer.toneMappingExposure = p.exposure;
+  track.setWetness(weather.wetness, p.cloudTint, p.cloudOpacity);
+  weatherFx.setWeather(weather);
+  syncWeatherUi();
+}
+
+function syncWeatherUi() {
+  const weather = weatherFor(weatherId);
+  const factors = conditionFactors(weatherId, tyreId, quantizedWear());
+  if (weatherBadge) {
+    weatherBadge.dataset.weather = weather.id;
+    weatherBadge.title = weather.detail;
+  }
+  if (weatherLabel) weatherLabel.textContent = weather.label;
+  if (weatherGrip) weatherGrip.textContent = `${formatWeatherGrip(factors.grip)} GRIP`;
+}
+
+function updateTyreMeters() {
+  const tyre = tyreFor(tyreId);
+  const dryGrip = tyreGripAtWetness(tyreId, 0);
+  const wetGrip = tyreGripAtWetness(tyreId, 1);
+  const life = Math.max(0, Math.min(100, Math.round((1 - tyreWear) * 100)));
+  // Bars are scaled against the grippiest compound (soft at 106%) so the
+  // differences between compounds stay visible.
+  const barWidth = (value) => `${Math.max(4, Math.min(100, (value / 1.1) * 100))}%`;
+  if (tyreDryFill) tyreDryFill.style.width = barWidth(dryGrip);
+  if (tyreDryVal) tyreDryVal.textContent = formatWeatherGrip(dryGrip);
+  if (tyreWetFill) tyreWetFill.style.width = barWidth(wetGrip);
+  if (tyreWetVal) tyreWetVal.textContent = formatWeatherGrip(wetGrip);
+  if (tyreLifeFill) {
+    tyreLifeFill.style.width = `${life}%`;
+    tyreLifeFill.style.background = tyre.color;
+  }
+  if (tyreLifeVal) tyreLifeVal.textContent = `${life}%`;
+  if (tyreNote) {
+    const status = tyreStatus(tyreId, weatherId);
+    tyreNote.textContent = `${tyre.name} · ${status.label} · ${tyre.blurb}`;
+    tyreNote.dataset.tone = status.tone;
+    tyreNote.title = tyre.detail;
+  }
+}
+
+function syncTyreHud() {
+  const tyre = tyreFor(tyreId);
+  const life = Math.max(0, Math.min(100, Math.round((1 - tyreWear) * 100)));
+  if (tyreRow) {
+    tyreRow.dataset.tyre = tyre.id;
+    tyreRow.classList.toggle("worn", tyreWear >= 0.85);
+  }
+  if (tyreDot) {
+    tyreDot.textContent = tyre.code;
+    tyreDot.style.setProperty("--tyre", tyre.color);
+  }
+  if (tyreName) tyreName.textContent = tyre.name;
+  if (tyreFill) {
+    tyreFill.style.width = `${life}%`;
+    tyreFill.style.background = tyre.color;
+  }
+  if (tyreLife) {
+    tyreLife.textContent = `${life}%`;
+    tyreLife.classList.toggle("low", tyreWear >= 0.85);
+  }
+  updateTyreMeters();
+}
+
+function syncConditionControls() {
+  const weather = weatherFor(weatherId);
+  const locked = gameMode === "challenge";
+  if (tyrePicker) {
+    for (const button of tyrePicker.querySelectorAll("[data-tyre]")) {
+      const active = button.dataset.tyre === tyreId;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = locked;
+    }
+  }
+  if (weatherPicker) {
+    for (const button of weatherPicker.querySelectorAll("[data-weather]")) {
+      const active = button.dataset.weather === weatherId;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = locked;
+    }
+  }
+  if (weatherNote) weatherNote.textContent = weather.detail;
+  updateTyreMeters();
+  syncWeatherUi();
+}
+
 function applyHandling() {
   const wear = Math.max(0, Math.min(1, playerDamage / 100));
+  const factors = conditionFactors(weatherId, tyreId, quantizedWear());
+  wearPerLap = factors.wearPerLap;
   const next = { ...baseStats };
   for (const [key, loss] of Object.entries(DAMAGE_LOSS)) {
     if (typeof baseStats[key] === "number") next[key] = baseStats[key] * (1 - loss * wear);
   }
+  // Weather and tyre condition sit on top of the damage-adjusted stats.
+  for (const key of ["power", "grip", "brakes", "steering"]) {
+    if (typeof next[key] === "number") next[key] *= factors[key];
+  }
   handling = next;
   syncDamageHud();
+  syncTyreHud();
+  syncWeatherUi();
+}
+
+function applyWeather(id, { persist = true } = {}) {
+  if (!WEATHERS[id]) return false;
+  weatherId = id;
+  if (persist) store("tarmac.weather", weatherId);
+  if (rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+  applyWeatherScene();
+  applyHandling();
+  syncConditionControls();
+  return true;
+}
+
+function applyTyre(id, { persist = true, fresh = true } = {}) {
+  if (!TYRES[id]) return false;
+  tyreId = id;
+  if (persist) store("tarmac.tyre", tyreId);
+  // Fitting a set of tyres starts on fresh rubber.
+  if (fresh) tyreWear = 0;
+  applyHandling();
+  syncConditionControls();
+  return true;
+}
+
+function selectWeather(id) {
+  if (gameMode === "challenge") return false;
+  return applyWeather(id);
+}
+
+function selectTyre(id) {
+  if (gameMode === "challenge") return false;
+  return applyTyre(id, { fresh: true });
 }
 
 // At 100% damage the car is out of the race. The frame simulation then feeds
@@ -1154,6 +1381,7 @@ function updateModeUi() {
       button.disabled = gameMode === "challenge";
     }
   }
+  syncConditionControls();
   updateLaunchState();
 }
 
@@ -1165,7 +1393,8 @@ function ensureRivals() {
     rivalField &&
     (rivalField.trackId !== track.id ||
       rivalField.playerCarId !== carModel.id ||
-      rivalField.difficulty !== diffId)
+      rivalField.difficulty !== diffId ||
+      rivalField.weather !== weatherId)
   ) {
     rivalField.dispose();
     rivalField = null;
@@ -1178,6 +1407,7 @@ function ensureRivals() {
       laps: 3,
       playerCarId: carModel.id,
       difficulty: diffId,
+      weather: weatherId,
     });
   }
   return rivalField;
@@ -1875,6 +2105,7 @@ function updateMenuInfo() {
   updatePaintAvailability(car);
   syncCustomControls();
   updateStats();
+  syncConditionControls();
   updateLaunchState();
 }
 
@@ -1909,7 +2140,7 @@ function selectLayout(id) {
   disposeTrack(track.group);
   track = createTrack(id);
   scene.add(track.group);
-  scene.fog.far = track.fogFar;
+  applyWeatherScene();
 
   bestLap = loadBest();
   buildMinimap();
@@ -2080,6 +2311,7 @@ function resetCar() {
   playerRetired = false;
   retireClock = 0;
   smokeClock = 0;
+  tyreWear = 0;
   impactFx.reset();
   applyHandling();
   ghostSamples = [];
@@ -2305,6 +2537,18 @@ function simulate(input) {
   const hit = track.nearest(carState.x, carState.z);
   lastHit = hit;
   currentSurface = surfaceAt(hit);
+
+  // Tyre wear accrues per metre travelled: faster in conditions a compound
+  // is not designed for, and faster still on kerbs and grass. Handling is
+  // refreshed only when the quantised wear steps up.
+  const moved = carState.speed * FIXED_STEP;
+  if (moved > 0 && tyreWear < 1) {
+    const beforeStep = Math.floor(tyreWear * 200);
+    const surfaceWear =
+      currentSurface === SURFACES.grass ? 1.5 : currentSurface === SURFACES.kerb ? 1.25 : 1;
+    tyreWear = Math.min(1, tyreWear + (moved / track.length) * wearPerLap * surfaceWear);
+    if (Math.floor(tyreWear * 200) !== beforeStep) applyHandling();
+  }
 
   let delta = track.cum[hit.index] - track.cum[lastIndex];
   if (delta > track.length / 2) delta -= track.length;
@@ -2534,6 +2778,7 @@ function updateHud(input) {
       : `P${position} / ${RIVAL_COUNT + 1}`;
   }
   syncDamageHud();
+  syncTyreHud();
 }
 
 function startEngine() {
@@ -3081,6 +3326,47 @@ function buildPresets() {
   }
 }
 
+function buildTyrePicker() {
+  if (!tyrePicker) return;
+  tyrePicker.innerHTML = "";
+  for (const id of TYRE_ORDER) {
+    const tyre = TYRES[id];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tyre-option";
+    button.dataset.tyre = id;
+    button.setAttribute("aria-pressed", "false");
+    button.title = tyre.detail;
+    button.innerHTML =
+      '<span class="tyre-badge"></span><span class="tyre-option-copy"><b></b><em></em></span>';
+    const badge = button.querySelector(".tyre-badge");
+    badge.textContent = tyre.code;
+    badge.style.setProperty("--tyre", tyre.color);
+    button.querySelector("b").textContent = tyre.name;
+    button.querySelector("em").textContent = tyre.blurb;
+    tyrePicker.append(button);
+  }
+}
+
+function buildWeatherPicker() {
+  if (!weatherPicker) return;
+  weatherPicker.innerHTML = "";
+  for (const id of WEATHER_ORDER) {
+    const weather = WEATHERS[id];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "weather-option";
+    button.dataset.weather = id;
+    button.setAttribute("aria-pressed", "false");
+    button.title = weather.detail;
+    button.innerHTML =
+      '<i class="weather-swatch"></i><span class="weather-option-copy"><b></b><em></em></span>';
+    button.querySelector("b").textContent = weather.label;
+    button.querySelector("em").textContent = weather.blurb;
+    weatherPicker.append(button);
+  }
+}
+
 function buildCredits() {
   creditsList.innerHTML = "";
   for (const id of CAR_ORDER) {
@@ -3390,6 +3676,16 @@ for (const button of finishPicker.querySelectorAll("[data-finish]")) {
   });
 }
 
+tyrePicker?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tyre]");
+  if (button && !button.disabled) selectTyre(button.dataset.tyre);
+});
+
+weatherPicker?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-weather]");
+  if (button && !button.disabled) selectWeather(button.dataset.weather);
+});
+
 const paintBindings = [
   [paintPrimary, "primary"],
   [paintSecondary, "secondary"],
@@ -3591,6 +3887,8 @@ window.addEventListener("resize", () => {
 buildCarRail();
 buildLayouts();
 buildPresets();
+buildTyrePicker();
+buildWeatherPicker();
 buildCredits();
 buildControlsForm();
 refreshPadSelect();
@@ -3599,6 +3897,7 @@ syncRemoteUi(remote.state);
 buildMinimap();
 placeMenuCamera();
 syncAudioUi();
+applyWeatherScene();
 updateMenuInfo();
 updateMedalHud();
 updateModeUi();
@@ -3664,6 +3963,62 @@ if (import.meta.env.DEV) {
     },
     get handling() {
       return { ...handling };
+    },
+    get weather() {
+      return weatherId;
+    },
+    get tyre() {
+      return tyreId;
+    },
+    get tyreWear() {
+      return tyreWear;
+    },
+    get weatherInfo() {
+      const weather = weatherFor(weatherId);
+      const tyre = tyreFor(tyreId);
+      const factors = conditionFactors(weatherId, tyreId, quantizedWear());
+      const p = weather.palette;
+      return {
+        weather: weatherId,
+        weatherLabel: weather.label,
+        tyre: tyreId,
+        tyreName: tyre.name,
+        tyreCode: tyre.code,
+        wear: tyreWear,
+        wearPerLap,
+        grip: handling.grip ?? null,
+        baseGrip: baseStats.grip ?? null,
+        gripFactor: factors.grip,
+        gripRatio: factors.gripRatio,
+        wetness: weather.wetness,
+        rain: weather.rain,
+        sunStrength: p.sunStrength,
+        skyTop: sky.material.uniforms.topColor.value.getHex(),
+        sunIntensity: sun.intensity,
+        fogColor: scene.fog.color.getHex(),
+        fogNear: scene.fog.near,
+        fogFar: scene.fog.far,
+        exposure: renderer.toneMappingExposure,
+        rainVisible: weatherFx.visible,
+        rainCount: weatherFx.count,
+        appliedWetness: track.wetness,
+      };
+    },
+    setWeather: selectWeather,
+    setTyre: selectTyre,
+    setTyreWear(value) {
+      const next = Number(value);
+      if (!Number.isFinite(next)) return tyreWear;
+      tyreWear = Math.max(0, Math.min(1, next));
+      applyHandling();
+      syncConditionControls();
+      return tyreWear;
+    },
+    get weathers() {
+      return [...WEATHER_ORDER];
+    },
+    get tyres() {
+      return [...TYRE_ORDER];
     },
     get fx() {
       return {
@@ -3904,6 +4259,9 @@ if (import.meta.env.DEV) {
         difficulty: activeDifficulty().id,
         position: lastPosition,
         damage: playerDamage,
+        weather: weatherId,
+        tyre: tyreId,
+        tyreWear,
         handling: { ...handling },
       };
     },
@@ -3956,6 +4314,9 @@ if (import.meta.env.DEV) {
     },
     get rivalEntries() {
       return rivalField ? rivalField.entries() : [];
+    },
+    get rivalWeather() {
+      return rivalField?.weather ?? null;
     },
     get replayInfo() {
       return {
@@ -4221,6 +4582,7 @@ function frame(nowMs) {
   sun.target.position.copy(focus);
   fill.position.set(focus.x - 90, focus.y + 70, focus.z - 110);
   fill.target.position.copy(focus);
+  weatherFx.update(dt, focus);
 
   renderer.render(scene, camera);
 }

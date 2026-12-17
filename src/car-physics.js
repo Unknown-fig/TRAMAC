@@ -61,10 +61,13 @@ export function stepCar(
   const brake = clamp(input.brake ?? 0, 0, 1);
   const handbrake = Boolean(input.handbrake);
   const steerTarget = clamp(input.steer ?? 0, -1, 1);
-  const power = clamp(tuning?.power ?? 1, 0.7, 1.4);
-  const gripScale = clamp(tuning?.grip ?? 1, 0.7, 1.4);
-  const brakes = clamp(tuning?.brakes ?? 1, 0.7, 1.4);
-  const steering = clamp(tuning?.steering ?? 1, 0.7, 1.4);
+  // Wide clamps: the base tune stays inside 0.8-1.3, while weather and tyre
+  // mismatches push the combined multipliers well below it (slicks in heavy
+  // rain) or slightly above it (softs on a dry track).
+  const power = clamp(tuning?.power ?? 1, 0.3, 1.5);
+  const gripScale = clamp(tuning?.grip ?? 1, 0.18, 1.6);
+  const brakes = clamp(tuning?.brakes ?? 1, 0.3, 1.6);
+  const steering = clamp(tuning?.steering ?? 1, 0.6, 1.6);
 
   // Steering wheel: quick to centre, slower to apply lock.
   const steerRate =

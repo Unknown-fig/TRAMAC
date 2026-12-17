@@ -235,6 +235,88 @@ body.racing #hud {
   color: #ff6d63;
 }
 
+.tyre-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.tyre-dot {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--tyre, #ffd12e);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--tyre, #ffd12e);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tyre-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.tyre-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tyre-head .key {
+  font-size: 8px;
+  letter-spacing: 0.18em;
+}
+
+.tyre-name {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink);
+}
+
+.tyre-track {
+  display: block;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tyre-track b {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffd12e;
+  transition: width 160ms linear;
+}
+
+.tyre-life {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #d9dde2;
+  font-variant-numeric: tabular-nums;
+}
+
+.tyre-life.low,
+.tyre-row.worn .tyre-head .key {
+  color: #ff8c84;
+}
+
 .damage-row {
   display: flex;
   align-items: center;
@@ -411,15 +493,70 @@ body.racing #hud {
   opacity: 0.94;
 }
 
-.surface {
+.map-meta {
   margin-top: 7px;
   padding-top: 7px;
   border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+
+.surface {
   font-size: 9px;
   letter-spacing: 0.2em;
   font-weight: 700;
   color: var(--green);
   text-align: center;
+}
+
+.weather-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #d9dde2;
+  white-space: nowrap;
+}
+
+.weather-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd12e;
+  flex: none;
+}
+
+.weather-chip b {
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.weather-chip[data-weather="overcast"] i {
+  background: #b8c2cc;
+}
+
+.weather-chip[data-weather="light_rain"] i {
+  background: #7ec4ff;
+}
+
+.weather-chip[data-weather="heavy_rain"] i {
+  background: #4b8dff;
+  box-shadow: 0 0 6px rgba(75, 141, 255, 0.7);
+}
+
+.weather-chip[data-weather="light_rain"],
+.weather-chip[data-weather="heavy_rain"] {
+  border-color: rgba(126, 196, 255, 0.35);
 }
 
 .surface.off {
@@ -1135,7 +1272,7 @@ body.racing.replay .hud-phone {
 
 .config-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1397,6 +1534,189 @@ body.racing.replay .hud-phone {
   font-size: 9px;
   line-height: 1.55;
   color: var(--dim);
+}
+
+.tyre-grid,
+.weather-grid {
+  display: grid;
+  gap: 5px;
+}
+
+.tyre-option,
+.weather-option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.tyre-option:hover:not(:disabled),
+.weather-option:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.tyre-option.active,
+.weather-option.active {
+  border-color: var(--red);
+  background: rgba(225, 6, 0, 0.12);
+}
+
+.tyre-option:disabled,
+.weather-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tyre-option-copy,
+.weather-option-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tyre-option-copy b,
+.weather-option-copy b {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--ink);
+}
+
+.tyre-option-copy em,
+.weather-option-copy em {
+  font-style: normal;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+
+.tyre-badge {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--tyre, #ffd12e);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--tyre, #ffd12e);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.tyre-meters {
+  display: grid;
+  gap: 6px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.09);
+}
+
+.tyre-meter {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.tyre-meter-track {
+  display: block;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tyre-meter-track b {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #ff2a1f, #ffb347);
+  transition: width 180ms ease;
+}
+
+.tyre-meter > b {
+  font-family: var(--mono);
+  font-size: 9px;
+  text-align: right;
+  color: var(--ink);
+}
+
+.tyre-note {
+  margin: 9px 0 0;
+  padding: 7px 8px;
+  border-left: 2px solid var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.5;
+  color: #d9dde2;
+}
+
+.tyre-note[data-tone="optimal"] {
+  border-left-color: var(--green);
+  background: rgba(61, 220, 132, 0.1);
+  color: #8ff0be;
+}
+
+.tyre-note[data-tone="matched"] {
+  border-left-color: #ffd12e;
+  background: rgba(255, 209, 46, 0.09);
+  color: #ffe08a;
+}
+
+.tyre-note[data-tone="warn"] {
+  border-left-color: var(--amber);
+  background: rgba(255, 179, 71, 0.1);
+  color: #ffc981;
+}
+
+.tyre-note[data-tone="bad"] {
+  border-left-color: #ff4a42;
+  background: rgba(255, 74, 66, 0.12);
+  color: #ff8c84;
+}
+
+.weather-swatch {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #8ec3ee;
+}
+
+.weather-option[data-weather="clear"] .weather-swatch {
+  background: radial-gradient(circle at 62% 36%, #fff3b0 0 22%, #ffd12e 23% 34%, #6fb3e8 35% 100%);
+}
+
+.weather-option[data-weather="overcast"] .weather-swatch {
+  background: linear-gradient(180deg, #7c8b9b 0%, #b7c1ca 60%, #8d98a3 100%);
+}
+
+.weather-option[data-weather="light_rain"] .weather-swatch {
+  background:
+    repeating-linear-gradient(105deg, rgba(190, 225, 255, 0.85) 0 2px, transparent 2px 6px),
+    linear-gradient(180deg, #566575 0%, #7d8b99 100%);
+}
+
+.weather-option[data-weather="heavy_rain"] .weather-swatch {
+  background:
+    repeating-linear-gradient(100deg, rgba(190, 225, 255, 0.9) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, #2c3540 0%, #4b5560 100%);
 }
 
 .ghost-button {

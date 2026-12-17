@@ -60,30 +60,30 @@ const layoutButtons = await page.evaluate(() =>
   )
 );
 const CIRCUIT_EXPECTED = {
-  monza: { length: 5793, surface: "DRY", abbr: "MONZA", pitSide: 1, spec: "5.79 km · 11 turns · Dry" },
-  monaco: { length: 3337, surface: "STREET", abbr: "MONACO", pitSide: 1, spec: "3.34 km · 19 turns · Street" },
-  silverstone: { length: 5891, surface: "DRY", abbr: "SILVER", pitSide: 1, spec: "5.89 km · 18 turns · Dry" },
-  spa: { length: 7004, surface: "DRY", abbr: "SPA", pitSide: -1, spec: "7.00 km · 19 turns · Dry" },
-  interlagos: { length: 4309, surface: "DRY", abbr: "INTER", pitSide: 1, spec: "4.31 km · 15 turns · Dry" },
-  melbourne: { length: 5278, surface: "PARK", abbr: "AUS", pitSide: 1, spec: "5.28 km · 14 turns · Park" },
-  shanghai: { length: 5451, surface: "DRY", abbr: "CHN", pitSide: -1, spec: "5.45 km · 16 turns · Dry" },
-  suzuka: { length: 5807, surface: "DRY", abbr: "JPN", pitSide: -1, spec: "5.81 km · 18 turns · Dry" },
-  bahrain: { length: 5412, surface: "DRY", abbr: "BHR", pitSide: 1, spec: "5.41 km · 15 turns · Dry" },
-  jeddah: { length: 6174, surface: "STREET", abbr: "JED", pitSide: 1, spec: "6.17 km · 27 turns · Street" },
-  miami: { length: 5412, surface: "DRY", abbr: "MIA", pitSide: 1, spec: "5.41 km · 19 turns · Dry" },
-  montreal: { length: 4361, surface: "PARK", abbr: "CAN", pitSide: 1, spec: "4.36 km · 14 turns · Park" },
-  barcelona: { length: 4657, surface: "DRY", abbr: "BCN", pitSide: 1, spec: "4.66 km · 14 turns · Dry" },
-  austria: { length: 4318, surface: "DRY", abbr: "AUT", pitSide: 1, spec: "4.32 km · 10 turns · Dry" },
-  hungaroring: { length: 4381, surface: "DRY", abbr: "HUN", pitSide: 1, spec: "4.38 km · 14 turns · Dry" },
-  zandvoort: { length: 4259, surface: "DRY", abbr: "NED", pitSide: 1, spec: "4.26 km · 14 turns · Dry" },
-  madrid: { length: 5474, surface: "DRY", abbr: "MAD", pitSide: 1, spec: "5.47 km · 22 turns · Dry" },
-  baku: { length: 6003, surface: "STREET", abbr: "AZE", pitSide: 1, spec: "6.00 km · 20 turns · Street" },
-  singapore: { length: 4940, surface: "STREET", abbr: "SGP", pitSide: 1, spec: "4.94 km · 19 turns · Street" },
-  austin: { length: 5513, surface: "DRY", abbr: "USA", pitSide: -1, spec: "5.51 km · 20 turns · Dry" },
-  mexico: { length: 4304, surface: "DRY", abbr: "MEX", pitSide: 1, spec: "4.30 km · 17 turns · Dry" },
-  vegas: { length: 6201, surface: "STREET", abbr: "LAS", pitSide: 1, spec: "6.20 km · 17 turns · Street" },
-  qatar: { length: 5419, surface: "DRY", abbr: "QAT", pitSide: 1, spec: "5.42 km · 16 turns · Dry" },
-  abudhabi: { length: 5281, surface: "DRY", abbr: "UAE", pitSide: 1, spec: "5.28 km · 16 turns · Dry" },
+  monza: { length: 5793, surface: "ROAD", abbr: "MONZA", pitSide: 1, spec: "5.793 km · 11 turns · Road" },
+  monaco: { length: 3337, surface: "STREET", abbr: "MONACO", pitSide: 1, spec: "3.337 km · 19 turns · Street" },
+  silverstone: { length: 5891, surface: "ROAD", abbr: "SILVER", pitSide: 1, spec: "5.891 km · 18 turns · Road" },
+  spa: { length: 7004, surface: "ROAD", abbr: "SPA", pitSide: -1, spec: "7.004 km · 19 turns · Road" },
+  interlagos: { length: 4309, surface: "ROAD", abbr: "INTER", pitSide: 1, spec: "4.309 km · 15 turns · Road" },
+  melbourne: { length: 5278, surface: "PARK", abbr: "AUS", pitSide: 1, spec: "5.278 km · 14 turns · Park" },
+  shanghai: { length: 5451, surface: "ROAD", abbr: "CHN", pitSide: -1, spec: "5.451 km · 16 turns · Road" },
+  suzuka: { length: 5807, surface: "ROAD", abbr: "JPN", pitSide: -1, spec: "5.807 km · 18 turns · Road" },
+  bahrain: { length: 5412, surface: "ROAD", abbr: "BHR", pitSide: 1, spec: "5.412 km · 15 turns · Road" },
+  jeddah: { length: 6174, surface: "STREET", abbr: "JED", pitSide: 1, spec: "6.174 km · 27 turns · Street" },
+  miami: { length: 5412, surface: "ROAD", abbr: "MIA", pitSide: 1, spec: "5.412 km · 19 turns · Road" },
+  montreal: { length: 4361, surface: "PARK", abbr: "CAN", pitSide: 1, spec: "4.361 km · 14 turns · Park" },
+  barcelona: { length: 4657, surface: "ROAD", abbr: "BCN", pitSide: 1, spec: "4.657 km · 14 turns · Road" },
+  austria: { length: 4318, surface: "ROAD", abbr: "AUT", pitSide: 1, spec: "4.318 km · 10 turns · Road" },
+  hungaroring: { length: 4381, surface: "ROAD", abbr: "HUN", pitSide: 1, spec: "4.381 km · 14 turns · Road" },
+  zandvoort: { length: 4259, surface: "ROAD", abbr: "NED", pitSide: 1, spec: "4.259 km · 14 turns · Road" },
+  madrid: { length: 5474, surface: "ROAD", abbr: "MAD", pitSide: 1, spec: "5.474 km · 22 turns · Road" },
+  baku: { length: 6003, surface: "STREET", abbr: "AZE", pitSide: 1, spec: "6.003 km · 20 turns · Street" },
+  singapore: { length: 4940, surface: "STREET", abbr: "SGP", pitSide: 1, spec: "4.940 km · 19 turns · Street" },
+  austin: { length: 5513, surface: "ROAD", abbr: "USA", pitSide: -1, spec: "5.513 km · 20 turns · Road" },
+  mexico: { length: 4304, surface: "ROAD", abbr: "MEX", pitSide: 1, spec: "4.304 km · 17 turns · Road" },
+  vegas: { length: 6201, surface: "STREET", abbr: "LAS", pitSide: 1, spec: "6.201 km · 17 turns · Street" },
+  qatar: { length: 5419, surface: "ROAD", abbr: "QAT", pitSide: 1, spec: "5.419 km · 16 turns · Road" },
+  abudhabi: { length: 5281, surface: "ROAD", abbr: "UAE", pitSide: 1, spec: "5.281 km · 16 turns · Road" },
 };
 const circuitStates = {};
 const circuitOrder = [
@@ -138,7 +138,8 @@ const layoutsOk =
     const state = circuitStates[id];
     return (
       state?.id === id &&
-      Math.abs(state.length - expected.length) <= expected.length * 0.002 &&
+      // Driven lap equals the official circuit length to the metre.
+      state.length === expected.length &&
       state.surface === expected.surface &&
       state.abbr === expected.abbr &&
       state.pitSide === expected.pitSide &&

@@ -19,6 +19,23 @@ import {
 import { createReplayBuffer } from "../src/replay.js";
 import { CAR_COLLIDER, obbContact } from "../src/collision.js";
 import { DEFAULT_LAYOUT, LAYOUTS } from "../src/track.js";
+import {
+  DEFAULT_TYRE,
+  DEFAULT_WEATHER,
+  TYRES,
+  TYRE_ORDER,
+  WEATHERS,
+  WEATHER_ORDER,
+  bestTyreGripAtWetness,
+  conditionFactors,
+  formatWeatherGrip,
+  tyreFor,
+  tyreGripAtWetness,
+  tyreStatus,
+  weatherFor,
+  weatherWearFactor,
+  wearGripFactor,
+} from "../src/weather.js";
 
 const failures = [];
 const results = {};
@@ -73,30 +90,30 @@ const EXPECTED_LAYOUT_IDS = [
   "abudhabi",
 ];
 const CIRCUIT_SPECS = {
-  monza: { length: 5793, surface: "DRY" },
-  monaco: { length: 3337, surface: "STREET" },
-  silverstone: { length: 5891, surface: "DRY" },
-  spa: { length: 7004, surface: "DRY" },
-  interlagos: { length: 4309, surface: "DRY" },
-  melbourne: { length: 5278, surface: "PARK" },
-  shanghai: { length: 5451, surface: "DRY" },
-  suzuka: { length: 5807, surface: "DRY" },
-  bahrain: { length: 5412, surface: "DRY" },
-  jeddah: { length: 6174, surface: "STREET" },
-  miami: { length: 5412, surface: "DRY" },
-  montreal: { length: 4361, surface: "PARK" },
-  barcelona: { length: 4657, surface: "DRY" },
-  austria: { length: 4318, surface: "DRY" },
-  hungaroring: { length: 4381, surface: "DRY" },
-  zandvoort: { length: 4259, surface: "DRY" },
-  madrid: { length: 5474, surface: "DRY" },
-  baku: { length: 6003, surface: "STREET" },
-  singapore: { length: 4940, surface: "STREET" },
-  austin: { length: 5513, surface: "DRY" },
-  mexico: { length: 4304, surface: "DRY" },
-  vegas: { length: 6201, surface: "STREET" },
-  qatar: { length: 5419, surface: "DRY" },
-  abudhabi: { length: 5281, surface: "DRY" },
+  monza: { length: 5793, surface: "ROAD", spec: "5.793 km · 11 turns · Road" },
+  monaco: { length: 3337, surface: "STREET", spec: "3.337 km · 19 turns · Street" },
+  silverstone: { length: 5891, surface: "ROAD", spec: "5.891 km · 18 turns · Road" },
+  spa: { length: 7004, surface: "ROAD", spec: "7.004 km · 19 turns · Road" },
+  interlagos: { length: 4309, surface: "ROAD", spec: "4.309 km · 15 turns · Road" },
+  melbourne: { length: 5278, surface: "PARK", spec: "5.278 km · 14 turns · Park" },
+  shanghai: { length: 5451, surface: "ROAD", spec: "5.451 km · 16 turns · Road" },
+  suzuka: { length: 5807, surface: "ROAD", spec: "5.807 km · 18 turns · Road" },
+  bahrain: { length: 5412, surface: "ROAD", spec: "5.412 km · 15 turns · Road" },
+  jeddah: { length: 6174, surface: "STREET", spec: "6.174 km · 27 turns · Street" },
+  miami: { length: 5412, surface: "ROAD", spec: "5.412 km · 19 turns · Road" },
+  montreal: { length: 4361, surface: "PARK", spec: "4.361 km · 14 turns · Park" },
+  barcelona: { length: 4657, surface: "ROAD", spec: "4.657 km · 14 turns · Road" },
+  austria: { length: 4318, surface: "ROAD", spec: "4.318 km · 10 turns · Road" },
+  hungaroring: { length: 4381, surface: "ROAD", spec: "4.381 km · 14 turns · Road" },
+  zandvoort: { length: 4259, surface: "ROAD", spec: "4.259 km · 14 turns · Road" },
+  madrid: { length: 5474, surface: "ROAD", spec: "5.474 km · 22 turns · Road" },
+  baku: { length: 6003, surface: "STREET", spec: "6.003 km · 20 turns · Street" },
+  singapore: { length: 4940, surface: "STREET", spec: "4.940 km · 19 turns · Street" },
+  austin: { length: 5513, surface: "ROAD", spec: "5.513 km · 20 turns · Road" },
+  mexico: { length: 4304, surface: "ROAD", spec: "4.304 km · 17 turns · Road" },
+  vegas: { length: 6201, surface: "STREET", spec: "6.201 km · 17 turns · Street" },
+  qatar: { length: 5419, surface: "ROAD", spec: "5.419 km · 16 turns · Road" },
+  abudhabi: { length: 5281, surface: "ROAD", spec: "5.281 km · 16 turns · Road" },
 };
 const layoutEntries = Object.entries(LAYOUTS);
 const layoutIds = layoutEntries.map(([id]) => id);
@@ -454,7 +471,8 @@ check(
         layout.id === id &&
         layout.length === spec.length &&
         layout.surface === spec.surface &&
-        layout.spec.includes(`${(spec.length / 1000).toFixed(2)} km`) &&
+        layout.spec === spec.spec &&
+        layout.spec.includes(`${(spec.length / 1000).toFixed(3)} km`) &&
         layout.spec.toLowerCase().includes(spec.surface.toLowerCase()) &&
         layout.name.length >= 3 &&
         layout.label.length >= 6 &&
@@ -462,11 +480,18 @@ check(
         [1, -1].includes(layout.pitSide)
       );
     }) &&
+    layoutEntries.filter(([, layout]) => layout.surface === "ROAD").length === 17 &&
+    layoutEntries.filter(([, layout]) => layout.surface === "STREET").length === 5 &&
+    layoutEntries.filter(([, layout]) => layout.surface === "PARK").length === 2 &&
     new Set(layoutEntries.map(([, layout]) => layout.abbr)).size === 24 &&
     new Set(layoutEntries.map(([, layout]) => layout.name)).size === 24 &&
     layoutGeometry.every(
       (g) =>
-        Math.abs(g.length - CIRCUIT_SPECS[g.id].length) / CIRCUIT_SPECS[g.id].length < 0.002 &&
+        // The raw sketch chords sit at most 0.04% under the official length
+        // (they are straight segments sampled off the smooth curve);
+        // createTrack() rescales them to the exact official distance, which
+        // the browser sweep asserts.
+        Math.abs(g.length - CIRCUIT_SPECS[g.id].length) / CIRCUIT_SPECS[g.id].length < 0.0005 &&
         g.closed < 0.01 &&
         // Arc-length sampling must be uniform: no duplicate samples, no
         // collapsed tangents (both were zero on runs of up to ~190 segments).
@@ -486,6 +511,176 @@ check(
   "tracksideClearance",
   layoutTrackside.every((entry) => entry.issues.length === 0),
   `tracksideClearance: ${JSON.stringify(layoutTrackside.filter((entry) => entry.issues.length))}`
+);
+
+// ------------------------------------------------------ weather and tyres
+// Clear + medium on fresh tyres is the neutral baseline: every multiplier is
+// exactly 1 so a fresh profile handles identically to its tuned stats.
+const clearMedium = conditionFactors("clear", "medium", 0);
+check(
+  "weatherDefaults",
+  DEFAULT_WEATHER === "clear" &&
+    DEFAULT_TYRE === "medium" &&
+    WEATHER_ORDER.join(",") === "clear,overcast,light_rain,heavy_rain" &&
+    TYRE_ORDER.join(",") === "soft,medium,hard,intermediate,wet" &&
+    WEATHER_ORDER.every(
+      (id) =>
+        WEATHERS[id].id === id &&
+        WEATHERS[id].label === WEATHERS[id].label.toUpperCase() &&
+        WEATHERS[id].detail.length > 20
+    ) &&
+    TYRE_ORDER.every(
+      (id) =>
+        TYRES[id].id === id &&
+        TYRES[id].name === TYRES[id].name.toUpperCase() &&
+        /^#[0-9a-f]{6}$/i.test(TYRES[id].color) &&
+        TYRES[id].detail.length > 20
+    ) &&
+    weatherFor("nope").id === "clear" &&
+    tyreFor("nope").id === "medium" &&
+    clearMedium.grip === 1 &&
+    clearMedium.power === 1 &&
+    clearMedium.brakes === 1 &&
+    clearMedium.steering === 1 &&
+    Math.abs(clearMedium.gripRatio - 1 / 1.06) < 1e-12 &&
+    Math.abs(clearMedium.wearPerLap - 1 / 3) < 1e-12 &&
+    formatWeatherGrip(clearMedium.grip) === "100%" &&
+    formatWeatherGrip(0.852) === "85%" &&
+    formatWeatherGrip(0.936) === "94%"
+);
+const WEATHER_STEPS = [
+  { id: "clear", wetness: 0, rain: 0, gripScale: 1, rivalPace: 1 },
+  { id: "overcast", wetness: 0.08, rain: 0, gripScale: 0.985, rivalPace: 0.992 },
+  { id: "light_rain", wetness: 0.55, rain: 0.45, gripScale: 0.9, rivalPace: 0.945 },
+  { id: "heavy_rain", wetness: 0.95, rain: 1, gripScale: 0.8, rivalPace: 0.88 },
+];
+check(
+  "weatherModel",
+  WEATHER_STEPS.every((step, i) => {
+    const w = WEATHERS[step.id];
+    if (
+      w.wetness !== step.wetness ||
+      w.rain !== step.rain ||
+      w.gripScale !== step.gripScale ||
+      w.rivalPace !== step.rivalPace
+    ) {
+      return false;
+    }
+    if (i === 0) return true;
+    const prev = WEATHERS[WEATHER_STEPS[i - 1].id];
+    return (
+      w.powerScale <= prev.powerScale &&
+      w.brakeScale <= prev.brakeScale &&
+      w.steerScale <= prev.steerScale &&
+      w.palette.sunIntensity < prev.palette.sunIntensity &&
+      w.palette.exposure <= prev.palette.exposure &&
+      w.palette.fogNear < prev.palette.fogNear &&
+      w.palette.fogFar < prev.palette.fogFar
+    );
+  }) &&
+    WEATHERS.light_rain.powerScale < WEATHERS.clear.powerScale &&
+    WEATHERS.heavy_rain.brakeScale < WEATHERS.light_rain.brakeScale
+);
+// Wet-weather tyres peak at their design wetness; slicks fade smoothly.
+const bestTyreAt = (wetness) =>
+  TYRE_ORDER.slice().sort(
+    (a, b) => tyreGripAtWetness(b, wetness) - tyreGripAtWetness(a, wetness)
+  )[0];
+check(
+  "tyreWetCurves",
+  bestTyreAt(WEATHERS.clear.wetness) === "soft" &&
+    bestTyreAt(WEATHERS.overcast.wetness) === "soft" &&
+    bestTyreAt(WEATHERS.light_rain.wetness) === "intermediate" &&
+    bestTyreAt(WEATHERS.heavy_rain.wetness) === "wet" &&
+    Math.abs(tyreGripAtWetness("intermediate", 0.55) - TYRES.intermediate.peakGrip) < 1e-12 &&
+    Math.abs(tyreGripAtWetness("wet", 0.9) - TYRES.wet.peakGrip) < 1e-12 &&
+    Math.abs(bestTyreGripAtWetness(0.55) - 1.04) < 1e-12 &&
+    Math.abs(bestTyreGripAtWetness(0.95) - 1.065) < 1e-12 &&
+    tyreGripAtWetness("soft", 0) > tyreGripAtWetness("medium", 0) &&
+    tyreGripAtWetness("medium", 0) > tyreGripAtWetness("hard", 0) &&
+    tyreGripAtWetness("soft", 0.95) < 0.5 &&
+    tyreGripAtWetness("intermediate", 0.95) < tyreGripAtWetness("wet", 0.95) &&
+    tyreGripAtWetness("intermediate", 0) < tyreGripAtWetness("hard", 0)
+);
+check(
+  "tyreStatus",
+  tyreStatus("soft", "clear").label === "OPTIMAL" &&
+    tyreStatus("soft", "clear").tone === "optimal" &&
+    tyreStatus("medium", "clear").label === "MATCHED" &&
+    tyreStatus("medium", "clear").tone === "matched" &&
+    tyreStatus("hard", "clear").label === "MATCHED" &&
+    tyreStatus("intermediate", "clear").label === "OFF PACE" &&
+    tyreStatus("intermediate", "clear").tone === "warn" &&
+    tyreStatus("wet", "clear").label === "WRONG TYRE" &&
+    tyreStatus("wet", "clear").tone === "bad" &&
+    tyreStatus("intermediate", "overcast").label === "OFF PACE" &&
+    tyreStatus("wet", "overcast").label === "WRONG TYRE" &&
+    tyreStatus("soft", "light_rain").label === "OFF PACE" &&
+    tyreStatus("medium", "light_rain").label === "WRONG TYRE" &&
+    tyreStatus("hard", "light_rain").label === "WRONG TYRE" &&
+    tyreStatus("intermediate", "light_rain").label === "OPTIMAL" &&
+    tyreStatus("wet", "light_rain").label === "MATCHED" &&
+    tyreStatus("soft", "heavy_rain").label === "WRONG TYRE" &&
+    tyreStatus("medium", "heavy_rain").label === "WRONG TYRE" &&
+    tyreStatus("hard", "heavy_rain").label === "WRONG TYRE" &&
+    tyreStatus("intermediate", "heavy_rain").label === "OFF PACE" &&
+    tyreStatus("wet", "heavy_rain").label === "OPTIMAL"
+);
+const heavyWet = conditionFactors("heavy_rain", "wet", 0);
+const lightInter = conditionFactors("light_rain", "intermediate", 0);
+const heavySoft = conditionFactors("heavy_rain", "soft", 0);
+const clearSoft = conditionFactors("clear", "soft", 0);
+const clearHard = conditionFactors("clear", "hard", 0);
+check(
+  "conditionFactors",
+  Math.abs(heavyWet.grip - 0.852) < 1e-12 &&
+    Math.abs(heavyWet.power - 0.816) < 1e-12 &&
+    Math.abs(heavyWet.brakes - 0.74) < 1e-12 &&
+    Math.abs(heavyWet.steering - 0.93) < 1e-12 &&
+    heavyWet.gripRatio === 1 &&
+    Math.abs(heavyWet.wearPerLap - 0.9 / 2.6) < 1e-12 &&
+    Math.abs(lightInter.grip - 0.936) < 1e-12 &&
+    Math.abs(lightInter.power - 0.9021) < 1e-12 &&
+    Math.abs(lightInter.brakes - 0.86) < 1e-12 &&
+    Math.abs(lightInter.steering - 0.97) < 1e-12 &&
+    lightInter.gripRatio === 1 &&
+    Math.abs(lightInter.wearPerLap - 1 / 2.4) < 1e-12 &&
+    // A slick in standing water loses most of its grip and spins up / locks up.
+    Math.abs(heavySoft.gripRatio - 0.462832) < 1e-5 &&
+    Math.abs(heavySoft.grip - 0.394333) < 1e-5 &&
+    Math.abs(heavySoft.power - 0.450073) < 1e-5 &&
+    Math.abs(heavySoft.brakes - 0.448846) < 1e-5 &&
+    Math.abs(clearSoft.grip - 1.06) < 1e-12 &&
+    Math.abs(clearSoft.power - 1.02) < 1e-12 &&
+    clearSoft.gripRatio === 1 &&
+    Math.abs(clearSoft.wearPerLap - 1 / 1.8) < 1e-12 &&
+    Math.abs(clearHard.grip - 0.965) < 1e-12 &&
+    Math.abs(clearHard.power - 0.995) < 1e-12 &&
+    Math.abs(clearHard.wearPerLap - 1 / 4.8) < 1e-12 &&
+    // Wear trims grip only, in a curve that steepens past 60%.
+    Math.abs(conditionFactors("clear", "medium", 0.5).grip - 0.92) < 1e-12 &&
+    conditionFactors("clear", "medium", 0.5).power === 1 &&
+    Math.abs(conditionFactors("clear", "medium", 0.9).grip - 0.82144) < 1e-12
+);
+check(
+  "tyreWearModel",
+  wearGripFactor("medium", 0) === 1 &&
+    Math.abs(wearGripFactor("soft", 1) - 0.736) < 1e-12 &&
+    Math.abs(wearGripFactor("medium", 1) - 0.7888) < 1e-12 &&
+    Math.abs(wearGripFactor("hard", 1) - 0.868) < 1e-12 &&
+    Math.abs(wearGripFactor("medium", 0.5) - 0.92) < 1e-12 &&
+    wearGripFactor("soft", 1) < wearGripFactor("medium", 1) &&
+    wearGripFactor("medium", 1) < wearGripFactor("hard", 1) &&
+    weatherWearFactor("soft", "clear") === 1 &&
+    weatherWearFactor("soft", "overcast") === 1 &&
+    weatherWearFactor("soft", "light_rain") === 1.5 &&
+    weatherWearFactor("soft", "heavy_rain") === 1.7 &&
+    weatherWearFactor("intermediate", "clear") === 2.3 &&
+    weatherWearFactor("intermediate", "light_rain") === 1 &&
+    weatherWearFactor("intermediate", "heavy_rain") === 1.15 &&
+    weatherWearFactor("wet", "clear") === 3 &&
+    weatherWearFactor("wet", "light_rain") === 1.15 &&
+    weatherWearFactor("wet", "heavy_rain") === 0.9
 );
 
 const pools = { layouts: ["monza", "monaco"], cars: ["f26", "lmdh"] };
@@ -536,6 +731,35 @@ check(
   challengeFromSearch("?daily=2026-12-14", pools)?.id === dailyA.id &&
     challengeFromSearch("?weekly=2026-W51", pools)?.id === "weekly-2026-W51" &&
     challengeFromSearch("", pools) === null
+);
+// Conditions are drawn after the tune so the original layout/car/setup picks
+// are unchanged. Wet events fit the matching tyre; dry events rotate slicks.
+const weatherChallenges = [];
+for (let i = 0; i < 60; i += 1) {
+  weatherChallenges.push(challengeFor("daily", new Date(2026, 0, 1 + i)));
+}
+check(
+  "challengeWeather",
+  weatherChallenges.every(
+    (c) =>
+      WEATHER_ORDER.includes(c.weatherId) &&
+      TYRE_ORDER.includes(c.tyreId) &&
+      (c.weatherId === "light_rain"
+        ? c.tyreId === "intermediate"
+        : c.weatherId === "heavy_rain"
+          ? c.tyreId === "wet"
+          : ["soft", "medium", "hard"].includes(c.tyreId))
+  ) &&
+    new Set(weatherChallenges.map((c) => c.weatherId)).size === 4 &&
+    new Set(weatherChallenges.map((c) => c.tyreId)).size === 5 &&
+    dailyA.layoutId === "monza" &&
+    dailyA.carId === "f26" &&
+    dailyA.tune.power === 0.92 &&
+    dailyA.tune.grip === 1.06 &&
+    dailyA.tune.brakes === 0.98 &&
+    dailyA.tune.steering === 0.98 &&
+    dailyA.weatherId === "clear" &&
+    dailyA.tyreId === "soft"
 );
 
 const targets = medalTargets(80);
@@ -680,6 +904,24 @@ const requiredIds = [
   "pause-phone",
   "phone-connect-label",
   "phone-new-code",
+  "weather-badge",
+  "weather-label",
+  "weather-grip",
+  "tyre-row",
+  "tyre-dot",
+  "tyre-name",
+  "tyre-fill",
+  "tyre-life",
+  "tyre-picker",
+  "tyre-note",
+  "tyre-dry-fill",
+  "tyre-dry-val",
+  "tyre-wet-fill",
+  "tyre-wet-val",
+  "tyre-life-fill",
+  "tyre-life-val",
+  "weather-picker",
+  "weather-note",
 ];
 check(
   "markup",
@@ -689,6 +931,9 @@ check(
     ["easy", "moderate", "hard"].every((id) =>
       html.includes(`data-difficulty="${id}"`)
     ) &&
+    html.includes('data-tab="tyres"') &&
+    html.includes('data-panel="tyres"') &&
+    html.includes('class="map-meta"') &&
     html.includes("Autodromo Nazionale Monza") &&
     !html.includes("Tarmadrome") &&
     !html.includes("TARMADROME")
@@ -711,6 +956,21 @@ check(
     ".badge.difficulty",
     ".hud-phone",
     ".phone-start:disabled",
+    ".tyre-row",
+    ".tyre-row.worn",
+    ".tyre-dot",
+    ".tyre-track",
+    ".tyre-life.low",
+    ".tyre-option",
+    ".tyre-badge",
+    ".tyre-note[data-tone=\"optimal\"]",
+    ".tyre-note[data-tone=\"matched\"]",
+    ".tyre-note[data-tone=\"warn\"]",
+    ".tyre-note[data-tone=\"bad\"]",
+    ".weather-chip[data-weather=\"heavy_rain\"]",
+    ".weather-option[data-weather=\"heavy_rain\"] .weather-swatch",
+    ".weather-option[data-weather=\"clear\"] .weather-swatch",
+    ".map-meta",
   ].every((selector) => css.includes(selector))
 );
 
@@ -807,6 +1067,46 @@ try {
       document.querySelectorAll("#layout-picker [data-layout]")
     ).map((button) => button.dataset.layout),
     storedDifficulty: window.localStorage.getItem("tarmac.difficulty"),
+    weather: window.__tarmac.weather,
+    tyre: window.__tarmac.tyre,
+    tyreWear: window.__tarmac.tyreWear,
+    snapshotWeather: window.__tarmac.snapshot().weather,
+    snapshotTyre: window.__tarmac.snapshot().tyre,
+    snapshotWear: window.__tarmac.snapshot().tyreWear,
+    handling: window.__tarmac.handling,
+    stats: window.__tarmac.stats,
+    weatherInfo: window.__tarmac.weatherInfo,
+    storedWeather: window.localStorage.getItem("tarmac.weather"),
+    storedTyre: window.localStorage.getItem("tarmac.tyre"),
+    weathers: window.__tarmac.weathers,
+    tyres: window.__tarmac.tyres,
+    chip: document.getElementById("weather-badge").dataset.weather,
+    chipTitle: document.getElementById("weather-badge").title,
+    weatherLabel: document.getElementById("weather-label").textContent,
+    weatherGrip: document.getElementById("weather-grip").textContent,
+    tyreRow: document.getElementById("tyre-row").dataset.tyre,
+    tyreDot: document.getElementById("tyre-dot").textContent,
+    tyreName: document.getElementById("tyre-name").textContent,
+    tyreLife: document.getElementById("tyre-life").textContent,
+    tyreFill: document.getElementById("tyre-fill").style.width,
+    tyreNote: document.getElementById("tyre-note").textContent,
+    tyreTone: document.getElementById("tyre-note").dataset.tone,
+    tyreOptions: Array.from(
+      document.querySelectorAll("#tyre-picker [data-tyre]")
+    ).map((button) => button.dataset.tyre),
+    weatherOptions: Array.from(
+      document.querySelectorAll("#weather-picker [data-weather]")
+    ).map((button) => button.dataset.weather),
+    weatherSwatches: document.querySelectorAll("#weather-picker .weather-swatch").length,
+    tyreBadges: Array.from(document.querySelectorAll("#tyre-picker .tyre-badge")).map(
+      (badge) => badge.textContent
+    ),
+    activeTyre: document.querySelector("#tyre-picker .active")?.dataset.tyre,
+    activeWeather: document.querySelector("#weather-picker .active")?.dataset.weather,
+    tabs: Array.from(document.querySelectorAll(".config-tabs [data-tab]")).map(
+      (button) => button.dataset.tab
+    ),
+    tyresPanel: Boolean(document.querySelector('.tab-panel[data-panel="tyres"]')),
   }));
   check(
     "bootHotlap",
@@ -830,8 +1130,61 @@ try {
       boot.layoutButtons.length === 24 &&
       boot.layoutButtons.join(",") === expectedOrder &&
       boot.circuitName === "Autodromo Nazionale Monza" &&
-      boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
-      boot.trackLabel === "MONZA · DRY"
+      boot.circuitSpec === "5.793 km · 11 turns · Road" &&
+      boot.circuitSpec === CIRCUIT_SPECS.monza.spec &&
+      boot.trackLabel === "MONZA · ROAD"
+  );
+  check(
+    "bootConditions",
+    boot.weather === "clear" &&
+      boot.tyre === "medium" &&
+      boot.tyreWear === 0 &&
+      boot.snapshotWeather === "clear" &&
+      boot.snapshotTyre === "medium" &&
+      boot.snapshotWear === 0 &&
+      boot.storedWeather === null &&
+      boot.storedTyre === null &&
+      boot.weathers.join(",") === "clear,overcast,light_rain,heavy_rain" &&
+      boot.tyres.join(",") === "soft,medium,hard,intermediate,wet" &&
+      boot.chip === "clear" &&
+      boot.chipTitle === WEATHERS.clear.detail &&
+      boot.weatherLabel === "CLEAR" &&
+      boot.weatherGrip === "100% GRIP" &&
+      boot.tyreRow === "medium" &&
+      boot.tyreDot === "M" &&
+      boot.tyreName === "MEDIUM" &&
+      boot.tyreLife === "100%" &&
+      boot.tyreFill === "100%" &&
+      boot.tyreNote === "MEDIUM · MATCHED · Balanced pace · race default" &&
+      boot.tyreTone === "matched" &&
+      boot.tyreOptions.join(",") === "soft,medium,hard,intermediate,wet" &&
+      boot.weatherOptions.join(",") === "clear,overcast,light_rain,heavy_rain" &&
+      boot.weatherSwatches === 4 &&
+      boot.tyreBadges.join("") === "SMHIW" &&
+      boot.activeTyre === "medium" &&
+      boot.activeWeather === "clear" &&
+      boot.tabs.join(",") === "paint,wheels,tune,tyres" &&
+      boot.tyresPanel &&
+      JSON.stringify(boot.handling) === JSON.stringify(boot.stats) &&
+      boot.weatherInfo.weather === "clear" &&
+      boot.weatherInfo.tyre === "medium" &&
+      boot.weatherInfo.gripFactor === 1 &&
+      Math.abs(boot.weatherInfo.gripRatio - 1 / 1.06) < 1e-12 &&
+      boot.weatherInfo.grip === boot.stats.grip &&
+      boot.weatherInfo.baseGrip === boot.stats.grip &&
+      boot.weatherInfo.wear === 0 &&
+      boot.weatherInfo.wetness === 0 &&
+      boot.weatherInfo.rain === 0 &&
+      boot.weatherInfo.rainVisible === false &&
+      boot.weatherInfo.rainCount === 0 &&
+      boot.weatherInfo.appliedWetness === 0 &&
+      boot.weatherInfo.exposure === 1 &&
+      boot.weatherInfo.sunIntensity === WEATHERS.clear.palette.sunIntensity &&
+      boot.weatherInfo.skyTop === WEATHERS.clear.palette.skyTop &&
+      boot.weatherInfo.fogColor === WEATHERS.clear.palette.fogColor &&
+      boot.weatherInfo.fogNear === 520 &&
+      Math.abs(boot.weatherInfo.wearPerLap - 1 / 3) < 1e-12,
+    `bootConditions: ${JSON.stringify(boot)}`
   );
 
   // Every circuit is playable from the picker, and no instanced tree, bush or
@@ -868,10 +1221,13 @@ try {
         // Built-track sanity: every tangent is a unit vector and the mountain
         // ridge rings enclose the whole centreline instead of cutting across it.
         let minSegment = Infinity;
+        let polyLength = 0;
         for (let i = 0; i < t.segments; i += 1) {
           const a = t.points[i];
           const b = t.points[(i + 1) % t.segments];
-          minSegment = Math.min(minSegment, Math.hypot(b.x - a.x, b.z - a.z));
+          const segment = Math.hypot(b.x - a.x, b.z - a.z);
+          minSegment = Math.min(minSegment, segment);
+          polyLength += segment;
         }
         const unitTangents = t.tangents.every(
           (v) => Math.abs(Math.hypot(v.x, v.z) - 1) < 1e-6
@@ -897,6 +1253,8 @@ try {
           minDistance: Math.round(minDistance * 100) / 100,
           worst,
           minSegment: Math.round(minSegment * 100) / 100,
+          polyLength: Math.round(polyLength * 1000) / 1000,
+          cumEnd: Math.round(t.cum[t.segments] * 1000) / 1000,
           unitTangents,
           trackReach: Math.round(trackReach),
           ridges,
@@ -917,10 +1275,16 @@ try {
         return (
           entry.id === EXPECTED_LAYOUT_IDS[index] &&
           spec &&
-          Math.abs(entry.length - spec.length) <= spec.length * 0.002 &&
+          // The driven lap, the sampled polyline and the distance table all
+          // equal the real official length to the metre (not rounded).
+          entry.length === spec.length &&
+          Math.abs(entry.polyLength - spec.length) < 0.01 &&
+          entry.cumEnd === spec.length &&
           entry.surface === spec.surface &&
+          entry.spec === spec.spec &&
           entry.spec.toLowerCase().includes(spec.surface.toLowerCase()) &&
           entry.nameText === LAYOUTS[entry.id].label &&
+          entry.specText === spec.spec &&
           entry.specText === entry.spec &&
           entry.trackLabel === `${entry.name} · ${entry.surface}` &&
           entry.title.includes(entry.label) &&
@@ -1017,6 +1381,8 @@ try {
   const beforeChallenge = await page.evaluate(() => ({
     layout: window.__tarmac.snapshot().layout,
     car: window.__tarmac.snapshot().car,
+    weather: window.__tarmac.weather,
+    tyre: window.__tarmac.tyre,
   }));
 
   await page.click("#challenges-button");
@@ -1024,6 +1390,8 @@ try {
   const challengeSheet = await page.evaluate(() => ({
     tiles: document.querySelectorAll(".challenge-tile").length,
     dailyKind: document.querySelector(".challenge-tile.daily .challenge-kind")?.textContent,
+    meta: document.querySelector(".challenge-tile.daily .challenge-meta")?.textContent,
+    daily: window.__tarmac.daily(),
     tune: document.querySelector(".challenge-tile.daily .challenge-tune")?.textContent,
     targets: document.querySelectorAll(".challenge-tile.daily .tier").length,
     startButtons: document.querySelectorAll(".challenge-tile .challenge-start").length,
@@ -1032,9 +1400,13 @@ try {
     "challengeSheet",
     challengeSheet.tiles >= 2 &&
       challengeSheet.dailyKind === "daily" &&
+      challengeSheet.meta.includes(weatherFor(challengeSheet.daily.weatherId).label) &&
+      challengeSheet.meta.includes(`${tyreFor(challengeSheet.daily.tyreId).name} TYRES`) &&
+      challengeSheet.meta.includes("3 LAPS") &&
       challengeSheet.targets === 3 &&
       challengeSheet.startButtons >= 2 &&
-      challengeSheet.tune.includes("PWR")
+      challengeSheet.tune.includes("PWR"),
+    `challengeSheet: ${JSON.stringify(challengeSheet)}`
   );
 
   await page.click(".challenge-tile.daily .challenge-start");
@@ -1053,6 +1425,15 @@ try {
       document.querySelectorAll("#difficulty-toggle button")
     ).every((button) => button.disabled),
     difficultyBadgeHidden: document.getElementById("difficulty-badge").hidden,
+    weather: window.__tarmac.weather,
+    tyre: window.__tarmac.tyre,
+    tyreWear: window.__tarmac.tyreWear,
+    conditionsDisabled: Array.from(
+      document.querySelectorAll("#tyre-picker [data-tyre], #weather-picker [data-weather]")
+    ).every((button) => button.disabled),
+    conditionButtons: document.querySelectorAll(
+      "#tyre-picker [data-tyre], #weather-picker [data-weather]"
+    ).length,
   }));
   check(
     "challengeStart",
@@ -1060,13 +1441,21 @@ try {
       challengeState.snapshot.mode === "challenge" &&
       challengeState.snapshot.layout === challengeState.challenge.layoutId &&
       challengeState.snapshot.car === challengeState.challenge.carId &&
+      challengeState.snapshot.weather === challengeState.challenge.weatherId &&
+      challengeState.snapshot.tyre === challengeState.challenge.tyreId &&
+      challengeState.weather === challengeState.challenge.weatherId &&
+      challengeState.tyre === challengeState.challenge.tyreId &&
+      challengeState.tyreWear === 0 &&
+      challengeState.conditionButtons === 9 &&
+      challengeState.conditionsDisabled &&
       challengeState.modalHidden &&
       challengeState.badge === "DAILY" &&
       challengeState.label === "START CHALLENGE" &&
       challengeState.storedMode === "hotlap" &&
       challengeState.difficulty === "moderate" &&
       challengeState.difficultyDisabled &&
-      challengeState.difficultyBadgeHidden
+      challengeState.difficultyBadgeHidden,
+    `challengeStart: ${JSON.stringify(challengeState)}`
   );
 
   await page.evaluate(() => window.__tarmac.skipCountdown());
@@ -1147,14 +1536,29 @@ try {
     mode: window.__tarmac.snapshot().mode,
     layout: window.__tarmac.snapshot().layout,
     car: window.__tarmac.snapshot().car,
+    weather: window.__tarmac.weather,
+    tyre: window.__tarmac.tyre,
+    tyreWear: window.__tarmac.tyreWear,
+    chip: document.getElementById("weather-badge").dataset.weather,
+    tyreRow: document.getElementById("tyre-row").dataset.tyre,
     badge: document.getElementById("mode-badge").textContent,
+    conditionsEnabled: Array.from(
+      document.querySelectorAll("#tyre-picker [data-tyre], #weather-picker [data-weather]")
+    ).every((button) => !button.disabled),
   }));
   check(
     "challengeExit",
     challengeExit.mode === "hotlap" &&
       challengeExit.layout === beforeChallenge.layout &&
       challengeExit.car === beforeChallenge.car &&
-      challengeExit.badge === "PRACTICE"
+      challengeExit.weather === beforeChallenge.weather &&
+      challengeExit.tyre === beforeChallenge.tyre &&
+      challengeExit.tyreWear === 0 &&
+      challengeExit.chip === beforeChallenge.weather &&
+      challengeExit.tyreRow === beforeChallenge.tyre &&
+      challengeExit.conditionsEnabled &&
+      challengeExit.badge === "PRACTICE",
+    `challengeExit: ${JSON.stringify({ challengeExit, beforeChallenge })}`
   );
 
   await page.click('#mode-toggle [data-mode="race"]');
@@ -1774,6 +2178,88 @@ try {
     timeout: 15000,
   });
 
+  // Weather reaches the AI field: switching the garage to heavy rain and wets
+  // rebuilds the cached rival grid under the wet pace profile, and the race
+  // HUD shows the conditions.
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.setWeather("heavy_rain");
+    t.setTyre("wet");
+  });
+  await page.click("#start-button");
+  await page.waitForFunction(
+    () => window.__tarmac.snapshot().running && window.__tarmac.snapshot().mode === "race",
+    null,
+    { timeout: 15000 }
+  );
+  await page.evaluate(() => window.__tarmac.skipCountdown());
+  await page.waitForFunction(
+    () =>
+      window.__tarmac.rivalEntries.length === 11 &&
+      window.__tarmac.rivalEntries.every((entry) => entry.modelStatus === "ready"),
+    null,
+    { timeout: 120000 }
+  );
+  const wetRace = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      weather: t.weather,
+      tyre: t.tyre,
+      rivalWeather: t.rivalWeather,
+      info: t.weatherInfo,
+      handling: t.handling,
+      stats: t.stats,
+      rivals: t.rivalEntries.length,
+      paces: t.rivalEntries.map((entry) => entry.pace),
+      chip: document.getElementById("weather-badge").dataset.weather,
+      weatherLabel: document.getElementById("weather-label").textContent,
+      weatherGrip: document.getElementById("weather-grip").textContent,
+      tyreRow: document.getElementById("tyre-row").dataset.tyre,
+      tyreDot: document.getElementById("tyre-dot").textContent,
+      tyreName: document.getElementById("tyre-name").textContent,
+      tyreLife: document.getElementById("tyre-life").textContent,
+    };
+  });
+  check(
+    "raceWeather",
+    wetRace.weather === "heavy_rain" &&
+      wetRace.tyre === "wet" &&
+      wetRace.rivalWeather === "heavy_rain" &&
+      wetRace.rivals === 11 &&
+      wetRace.paces.every((pace, i) => Math.abs(pace - (0.97 - 0.008 * i)) < 1e-9) &&
+      wetRace.info.wetness === 0.95 &&
+      wetRace.info.appliedWetness === 0.95 &&
+      wetRace.info.rainVisible === true &&
+      wetRace.info.rainCount === 1100 &&
+      Math.abs(wetRace.info.gripFactor - 0.852) < 1e-12 &&
+      Math.abs(wetRace.handling.grip - wetRace.stats.grip * 0.852) < 1e-9 &&
+      Math.abs(wetRace.handling.power - wetRace.stats.power * 0.816) < 1e-9 &&
+      Math.abs(wetRace.handling.brakes - wetRace.stats.brakes * 0.74) < 1e-9 &&
+      Math.abs(wetRace.handling.steering - wetRace.stats.steering * 0.93) < 1e-9 &&
+      wetRace.chip === "heavy_rain" &&
+      wetRace.weatherLabel === "HEAVY RAIN" &&
+      wetRace.weatherGrip === "85% GRIP" &&
+      wetRace.tyreRow === "wet" &&
+      wetRace.tyreDot === "W" &&
+      wetRace.tyreName === "WET" &&
+      wetRace.tyreLife === "100%",
+    `raceWeather: ${JSON.stringify(wetRace)}`
+  );
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.quitToMenu();
+    t.setWeather("clear");
+    t.setTyre("medium");
+  });
+  await page.waitForFunction(
+    () =>
+      !window.__tarmac.snapshot().running &&
+      window.__tarmac.weather === "clear" &&
+      window.__tarmac.tyre === "medium",
+    null,
+    { timeout: 15000 }
+  );
+
   // Ghost + medal round trip in hotlap.
   await page.click('#mode-toggle [data-mode="hotlap"]');
   const syntheticTime = await page.evaluate(() => {
@@ -1866,6 +2352,915 @@ try {
       shared.layout === shared.expectedLayout &&
       shared.car === shared.expectedCar &&
       shared.storedMode === "hotlap"
+  );
+
+  // ----------------------------------------------- weather and tyres (UI)
+  // The shared challenge just ran on a clean profile, so clear the two stored
+  // condition keys and reload to prove a fresh profile opens on clear/medium.
+  function readConditions() {
+    const t = window.__tarmac;
+    const chip = document.getElementById("weather-badge");
+    const row = document.getElementById("tyre-row");
+    const note = document.getElementById("tyre-note");
+    const life = document.getElementById("tyre-life");
+    const dot = document.getElementById("tyre-dot");
+    const fill = document.getElementById("tyre-fill");
+    const lifeFill = document.getElementById("tyre-life-fill");
+    const weatherNote = document.getElementById("weather-note");
+    const buttons = Array.from(
+      document.querySelectorAll(
+        "#tyre-picker [data-tyre], #weather-picker [data-weather]"
+      )
+    );
+    const snapshot = t.snapshot();
+    return {
+      mode: snapshot.mode,
+      running: snapshot.running,
+      paused: snapshot.paused,
+      layout: snapshot.layout,
+      car: snapshot.car,
+      weather: t.weather,
+      tyre: t.tyre,
+      tyreWear: t.tyreWear,
+      storedWeather: window.localStorage.getItem("tarmac.weather"),
+      storedTyre: window.localStorage.getItem("tarmac.tyre"),
+      snapshot: {
+        weather: snapshot.weather,
+        tyre: snapshot.tyre,
+        tyreWear: snapshot.tyreWear,
+      },
+      handling: t.handling,
+      stats: t.stats,
+      info: t.weatherInfo,
+      trackFogFar: t.track.fogFar,
+      trackLength: t.track.length,
+      chip: chip.dataset.weather,
+      chipTitle: chip.title,
+      weatherLabel: document.getElementById("weather-label").textContent,
+      weatherGrip: document.getElementById("weather-grip").textContent,
+      weatherNote: weatherNote.textContent,
+      tyreRow: row.dataset.tyre,
+      tyreWorn: row.classList.contains("worn"),
+      tyreDot: dot.textContent,
+      tyreDotColor: dot.style.getPropertyValue("--tyre"),
+      tyreName: document.getElementById("tyre-name").textContent,
+      tyreLife: life.textContent,
+      tyreLifeLow: life.classList.contains("low"),
+      tyreLifeColor: getComputedStyle(life).color,
+      keyColor: getComputedStyle(row.querySelector(".tyre-head .key")).color,
+      tyreFill: fill.style.width,
+      tyreFillColor: fill.style.backgroundColor,
+      tyreNote: note.textContent,
+      tyreTone: note.dataset.tone,
+      tyreNoteTitle: note.title,
+      dryVal: document.getElementById("tyre-dry-val").textContent,
+      wetVal: document.getElementById("tyre-wet-val").textContent,
+      lifeVal: document.getElementById("tyre-life-val").textContent,
+      lifeFill: lifeFill.style.width,
+      lifeFillColor: lifeFill.style.backgroundColor,
+      activeTyre: document.querySelector("#tyre-picker .active")?.dataset.tyre ?? null,
+      activeWeather:
+        document.querySelector("#weather-picker .active")?.dataset.weather ?? null,
+      pressedTyres: Array.from(document.querySelectorAll("#tyre-picker [data-tyre]"))
+        .filter((button) => button.getAttribute("aria-pressed") === "true")
+        .map((button) => button.dataset.tyre),
+      pressedWeather: Array.from(
+        document.querySelectorAll("#weather-picker [data-weather]")
+      )
+        .filter((button) => button.getAttribute("aria-pressed") === "true")
+        .map((button) => button.dataset.weather),
+      enabledConditions: buttons.every((button) => !button.disabled),
+      disabledConditions: buttons.filter((button) => button.disabled).length,
+      conditionButtons: buttons.length,
+    };
+  }
+  const hexToRgb = (hex) => {
+    const n = Number.parseInt(hex.slice(1), 16);
+    return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+  };
+  // Handling multipliers must sit exactly on top of the tuned base stats, and
+  // the HUD/garage readouts must agree with the pure model for the same wear.
+  function matchesFactors(state, weatherId, tyreId, wear) {
+    const f = conditionFactors(weatherId, tyreId, wear);
+    return (
+      state.weather === weatherId &&
+      state.tyre === tyreId &&
+      Math.abs(state.handling.grip - state.stats.grip * f.grip) < 1e-9 &&
+      Math.abs(state.handling.power - state.stats.power * f.power) < 1e-9 &&
+      Math.abs(state.handling.brakes - state.stats.brakes * f.brakes) < 1e-9 &&
+      Math.abs(state.handling.steering - state.stats.steering * f.steering) < 1e-9 &&
+      Math.abs(state.info.gripFactor - f.grip) < 1e-12 &&
+      Math.abs(state.info.gripRatio - f.gripRatio) < 1e-12 &&
+      Math.abs(state.info.wearPerLap - f.wearPerLap) < 1e-12 &&
+      Math.abs(state.info.grip - state.stats.grip * f.grip) < 1e-9 &&
+      Math.abs(state.info.baseGrip - state.stats.grip) < 1e-12 &&
+      state.weatherGrip === `${formatWeatherGrip(f.grip)} GRIP`
+    );
+  }
+  function matchesConditionUi(state, weatherId, tyreId, wear = 0) {
+    const weather = WEATHERS[weatherId];
+    const tyre = TYRES[tyreId];
+    const status = tyreStatus(tyreId, weatherId);
+    const factors = conditionFactors(weatherId, tyreId, wear);
+    const life = Math.max(0, Math.min(100, Math.round((1 - wear) * 100)));
+    const worn = wear >= 0.85;
+    const rgb = hexToRgb(tyre.color);
+    return (
+      state.snapshot.weather === weatherId &&
+      state.snapshot.tyre === tyreId &&
+      state.chip === weatherId &&
+      state.chipTitle === weather.detail &&
+      state.weatherLabel === weather.label &&
+      state.weatherGrip === `${formatWeatherGrip(factors.grip)} GRIP` &&
+      state.weatherNote === weather.detail &&
+      state.tyreRow === tyreId &&
+      state.tyreWorn === worn &&
+      state.tyreDot === tyre.code &&
+      state.tyreDotColor === tyre.color &&
+      state.tyreName === tyre.name &&
+      state.tyreLife === `${life}%` &&
+      state.tyreLifeLow === worn &&
+      state.tyreFill === `${life}%` &&
+      state.tyreFillColor === rgb &&
+      state.tyreNote === `${tyre.name} · ${status.label} · ${tyre.blurb}` &&
+      state.tyreTone === status.tone &&
+      state.tyreNoteTitle === tyre.detail &&
+      state.dryVal === formatWeatherGrip(tyreGripAtWetness(tyreId, 0)) &&
+      state.wetVal === formatWeatherGrip(tyreGripAtWetness(tyreId, 1)) &&
+      state.lifeVal === `${life}%` &&
+      state.lifeFill === `${life}%` &&
+      state.lifeFillColor === rgb &&
+      state.activeTyre === tyreId &&
+      state.activeWeather === weatherId &&
+      state.pressedTyres.join(",") === tyreId &&
+      state.pressedWeather.join(",") === weatherId &&
+      state.tyreLifeColor === (worn ? "rgb(255, 140, 132)" : "rgb(217, 221, 226)") &&
+      (!worn || state.keyColor === "rgb(255, 140, 132)")
+    );
+  }
+  function matchesScene(state, weatherId) {
+    const p = WEATHERS[weatherId].palette;
+    return (
+      state.info.sunStrength === p.sunStrength &&
+      state.info.skyTop === p.skyTop &&
+      state.info.sunIntensity === p.sunIntensity &&
+      state.info.fogColor === p.fogColor &&
+      Math.abs(state.info.fogNear - 520 * p.fogNear) < 1e-9 &&
+      Math.abs(state.info.fogFar - state.trackFogFar * p.fogFar) < 1e-9 &&
+      state.info.exposure === p.exposure
+    );
+  }
+  function matchesWeatherBody(state, weatherId) {
+    const w = WEATHERS[weatherId];
+    return (
+      state.info.weather === weatherId &&
+      state.info.weatherLabel === w.label &&
+      state.info.wetness === w.wetness &&
+      state.info.rain === w.rain &&
+      state.info.rainVisible === w.rain > 0 &&
+      state.info.rainCount === Math.round(1100 * w.rain) &&
+      Math.abs(state.info.appliedWetness - w.wetness) < 1e-9
+    );
+  }
+  function matchesTyreBody(state, tyreId, wear) {
+    const tyre = TYRES[tyreId];
+    return (
+      state.info.tyre === tyreId &&
+      state.info.tyreName === tyre.name &&
+      state.info.tyreCode === tyre.code &&
+      state.info.wear === wear &&
+      state.tyreWear === wear &&
+      state.snapshot.tyreWear === wear
+    );
+  }
+
+  await page.evaluate(() => {
+    window.localStorage.removeItem("tarmac.weather");
+    window.localStorage.removeItem("tarmac.tyre");
+  });
+  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
+  await page
+    .waitForFunction(
+      () => {
+        const status = window.__tarmac?.modelStatus;
+        return status && status !== "loading";
+      },
+      null,
+      { timeout: 60000 }
+    )
+    .catch(() => {});
+  await page.waitForTimeout(700);
+
+  const wxSetup = await page.evaluate(() => ({
+    tyreOptions: Array.from(document.querySelectorAll("#tyre-picker [data-tyre]")).map(
+      (button) => button.dataset.tyre
+    ),
+    weatherOptions: Array.from(
+      document.querySelectorAll("#weather-picker [data-weather]")
+    ).map((button) => button.dataset.weather),
+    swatches: document.querySelectorAll("#weather-picker .weather-swatch").length,
+    badges: Array.from(document.querySelectorAll("#tyre-picker .tyre-badge")).map(
+      (badge) => badge.textContent
+    ),
+    tabs: Array.from(document.querySelectorAll(".config-tabs [data-tab]")).map(
+      (button) => button.dataset.tab
+    ),
+    tabLabels: Array.from(document.querySelectorAll(".config-tabs [data-tab]")).map(
+      (button) => button.textContent.trim()
+    ),
+    panels: Array.from(document.querySelectorAll(".tab-panel")).map(
+      (panel) => panel.dataset.panel
+    ),
+    weatherBlurbs: Array.from(
+      document.querySelectorAll("#weather-picker [data-weather] em")
+    ).map((node) => node.textContent),
+    tyreBlurbs: Array.from(document.querySelectorAll("#tyre-picker [data-tyre] em")).map(
+      (node) => node.textContent
+    ),
+  }));
+  const wxBoot = await page.evaluate(readConditions);
+  check(
+    "wxBoot",
+    wxSetup.tyreOptions.join(",") === TYRE_ORDER.join(",") &&
+      wxSetup.weatherOptions.join(",") === WEATHER_ORDER.join(",") &&
+      wxSetup.swatches === 4 &&
+      wxSetup.badges.join("") === "SMHIW" &&
+      wxSetup.tabs.join(",") === "paint,wheels,tune,tyres" &&
+      wxSetup.tabLabels.join(",") === "PAINT,WHEELS,TUNE,TYRES" &&
+      wxSetup.panels.join(",") === "paint,wheels,tune,tyres" &&
+      wxSetup.weatherBlurbs.join("|") ===
+        WEATHER_ORDER.map((id) => WEATHERS[id].blurb).join("|") &&
+      wxSetup.tyreBlurbs.join("|") === TYRE_ORDER.map((id) => TYRES[id].blurb).join("|") &&
+      wxBoot.mode === "hotlap" &&
+      wxBoot.running === false &&
+      wxBoot.storedWeather === null &&
+      wxBoot.storedTyre === null &&
+      wxBoot.tyreWear === 0 &&
+      JSON.stringify(wxBoot.handling) === JSON.stringify(wxBoot.stats) &&
+      wxBoot.enabledConditions &&
+      wxBoot.conditionButtons === 9 &&
+      matchesFactors(wxBoot, "clear", "medium", 0) &&
+      matchesConditionUi(wxBoot, "clear", "medium", 0) &&
+      matchesScene(wxBoot, "clear") &&
+      matchesWeatherBody(wxBoot, "clear") &&
+      matchesTyreBody(wxBoot, "medium", 0) &&
+      wxBoot.info.gripFactor === 1 &&
+      Math.abs(wxBoot.info.gripRatio - 1 / 1.06) < 1e-12 &&
+      wxBoot.weatherGrip === "100% GRIP" &&
+      wxBoot.tyreNote === "MEDIUM · MATCHED · Balanced pace · race default" &&
+      wxBoot.tyreTone === "matched",
+    `wxBoot: ${JSON.stringify({ wxSetup, wxBoot })}`
+  );
+
+  // The TYRES tab reveals both condition pickers; its panel animates in.
+  await page.click('.config-tabs [data-tab="tyres"]');
+  await page.waitForFunction(
+    () => {
+      const panel = document.querySelector('.tab-panel[data-panel="tyres"]');
+      return panel && !panel.hidden && Number(getComputedStyle(panel).opacity) > 0.99;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  const tyresTab = await page.evaluate(() => ({
+    panelsVisible: Array.from(document.querySelectorAll(".tab-panel"))
+      .filter((node) => !node.hidden)
+      .map((node) => node.dataset.panel),
+    opacity: Number(
+      getComputedStyle(document.querySelector('.tab-panel[data-panel="tyres"]')).opacity
+    ),
+    tab: document.querySelector(".config-tabs .active")?.dataset.tab,
+    selected: Array.from(document.querySelectorAll(".config-tabs [data-tab]"))
+      .filter((button) => button.getAttribute("aria-selected") === "true")
+      .map((button) => button.dataset.tab),
+  }));
+  check(
+    "tyresTab",
+    tyresTab.panelsVisible.join(",") === "tyres" &&
+      tyresTab.opacity > 0.99 &&
+      tyresTab.tab === "tyres" &&
+      tyresTab.selected.join(",") === "tyres",
+    `tyresTab: ${JSON.stringify(tyresTab)}`
+  );
+
+  // Real clicks on the pickers: heavy rain + full wets, visibly stored.
+  await page.click('#weather-picker [data-weather="heavy_rain"]');
+  await page.click('#tyre-picker [data-tyre="wet"]');
+  const heavy = await page.evaluate(readConditions);
+  check(
+    "wxHeavyUI",
+    heavy.storedWeather === "heavy_rain" &&
+      heavy.storedTyre === "wet" &&
+      heavy.tyreWear === 0 &&
+      heavy.enabledConditions &&
+      matchesFactors(heavy, "heavy_rain", "wet", 0) &&
+      matchesConditionUi(heavy, "heavy_rain", "wet", 0) &&
+      matchesScene(heavy, "heavy_rain") &&
+      matchesWeatherBody(heavy, "heavy_rain") &&
+      matchesTyreBody(heavy, "wet", 0) &&
+      heavy.info.wetness === 0.95 &&
+      heavy.info.rain === 1 &&
+      heavy.info.rainVisible === true &&
+      heavy.info.rainCount === 1100 &&
+      heavy.info.appliedWetness === 0.95 &&
+      heavy.info.sunStrength === 0 &&
+      heavy.info.skyTop === 0x2b333d &&
+      heavy.info.sunIntensity === 0.45 &&
+      heavy.info.fogColor === 0x6b7580 &&
+      Math.abs(heavy.info.fogNear - 520 * 0.38) < 1e-9 &&
+      Math.abs(heavy.info.fogFar - heavy.trackFogFar * 0.48) < 1e-9 &&
+      heavy.info.exposure === 0.82 &&
+      Math.abs(heavy.info.gripFactor - 0.852) < 1e-12 &&
+      heavy.weatherLabel === "HEAVY RAIN" &&
+      heavy.weatherGrip === "85% GRIP" &&
+      heavy.tyreName === "WET" &&
+      heavy.tyreNote === "WET · OPTIMAL · Heavy rain · standing water" &&
+      heavy.tyreTone === "optimal" &&
+      heavy.dryVal === "64%" &&
+      heavy.wetVal === "105%" &&
+      heavy.lifeVal === "100%" &&
+      Math.abs(heavy.handling.power - heavy.stats.power * 0.816) < 1e-9 &&
+      Math.abs(heavy.handling.brakes - heavy.stats.brakes * 0.74) < 1e-9 &&
+      Math.abs(heavy.handling.steering - heavy.stats.steering * 0.93) < 1e-9 &&
+      Math.abs(heavy.info.wearPerLap - 0.9 / 2.6) < 1e-12,
+    `wxHeavyUI: ${JSON.stringify(heavy)}`
+  );
+
+  // Light rain + intermediates through the dev hooks: the middle compound
+  // peaks in exactly these conditions.
+  const lightSet = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return { weather: t.setWeather("light_rain"), tyre: t.setTyre("intermediate") };
+  });
+  const light = await page.evaluate(readConditions);
+  check(
+    "wxLightRain",
+    lightSet.weather === true &&
+      lightSet.tyre === true &&
+      light.storedWeather === "light_rain" &&
+      light.storedTyre === "intermediate" &&
+      light.tyreWear === 0 &&
+      matchesFactors(light, "light_rain", "intermediate", 0) &&
+      matchesConditionUi(light, "light_rain", "intermediate", 0) &&
+      matchesScene(light, "light_rain") &&
+      matchesWeatherBody(light, "light_rain") &&
+      matchesTyreBody(light, "intermediate", 0) &&
+      light.info.wetness === 0.55 &&
+      light.info.rain === 0.45 &&
+      light.info.rainVisible === true &&
+      light.info.rainCount === 495 &&
+      light.info.appliedWetness === 0.55 &&
+      Math.abs(light.info.gripFactor - 0.936) < 1e-12 &&
+      Math.abs(light.handling.power - light.stats.power * 0.9021) < 1e-9 &&
+      Math.abs(light.handling.brakes - light.stats.brakes * 0.86) < 1e-9 &&
+      Math.abs(light.handling.steering - light.stats.steering * 0.97) < 1e-9 &&
+      light.weatherGrip === "94% GRIP" &&
+      light.weatherLabel === "LIGHT RAIN" &&
+      light.tyreDot === "I" &&
+      light.tyreName === "INTERMEDIATE" &&
+      light.tyreNote === "INTERMEDIATE · OPTIMAL · Light rain · wet track" &&
+      light.tyreTone === "optimal" &&
+      light.dryVal === "80%" &&
+      light.wetVal === "88%" &&
+      Math.abs(light.info.wearPerLap - 1 / 2.4) < 1e-12,
+    `wxLightRain: ${JSON.stringify({ lightSet, light })}`
+  );
+
+  // Every weather x tyre pairing drives the scene, handling, HUD and garage
+  // metres from the same pure model. Ends on heavy rain + wets.
+  const badCombos = [];
+  for (const w of WEATHER_ORDER) {
+    for (const k of TYRE_ORDER) {
+      const flags = await page.evaluate(
+        ([weatherId, tyreId]) => {
+          const t = window.__tarmac;
+          return { weather: t.setWeather(weatherId), tyre: t.setTyre(tyreId) };
+        },
+        [w, k]
+      );
+      const state = await page.evaluate(readConditions);
+      const comboOk =
+        flags.weather === true &&
+        flags.tyre === true &&
+        state.mode === "hotlap" &&
+        state.running === false &&
+        state.tyreWear === 0 &&
+        state.storedWeather === w &&
+        state.storedTyre === k &&
+        state.enabledConditions &&
+        matchesFactors(state, w, k, 0) &&
+        matchesConditionUi(state, w, k, 0) &&
+        matchesScene(state, w) &&
+        matchesWeatherBody(state, w) &&
+        matchesTyreBody(state, k, 0);
+      if (!comboOk) badCombos.push({ w, k, flags, state });
+    }
+  }
+  check(
+    "wxCombos",
+    WEATHER_ORDER.length * TYRE_ORDER.length === 20 && badCombos.length === 0,
+    `wxCombos: ${JSON.stringify(badCombos)}`
+  );
+
+  // Wear steps handling only once the 0.5% quantum moves: the default setup
+  // stays byte-identical to its tuned stats below that, then loses grip
+  // smoothly while keeping power and brakes untouched.
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.setWeather("clear");
+    t.setTyre("medium");
+  });
+  const setWear = (value) =>
+    page.evaluate((next) => {
+      const t = window.__tarmac;
+      const returned = t.setTyreWear(next);
+      return { returned, wear: t.tyreWear };
+    }, value);
+
+  const wearLowSet = await setWear(0.004);
+  const wearLow = await page.evaluate(readConditions);
+  check(
+    "wxWearLow",
+    wearLowSet.returned === 0.004 &&
+      wearLowSet.wear === 0.004 &&
+      wearLow.tyreWear === 0.004 &&
+      wearLow.info.wear === 0.004 &&
+      wearLow.info.gripFactor === 1 &&
+      JSON.stringify(wearLow.handling) === JSON.stringify(wearLow.stats) &&
+      matchesFactors(wearLow, "clear", "medium", 0) &&
+      matchesConditionUi(wearLow, "clear", "medium", 0) &&
+      wearLow.tyreLife === "100%" &&
+      wearLow.tyreFill === "100%" &&
+      wearLow.tyreWorn === false &&
+      wearLow.tyreLifeLow === false &&
+      wearLow.weatherGrip === "100% GRIP",
+    `wxWearLow: ${JSON.stringify({ wearLowSet, wearLow })}`
+  );
+
+  const wearHalfSet = await setWear(0.5);
+  const wearHalf = await page.evaluate(readConditions);
+  const halfQ = Math.floor(0.5 * 200) / 200;
+  check(
+    "wxWearHalf",
+    wearHalfSet.returned === 0.5 &&
+      wearHalf.tyreWear === 0.5 &&
+      wearHalf.info.wear === 0.5 &&
+      Math.abs(conditionFactors("clear", "medium", halfQ).grip - 0.92) < 1e-12 &&
+      matchesFactors(wearHalf, "clear", "medium", halfQ) &&
+      matchesConditionUi(wearHalf, "clear", "medium", halfQ) &&
+      Math.abs(wearHalf.handling.grip - wearHalf.stats.grip * 0.92) < 1e-9 &&
+      wearHalf.handling.power === wearHalf.stats.power &&
+      wearHalf.handling.brakes === wearHalf.stats.brakes &&
+      wearHalf.handling.steering === wearHalf.stats.steering &&
+      wearHalf.tyreLife === "50%" &&
+      wearHalf.tyreFill === "50%" &&
+      wearHalf.lifeVal === "50%" &&
+      wearHalf.lifeFill === "50%" &&
+      wearHalf.weatherGrip === "92% GRIP" &&
+      wearHalf.tyreWorn === false &&
+      wearHalf.tyreLifeLow === false &&
+      wearHalf.tyreTone === "matched" &&
+      wearHalf.tyreLifeColor === "rgb(217, 221, 226)",
+    `wxWearHalf: ${JSON.stringify({ wearHalfSet, wearHalf })}`
+  );
+
+  const wearHighSet = await setWear(0.9);
+  const wearHigh = await page.evaluate(readConditions);
+  const highQ = Math.floor(0.9 * 200) / 200;
+  check(
+    "wxWearHigh",
+    wearHighSet.returned === 0.9 &&
+      wearHigh.tyreWear === 0.9 &&
+      wearHigh.info.wear === 0.9 &&
+      Math.abs(conditionFactors("clear", "medium", highQ).grip - 0.82144) < 1e-12 &&
+      matchesFactors(wearHigh, "clear", "medium", highQ) &&
+      matchesConditionUi(wearHigh, "clear", "medium", highQ) &&
+      wearHigh.tyreLife === "10%" &&
+      wearHigh.tyreFill === "10%" &&
+      wearHigh.lifeVal === "10%" &&
+      wearHigh.lifeFill === "10%" &&
+      wearHigh.weatherGrip === "82% GRIP" &&
+      wearHigh.tyreWorn === true &&
+      wearHigh.tyreLifeLow === true &&
+      wearHigh.tyreLifeColor === "rgb(255, 140, 132)" &&
+      wearHigh.keyColor === "rgb(255, 140, 132)",
+    `wxWearHigh: ${JSON.stringify({ wearHighSet, wearHigh })}`
+  );
+
+  const wearFullSet = await setWear(2);
+  const wearFull = await page.evaluate(readConditions);
+  check(
+    "wxWearClamp",
+    wearFullSet.returned === 1 &&
+      wearFullSet.wear === 1 &&
+      wearFull.tyreWear === 1 &&
+      wearFull.info.wear === 1 &&
+      matchesFactors(wearFull, "clear", "medium", 1) &&
+      matchesConditionUi(wearFull, "clear", "medium", 1) &&
+      Math.abs(wearFull.info.gripFactor - 0.7888) < 1e-12 &&
+      wearFull.tyreLife === "0%" &&
+      wearFull.tyreFill === "0%" &&
+      wearFull.lifeVal === "0%" &&
+      wearFull.lifeFill === "0%" &&
+      wearFull.weatherGrip === "79% GRIP" &&
+      wearFull.tyreWorn === true &&
+      wearFull.tyreLifeLow === true,
+    `wxWearClamp: ${JSON.stringify({ wearFullSet, wearFull })}`
+  );
+
+  const wearZeroSet = await setWear(-1);
+  const wearZero = await page.evaluate(readConditions);
+  check(
+    "wxWearZero",
+    wearZeroSet.returned === 0 &&
+      wearZero.tyreWear === 0 &&
+      JSON.stringify(wearZero.handling) === JSON.stringify(wearZero.stats) &&
+      matchesFactors(wearZero, "clear", "medium", 0) &&
+      matchesConditionUi(wearZero, "clear", "medium", 0) &&
+      wearZero.tyreWorn === false &&
+      wearZero.tyreLifeLow === false &&
+      wearZero.tyreLife === "100%" &&
+      wearZero.weatherGrip === "100% GRIP",
+    `wxWearZero: ${JSON.stringify({ wearZeroSet, wearZero })}`
+  );
+
+  const wearIgnored = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const set = t.setTyreWear(0.4);
+    const ignored = t.setTyreWear("abc");
+    return { set, ignored, wear: t.tyreWear };
+  });
+  const wearMid = await page.evaluate(readConditions);
+  const midQ = Math.floor(0.4 * 200) / 200;
+  check(
+    "wxWearIgnoreInvalid",
+    wearIgnored.set === 0.4 &&
+      wearIgnored.ignored === 0.4 &&
+      wearIgnored.wear === 0.4 &&
+      wearMid.tyreWear === 0.4 &&
+      matchesFactors(wearMid, "clear", "medium", midQ) &&
+      matchesConditionUi(wearMid, "clear", "medium", midQ),
+    `wxWearIgnoreInvalid: ${JSON.stringify({ wearIgnored, wearMid })}`
+  );
+
+  // Fitting a new set of tyres always starts on fresh rubber.
+  const refit = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      result: t.setTyre("medium"),
+      wear: t.tyreWear,
+      infoWear: t.weatherInfo.wear,
+      handling: t.handling,
+      stats: t.stats,
+      storedTyre: window.localStorage.getItem("tarmac.tyre"),
+      life: document.getElementById("tyre-life").textContent,
+      note: document.getElementById("tyre-note").textContent,
+    };
+  });
+  check(
+    "wxFreshTyre",
+    refit.result === true &&
+      refit.wear === 0 &&
+      refit.infoWear === 0 &&
+      refit.storedTyre === "medium" &&
+      JSON.stringify(refit.handling) === JSON.stringify(refit.stats) &&
+      refit.life === "100%" &&
+      refit.note === "MEDIUM · MATCHED · Balanced pace · race default",
+    `wxFreshTyre: ${JSON.stringify(refit)}`
+  );
+
+  // Driving on softs accrues wear per metre: the HUD life bar and the
+  // quantised handling both track the live number, and quitting resets it.
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.setWeather("clear");
+    t.setTyre("soft");
+    t.startEngine();
+    t.skipCountdown();
+  });
+  await page.waitForFunction(() => window.__tarmac.snapshot().running, null, {
+    timeout: 15000,
+  });
+  await page.keyboard.down("w");
+  try {
+    await page.waitForFunction(() => window.__tarmac.tyreWear > 0.0002, null, {
+      timeout: 30000,
+    });
+  } finally {
+    await page.keyboard.up("w");
+  }
+  // Pause right away so the snapshot is not racing a still-rolling car.
+  await page.keyboard.press("Escape");
+  await page
+    .waitForFunction(() => window.__tarmac.snapshot().paused, null, { timeout: 5000 })
+    .catch(() => {});
+  await page.waitForTimeout(150);
+  const driveWear = await page.evaluate(readConditions);
+  const driveQ = Math.floor(driveWear.tyreWear * 200) / 200;
+  const driveLife = Math.max(
+    0,
+    Math.min(100, Math.round((1 - driveWear.tyreWear) * 100))
+  );
+  const driveFactors = conditionFactors("clear", "soft", driveQ);
+  check(
+    "wxDriveWear",
+    driveWear.mode === "hotlap" &&
+      driveWear.running === true &&
+      driveWear.weather === "clear" &&
+      driveWear.tyre === "soft" &&
+      driveWear.tyreWear > 0.0002 &&
+      driveWear.tyreWear < 0.05 &&
+      driveWear.info.wear === driveWear.tyreWear &&
+      driveWear.snapshot.tyreWear === driveWear.tyreWear &&
+      Math.abs(driveWear.info.wearPerLap - 1 / 1.8) < 1e-12 &&
+      driveQ === Math.floor(driveWear.info.wear * 200) / 200 &&
+      matchesFactors(driveWear, "clear", "soft", driveQ) &&
+      driveWear.tyreLife === `${driveLife}%` &&
+      driveWear.tyreFill === `${driveLife}%` &&
+      driveWear.lifeVal === `${driveLife}%` &&
+      driveWear.lifeFill === `${driveLife}%` &&
+      driveWear.weatherGrip === `${formatWeatherGrip(driveFactors.grip)} GRIP` &&
+      driveWear.tyreNote === "SOFT · OPTIMAL · Maximum grip · short life" &&
+      driveWear.tyreTone === "optimal" &&
+      driveWear.tyreRow === "soft" &&
+      driveWear.tyreDot === "S" &&
+      driveWear.enabledConditions,
+    `wxDriveWear: ${JSON.stringify(driveWear)}`
+  );
+
+  await page.evaluate(() => window.__tarmac.quitToMenu());
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.mode === "hotlap" && !snap.running;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await page.waitForTimeout(180);
+  const afterQuit = await page.evaluate(readConditions);
+  check(
+    "wxQuitResetsWear",
+    afterQuit.mode === "hotlap" &&
+      afterQuit.running === false &&
+      afterQuit.weather === "clear" &&
+      afterQuit.tyre === "soft" &&
+      afterQuit.tyreWear === 0 &&
+      afterQuit.info.wear === 0 &&
+      matchesFactors(afterQuit, "clear", "soft", 0) &&
+      matchesConditionUi(afterQuit, "clear", "soft", 0) &&
+      afterQuit.tyreLife === "100%" &&
+      afterQuit.tyreFill === "100%",
+    `wxQuitResetsWear: ${JSON.stringify(afterQuit)}`
+  );
+
+  // Challenge events lock the conditions to the seeded weather and tyre,
+  // refuse edits without touching stored garage preferences, and restore the
+  // player's own setup (fresh tyres) on exit.
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.setWeather("overcast");
+    t.setTyre("hard");
+    t.setTyreWear(0.25);
+  });
+  const beforeLock = await page.evaluate(readConditions);
+  await page.evaluate(() => window.__tarmac.openChallenges());
+  await page.waitForFunction(
+    () => !document.getElementById("challenge-modal").hidden,
+    null,
+    { timeout: 10000 }
+  );
+  const dailyTile = await page.evaluate(() => {
+    const daily = window.__tarmac.daily();
+    return {
+      daily,
+      meta:
+        document.querySelector(".challenge-tile.daily .challenge-meta")?.textContent ?? null,
+      tiles: document.querySelectorAll(".challenge-tile").length,
+    };
+  });
+  const dailyWeatherLabel = WEATHERS[dailyTile.daily.weatherId].label;
+  const dailyTyreName = TYRES[dailyTile.daily.tyreId].name;
+  check(
+    "wxChallengeTile",
+    dailyTile.tiles >= 2 &&
+      typeof dailyTile.meta === "string" &&
+      dailyTile.meta.includes(`${dailyTile.daily.laps} LAPS`) &&
+      dailyTile.meta.includes(` · ${dailyWeatherLabel} · ${dailyTyreName} TYRES`) &&
+      dailyTile.daily.weatherId === dailyWeatherLabel.toLowerCase().replace(" ", "_") &&
+      dailyTile.daily.tyreId === dailyTyreName.toLowerCase() &&
+      beforeLock.weather === "overcast" &&
+      beforeLock.tyre === "hard" &&
+      beforeLock.tyreWear === 0.25 &&
+      beforeLock.storedWeather === "overcast" &&
+      beforeLock.storedTyre === "hard" &&
+      beforeLock.tyreNote === "HARD · MATCHED · Most durable · longer stints" &&
+      beforeLock.tyreTone === "matched",
+    `wxChallengeTile: ${JSON.stringify(dailyTile)}`
+  );
+
+  await page.evaluate(() => window.__tarmac.startChallenge(window.__tarmac.daily()));
+  await page.waitForFunction(() => window.__tarmac.snapshot().mode === "challenge", null, {
+    timeout: 15000,
+  });
+  await page.waitForTimeout(250);
+  const locked = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const challenge = t.challenge;
+    const before = {
+      weather: t.weather,
+      tyre: t.tyre,
+      wear: t.tyreWear,
+      storedWeather: window.localStorage.getItem("tarmac.weather"),
+      storedTyre: window.localStorage.getItem("tarmac.tyre"),
+    };
+    const refusedWeather = t.setWeather("clear");
+    const refusedTyre = t.setTyre("soft");
+    const buttons = Array.from(
+      document.querySelectorAll(
+        "#tyre-picker [data-tyre], #weather-picker [data-weather]"
+      )
+    );
+    return {
+      mode: t.snapshot().mode,
+      running: t.snapshot().running,
+      challenge: challenge
+        ? {
+            id: challenge.id,
+            weatherId: challenge.weatherId,
+            tyreId: challenge.tyreId,
+            layoutId: challenge.layoutId,
+            carId: challenge.carId,
+            tune: challenge.tune,
+          }
+        : null,
+      layout: t.track.id,
+      car: t.carId,
+      before,
+      after: {
+        weather: t.weather,
+        tyre: t.tyre,
+        wear: t.tyreWear,
+        storedWeather: window.localStorage.getItem("tarmac.weather"),
+        storedTyre: window.localStorage.getItem("tarmac.tyre"),
+      },
+      refusedWeather,
+      refusedTyre,
+      buttonCount: buttons.length,
+      disabledCount: buttons.filter((button) => button.disabled).length,
+      chip: document.getElementById("weather-badge").dataset.weather,
+      tyreRow: document.getElementById("tyre-row").dataset.tyre,
+      weatherLabel: document.getElementById("weather-label").textContent,
+      weatherGrip: document.getElementById("weather-grip").textContent,
+      tyreName: document.getElementById("tyre-name").textContent,
+      tyreNote: document.getElementById("tyre-note").textContent,
+      tyreTone: document.getElementById("tyre-note").dataset.tone,
+      tyreLife: document.getElementById("tyre-life").textContent,
+      tyreDot: document.getElementById("tyre-dot").textContent,
+      info: t.weatherInfo,
+      stats: t.stats,
+      handling: t.handling,
+    };
+  });
+  const lockedW = locked.challenge?.weatherId;
+  const lockedT = locked.challenge?.tyreId;
+  const lockedFactors = conditionFactors(lockedW, lockedT, 0);
+  const lockedStatus = tyreStatus(lockedT, lockedW);
+  check(
+    "wxChallengeLock",
+    locked.mode === "challenge" &&
+      locked.running === true &&
+      Boolean(locked.challenge) &&
+      locked.before.weather === lockedW &&
+      locked.before.tyre === lockedT &&
+      locked.before.wear === 0 &&
+      locked.before.storedWeather === "overcast" &&
+      locked.before.storedTyre === "hard" &&
+      locked.refusedWeather === false &&
+      locked.refusedTyre === false &&
+      locked.after.weather === lockedW &&
+      locked.after.tyre === lockedT &&
+      locked.after.wear === 0 &&
+      locked.after.storedWeather === "overcast" &&
+      locked.after.storedTyre === "hard" &&
+      locked.buttonCount === 9 &&
+      locked.disabledCount === 9 &&
+      locked.chip === lockedW &&
+      locked.tyreRow === lockedT &&
+      locked.weatherLabel === WEATHERS[lockedW].label &&
+      locked.weatherGrip === `${formatWeatherGrip(lockedFactors.grip)} GRIP` &&
+      locked.tyreName === TYRES[lockedT].name &&
+      locked.tyreNote ===
+        `${TYRES[lockedT].name} · ${lockedStatus.label} · ${TYRES[lockedT].blurb}` &&
+      locked.tyreTone === lockedStatus.tone &&
+      locked.tyreLife === "100%" &&
+      locked.tyreDot === TYRES[lockedT].code &&
+      locked.info.weather === lockedW &&
+      locked.info.tyre === lockedT &&
+      locked.info.wetness === WEATHERS[lockedW].wetness &&
+      locked.info.rainVisible === WEATHERS[lockedW].rain > 0 &&
+      Math.abs(locked.info.gripFactor - lockedFactors.grip) < 1e-12 &&
+      Math.abs(locked.info.wearPerLap - lockedFactors.wearPerLap) < 1e-12 &&
+      // A challenge applies its own fixed tune, so handling scales the
+      // event's tuned base stats, not the plain garage `stats` (default tune).
+      Math.abs(locked.handling.grip - locked.info.baseGrip * lockedFactors.grip) < 1e-9 &&
+      Math.abs(
+        locked.handling.grip - locked.stats.grip * locked.challenge.tune.grip * lockedFactors.grip
+      ) < 1e-9 &&
+      Math.abs(
+        locked.handling.power - locked.stats.power * locked.challenge.tune.power * lockedFactors.power
+      ) < 1e-9 &&
+      Math.abs(
+        locked.handling.brakes - locked.stats.brakes * locked.challenge.tune.brakes * lockedFactors.brakes
+      ) < 1e-9 &&
+      Math.abs(
+        locked.handling.steering -
+          locked.stats.steering * locked.challenge.tune.steering * lockedFactors.steering
+      ) < 1e-9,
+    `wxChallengeLock: ${JSON.stringify(locked)}`
+  );
+
+  await page.evaluate(() => window.__tarmac.quitToMenu());
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.mode === "hotlap" && !snap.running;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await page.waitForTimeout(180);
+  const restored = await page.evaluate(readConditions);
+  check(
+    "wxChallengeRestore",
+    restored.mode === "hotlap" &&
+      restored.running === false &&
+      restored.layout === beforeLock.layout &&
+      restored.car === beforeLock.car &&
+      restored.weather === "overcast" &&
+      restored.tyre === "hard" &&
+      restored.tyreWear === 0 &&
+      restored.storedWeather === "overcast" &&
+      restored.storedTyre === "hard" &&
+      restored.enabledConditions &&
+      restored.info.wetness === 0.08 &&
+      matchesFactors(restored, "overcast", "hard", 0) &&
+      matchesConditionUi(restored, "overcast", "hard", 0) &&
+      matchesScene(restored, "overcast") &&
+      matchesWeatherBody(restored, "overcast") &&
+      matchesTyreBody(restored, "hard", 0),
+    `wxChallengeRestore: ${JSON.stringify({ beforeLock, restored })}`
+  );
+
+  // Persistence: the stored overcast/hard garage setup survives a reload.
+  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
+  await page
+    .waitForFunction(
+      () => {
+        const status = window.__tarmac?.modelStatus;
+        return status && status !== "loading";
+      },
+      null,
+      { timeout: 60000 }
+    )
+    .catch(() => {});
+  await page.waitForTimeout(700);
+  const reloaded = await page.evaluate(readConditions);
+  const overcastHard = conditionFactors("overcast", "hard", 0);
+  check(
+    "wxPersist",
+    reloaded.mode === "hotlap" &&
+      reloaded.running === false &&
+      reloaded.weather === "overcast" &&
+      reloaded.tyre === "hard" &&
+      reloaded.tyreWear === 0 &&
+      reloaded.storedWeather === "overcast" &&
+      reloaded.storedTyre === "hard" &&
+      reloaded.enabledConditions &&
+      matchesFactors(reloaded, "overcast", "hard", 0) &&
+      matchesConditionUi(reloaded, "overcast", "hard", 0) &&
+      matchesScene(reloaded, "overcast") &&
+      matchesWeatherBody(reloaded, "overcast") &&
+      matchesTyreBody(reloaded, "hard", 0) &&
+      reloaded.weatherLabel === "OVERCAST" &&
+      reloaded.weatherGrip === `${formatWeatherGrip(overcastHard.grip)} GRIP` &&
+      reloaded.weatherGrip === "92% GRIP" &&
+      reloaded.info.wetness === 0.08 &&
+      reloaded.info.rain === 0 &&
+      reloaded.info.rainVisible === false &&
+      reloaded.info.rainCount === 0 &&
+      reloaded.info.sunStrength === 0.35 &&
+      reloaded.info.sunIntensity === 1.45 &&
+      reloaded.info.exposure === 0.98 &&
+      reloaded.info.skyTop === 0x4a5d73 &&
+      reloaded.info.fogColor === 0xb2bcc6 &&
+      Math.abs(reloaded.info.fogNear - 520 * 0.85) < 1e-9 &&
+      Math.abs(reloaded.info.fogFar - reloaded.trackFogFar * 0.84) < 1e-9 &&
+      reloaded.tyreNote === "HARD · MATCHED · Most durable · longer stints" &&
+      reloaded.tyreTone === "matched",
+    `wxPersist: ${JSON.stringify(reloaded)}`
   );
 } catch (error) {
   failures.push(`script: ${error.stack ?? error.message}`);

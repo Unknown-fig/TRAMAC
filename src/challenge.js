@@ -139,6 +139,25 @@ export function challengeFor(kind, value, pools = {}) {
     brakes: clamp(Math.round((0.92 + random() * 0.16) * 100) / 100, 0.8, 1.3),
     steering: clamp(Math.round((0.94 + random() * 0.12) * 100) / 100, 0.8, 1.25),
   };
+  // Conditions are drawn after the tune so existing challenges keep their
+  // layout, car and setup. Wet events fit the matching tyre; dry events pick
+  // one of the three slicks at random.
+  const weatherRoll = random();
+  const weatherId =
+    weatherRoll < 0.5
+      ? "clear"
+      : weatherRoll < 0.72
+        ? "overcast"
+        : weatherRoll < 0.9
+          ? "light_rain"
+          : "heavy_rain";
+  const tyreRoll = random();
+  const tyreId =
+    weatherId === "light_rain"
+      ? "intermediate"
+      : weatherId === "heavy_rain"
+        ? "wet"
+        : ["soft", "medium", "hard"][Math.floor(tyreRoll * 3) % 3];
 
   return {
     kind,
@@ -147,6 +166,8 @@ export function challengeFor(kind, value, pools = {}) {
     seed,
     layoutId,
     carId,
+    weatherId,
+    tyreId,
     tune,
     tuneLabel: describeTune(tune),
     laps: 3,
