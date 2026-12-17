@@ -80,12 +80,16 @@ function loopLayout(def) {
     pathAt(t) {
       const frac = ((t % 1) + 1) % 1;
       const d = frac * meta.length;
+      // Invariant: cum[lo] <= d < cum[hi]. Decrementing hi to mid - 1 skipped
+      // the correct interval and left runs of consecutive samples on the same
+      // point (zero-length segments with a zero tangent, which collapsed
+      // trackside structures onto the racing line).
       let lo = 0;
       let hi = count;
       while (lo + 1 < hi) {
         const mid = (lo + hi) >> 1;
         if (cum[mid] <= d) lo = mid;
-        else hi = mid - 1;
+        else hi = mid;
       }
       const a = pts[lo];
       const b = pts[(lo + 1) % count];
@@ -2584,13 +2588,26 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
         fog: true,
       })
     );
+    mesh.name = "ridge";
     group.add(mesh);
   }
 
+  // The ridge rings must enclose the whole circuit: a fixed multiplier of
+  // ridgeScale put the inner ring on top of long layouts (Spa, Jeddah, Baku,
+  // Las Vegas), leaving a wall across the middle of the lap. Derive the inner
+  // radius from the furthest centreline point plus a wide margin, and space
+  // the outer rings beyond it.
+  let trackReach = 0;
+  for (const p of points) {
+    trackReach = Math.max(trackReach, Math.hypot(p.x, p.z));
+  }
   const ridgeScale = layout.ridgeScale;
-  addRidge(760 * ridgeScale, 26 * ridgeScale, 58 * ridgeScale, 0x4f6658, 0x879ba7, 1.3);
+  const ridgeInner = Math.max(760 * ridgeScale, trackReach + 420);
+  const ridgeMid = Math.max(1120 * ridgeScale, ridgeInner + 520);
+  const ridgeOuter = Math.max(1620 * ridgeScale, ridgeMid + 700);
+  addRidge(ridgeInner, 26 * ridgeScale, 58 * ridgeScale, 0x4f6658, 0x879ba7, 1.3);
   addRidge(
-    1120 * ridgeScale,
+    ridgeMid,
     60 * ridgeScale,
     100 * ridgeScale,
     0x7f98ac,
@@ -2599,7 +2616,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     0.25
   );
   addRidge(
-    1620 * ridgeScale,
+    ridgeOuter,
     118 * ridgeScale,
     142 * ridgeScale,
     0x9db3c4,

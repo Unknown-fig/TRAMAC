@@ -106,10 +106,24 @@ const layoutGeometry = layoutEntries.map(([id, layout]) => {
   const pts = [];
   for (let i = 0; i < N; i += 1) pts.push(layout.pathAt(i / N));
   let length = 0;
+  let minSegment = Infinity;
+  let maxSegment = 0;
   for (let i = 0; i < N; i += 1) {
     const a = pts[i];
     const b = pts[(i + 1) % N];
-    length += Math.hypot(b.x - a.x, b.z - a.z);
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    length += d;
+    minSegment = Math.min(minSegment, d);
+    maxSegment = Math.max(maxSegment, d);
+  }
+  // createTrack() derives each tangent from the two neighbouring samples, so a
+  // run of duplicate samples (zero-length segments) yields a zero tangent and
+  // collapses anything offset from that normal onto the racing line.
+  let minTangent = Infinity;
+  for (let i = 0; i < N; i += 1) {
+    const prev = pts[(i - 1 + N) % N];
+    const next = pts[(i + 1) % N];
+    minTangent = Math.min(minTangent, Math.hypot(next.x - prev.x, next.z - prev.z));
   }
   const gap = Math.ceil(N * 0.12);
   let minSep = Infinity;
@@ -148,8 +162,285 @@ const layoutGeometry = layoutEntries.map(([id, layout]) => {
     minSep,
     minRadius,
     elevationRange: maxY - minY,
+    minSegment,
+    maxSegment,
+    minTangent,
   };
 });
+
+// Trackside furniture (barriers, pit wall, tyre walls, ad boards, gantry and
+// bridge posts, flags, marshal huts, pit building, timing tower, grandstands,
+// pit lane) is placed by offsetting from one segment's normal. On a winding
+// lap that point can land on another part of the road, so audit every
+// structure against the whole centreline. Mirrors createTrack()'s geometry
+// math in pure Node; before the arc-length fix collapsed grandstands sat on
+// the racing line at the start of several circuits.
+function tracksideIssues(layout) {
+  const HALF = 7;
+  const BARRIER = HALF + 4.4;
+  const N = layout.segments;
+  const points = [];
+  const tangents = [];
+  for (let i = 0; i < N; i += 1) {
+    const path = layout.pathAt(i / N);
+    points.push({ x: path.x, z: path.z });
+  }
+  for (let i = 0; i < N; i += 1) {
+    const prev = points[(i - 1 + N) % N];
+    const next = points[(i + 1) % N];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    tangents.push({ x: dx / len, z: dz / len });
+  }
+  const cum = new Float32Array(N + 1);
+  for (let i = 0; i < N; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % N];
+    cum[i + 1] = cum[i] + Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const length = cum[N];
+  const pitSide = layout.pitSide ?? -1;
+  const standsSide = -pitSide;
+  const ringPoint = (i, offset) => {
+    const idx = ((i % N) + N) % N;
+    const p = points[idx];
+    const t = tangents[idx];
+    return { x: p.x + t.z * offset, z: p.z - t.x * offset };
+  };
+  const nearest = (x, z) => {
+    let best = Infinity;
+    let bi = 0;
+    let bt = 0;
+    for (let i = 0; i < N; i += 1) {
+      const a = points[i];
+      const b = points[(i + 1) % N];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const t = Math.max(
+        0,
+        Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz || 1))
+      );
+      const dx = x - (a.x + abx * t);
+      const dz = z - (a.z + abz * t);
+      const d = dx * dx + dz * dz;
+      if (d < best) {
+        best = d;
+        bi = i;
+        bt = t;
+      }
+    }
+    return { index: bi, distance: Math.sqrt(best), s: cum[bi] + bt * (cum[bi + 1] - cum[bi]) };
+  };
+  const sdist = (s1, s2) => {
+    const d = Math.abs(s1 - s2) % length;
+    return Math.min(d, length - d);
+  };
+  // Nearest road point that is not the stretch that owns the structure.
+  const roadHit = (x, z, ownerS, exclude) => {
+    const hit = nearest(x, z);
+    return sdist(hit.s, ownerS) < exclude ? null : hit;
+  };
+  const circularDistance = (a, b) => {
+    const d = Math.abs(a - b) % N;
+    return Math.min(d, N - d);
+  };
+  const issues = [];
+  const pitSegments = 200 / (length / N);
+  const pitI1 = Math.round(pitSegments * 0.47);
+  const pitI0 = -Math.round(pitSegments * 0.53);
+
+  // Offset ring walls: sample four extra points along every segment.
+  const checkWall = (label, i0, i1, off) => {
+    let worst = null;
+    for (let i = i0; i <= i1; i += 1) {
+      const a = ringPoint(i, off);
+      const b = ringPoint(i + 1, off);
+      const ownerS = cum[((i % N) + N) % N];
+      for (let k = 0; k <= 4; k += 1) {
+        const f = k / 4;
+        const hit = roadHit(a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f, ownerS, 25);
+        if (hit && hit.distance < HALF + 0.5 && (!worst || hit.distance < worst.distance)) {
+          worst = { i, distance: hit.distance, index: hit.index };
+        }
+      }
+    }
+    if (worst) {
+      issues.push(
+        `${label}: road hit at seg ${worst.i} (${worst.distance.toFixed(1)} m, idx ${worst.index})`
+      );
+    }
+  };
+  for (const side of [-1, 1]) {
+    if (side !== pitSide) checkWall(`barrier side ${side}`, 0, N, side * BARRIER);
+    else checkWall(`barrier pit gap ${side}`, pitI1, N + pitI0, side * BARRIER);
+  }
+  checkWall("pitWall", pitI0, pitI1, pitSide * (HALF + 2.7));
+  const zone = (from, to) => [Math.round(N * from), Math.round(N * to)];
+  const tyreZones = [
+    [...zone(0.061, 0.096), 1],
+    [...zone(0.271, 0.307), -1],
+    [...zone(0.425, 0.457), 1],
+    [...zone(0.589, 0.621), -1],
+    [...zone(0.768, 0.798), 1],
+    [...zone(0.902, 0.93), -1],
+  ];
+  for (const [a, b, side] of tyreZones) {
+    checkWall(`tyreWall ${a}-${b} side ${side}`, a, b, side * (HALF + 2.6));
+  }
+
+  // Ad boards: 5.8 m wide x 0.14 m thick, centred on the barrier top.
+  const adStep = Math.max(18, Math.round(N * 0.0464));
+  for (let i = 3; i < N; i += adStep) {
+    for (const side of [-1, 1]) {
+      if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
+      const p = ringPoint(i, side * (BARRIER + 0.3));
+      const nx = tangents[i].z;
+      const nz = -tangents[i].x;
+      let hitWorst = null;
+      for (const along of [-2.9, 0, 2.9]) {
+        for (const thick of [-0.07, 0.07]) {
+          const hit = roadHit(
+            p.x + tangents[i].x * along + nx * thick,
+            p.z + tangents[i].z * along + nz * thick,
+            cum[i],
+            15
+          );
+          if (hit && hit.distance < HALF + 0.2 && (!hitWorst || hit.distance < hitWorst.distance)) {
+            hitWorst = hit;
+          }
+        }
+      }
+      if (hitWorst) {
+        issues.push(
+          `adBoard seg ${i} side ${side}: ${hitWorst.distance.toFixed(1)} m from road (idx ${hitWorst.index})`
+        );
+      }
+    }
+  }
+
+  // Start gantry posts, sponsor bridge posts and start-line flag poles.
+  const postHit = (label, x, z, ownerS, radius) => {
+    const hit = roadHit(x, z, ownerS, 15);
+    if (hit && hit.distance < HALF - radius) {
+      issues.push(`${label}: ${hit.distance.toFixed(1)} m from road (idx ${hit.index})`);
+    }
+  };
+  const bridgeIndex = Math.round(N * 0.414);
+  for (const side of [-1, 1]) {
+    const gantry = ringPoint(0, side * (HALF + 1.3));
+    postHit(`gantry post side ${side}`, gantry.x, gantry.z, cum[0], 0);
+    const bridge = ringPoint(bridgeIndex, side * (HALF + 4.9));
+    postHit(`bridge post side ${side}`, bridge.x, bridge.z, cum[bridgeIndex], 0);
+    const flag = ringPoint(6, side * (HALF + 6.2));
+    postHit(`start flag side ${side}`, flag.x, flag.z, cum[6], 0);
+  }
+
+  // Marshal huts (2.0 x 2.2 m) placed just outside the barrier.
+  const grandstandDefs = [
+    { index: Math.round(N * 0.0214), rows: 6, lengthZ: 74, offset: 9 },
+    { index: Math.round(N * 0.3821), rows: 4, lengthZ: 46, offset: 9 },
+    { index: Math.round(N * 0.9018), rows: 5, lengthZ: 56, offset: 10 },
+  ];
+  const nearGrandstand = (i, radius) =>
+    grandstandDefs.some((stand) => circularDistance(i, stand.index) < radius);
+  const marshalStart = Math.round(N * 0.079);
+  const marshalStep = Math.max(30, Math.round(N * 0.093));
+  for (let i = marshalStart; i < N; i += marshalStep) {
+    for (const side of [-1, 1]) {
+      if (side === pitSide && (i < pitI1 + 8 || i > N + pitI0 - 8)) continue;
+      if (side === standsSide && nearGrandstand(i, Math.round(N * 0.045))) continue;
+      const p = ringPoint(i, side * (BARRIER + 3.2));
+      const hit = roadHit(p.x, p.z, cum[i], 15);
+      if (hit && hit.distance < HALF + 1.2) {
+        issues.push(`marshal hut seg ${i} side ${side}: ${hit.distance.toFixed(1)} m (idx ${hit.index})`);
+      }
+    }
+  }
+
+  // Pit lane ribbon edges must not run across another stretch of road.
+  let pitWorst = null;
+  for (let i = pitI0; i <= pitI1; i += 1) {
+    for (const off of [HALF + 3.4, HALF + 11.5]) {
+      const p = ringPoint(i, pitSide * off);
+      const hit = roadHit(p.x, p.z, cum[((i % N) + N) % N], 25);
+      if (hit && hit.distance < HALF && (!pitWorst || hit.distance < pitWorst.distance)) {
+        pitWorst = { i, off, ...hit };
+      }
+    }
+  }
+  if (pitWorst) {
+    issues.push(
+      `pit lane ribbon seg ${pitWorst.i} off ${pitWorst.off}: ${pitWorst.distance.toFixed(1)} m from road (idx ${pitWorst.index})`
+    );
+  }
+
+  // Rotated rectangle footprint: sample a grid and return the closest point to
+  // a non-owner stretch of road.
+  const footprintWorst = (cx, cz, ry, x0, x1, z0, z1, ownerS, exclude) => {
+    const c = Math.cos(ry);
+    const s = Math.sin(ry);
+    let worst = null;
+    for (let a = 0; a <= 12; a += 1) {
+      for (let b = 0; b <= 16; b += 1) {
+        const lx = x0 + ((x1 - x0) * a) / 12;
+        const lz = z0 + ((z1 - z0) * b) / 16;
+        const hit = roadHit(cx + lx * c + lz * s, cz - lx * s + lz * c, ownerS, exclude);
+        if (hit && (!worst || hit.distance < worst.distance)) {
+          worst = { distance: hit.distance, index: hit.index };
+        }
+      }
+    }
+    return worst;
+  };
+
+  // Pit building (74 x 10 m shell), roof overhang and timing tower.
+  const startHeading = Math.atan2(tangents[0].x, tangents[0].z);
+  const pitCentre = ringPoint(0, pitSide * (HALF + 20));
+  const pitRy = startHeading + (pitSide === 1 ? Math.PI : 0);
+  const shell = footprintWorst(pitCentre.x, pitCentre.z, pitRy, -10.8, 0.8, -38, 38, 0, 0);
+  if (shell && shell.distance < HALF + 1) {
+    issues.push(`pit building: ${shell.distance.toFixed(1)} m from road (idx ${shell.index})`);
+  }
+  const tower = footprintWorst(pitCentre.x, pitCentre.z, pitRy, -9.5, -2.5, 18.5, 29.5, 0, 0);
+  if (tower && tower.distance < HALF + 1) {
+    issues.push(`timing tower: ${tower.distance.toFixed(1)} m from road (idx ${tower.index})`);
+  }
+
+  // Grandstands: tiers plus roof, checked against every non-owner stretch.
+  for (const st of grandstandDefs) {
+    const sp = ringPoint(st.index, standsSide * (HALF + st.offset));
+    const sry = Math.atan2(tangents[st.index].x, tangents[st.index].z) + (standsSide === 1 ? 0 : Math.PI);
+    const c = Math.cos(sry);
+    const s = Math.sin(sry);
+    const x0 = -1.3;
+    const x1 = 1.5 + st.rows * 2.6 + 1.3;
+    const z0 = -(st.lengthZ + 2) / 2;
+    const z1 = (st.lengthZ + 2) / 2;
+    let worst = null;
+    for (let a = 0; a <= 16; a += 1) {
+      for (let b = 0; b <= 24; b += 1) {
+        const lx = x0 + ((x1 - x0) * a) / 16;
+        const lz = z0 + ((z1 - z0) * b) / 24;
+        const hit = nearest(sp.x + lx * c + lz * s, sp.z - lx * s + lz * c);
+        if (hit.distance < HALF + 1 && sdist(hit.s, cum[st.index]) > 20) {
+          if (!worst || hit.distance < worst.distance) worst = hit;
+        }
+      }
+    }
+    if (worst) {
+      issues.push(
+        `grandstand seg ${st.index}: ${worst.distance.toFixed(1)} m from road at idx ${worst.index}`
+      );
+    }
+  }
+
+  return issues;
+}
+const layoutTrackside = layoutEntries.map(([id, layout]) => ({
+  id,
+  issues: tracksideIssues(layout),
+}));
 check(
   "circuits",
   DEFAULT_LAYOUT === "monza" &&
@@ -177,6 +468,11 @@ check(
       (g) =>
         Math.abs(g.length - CIRCUIT_SPECS[g.id].length) / CIRCUIT_SPECS[g.id].length < 0.002 &&
         g.closed < 0.01 &&
+        // Arc-length sampling must be uniform: no duplicate samples, no
+        // collapsed tangents (both were zero on runs of up to ~190 segments).
+        g.minSegment > 0.5 * (g.length / LAYOUTS[g.id].segments) &&
+        g.maxSegment / g.minSegment < 1.5 &&
+        g.minTangent > 1 &&
         // Shanghai's inner spiral brings two sections to ~125 m, still eight
         // times the road + gravel + barrier envelope.
         g.minSep > 110 &&
@@ -185,6 +481,11 @@ check(
     layoutGeometry.find((g) => g.id === "spa").elevationRange > 25 &&
     layoutGeometry.find((g) => g.id === "monza").elevationRange < 10 &&
     layoutGeometry.find((g) => g.id === "austria").elevationRange > 25
+);
+check(
+  "tracksideClearance",
+  layoutTrackside.every((entry) => entry.issues.length === 0),
+  `tracksideClearance: ${JSON.stringify(layoutTrackside.filter((entry) => entry.issues.length))}`
 );
 
 const pools = { layouts: ["monza", "monaco"], cars: ["f26", "lmdh"] };
@@ -564,6 +865,26 @@ try {
             }
           }
         });
+        // Built-track sanity: every tangent is a unit vector and the mountain
+        // ridge rings enclose the whole centreline instead of cutting across it.
+        let minSegment = Infinity;
+        for (let i = 0; i < t.segments; i += 1) {
+          const a = t.points[i];
+          const b = t.points[(i + 1) % t.segments];
+          minSegment = Math.min(minSegment, Math.hypot(b.x - a.x, b.z - a.z));
+        }
+        const unitTangents = t.tangents.every(
+          (v) => Math.abs(Math.hypot(v.x, v.z) - 1) < 1e-6
+        );
+        let trackReach = 0;
+        for (const p of t.points) trackReach = Math.max(trackReach, Math.hypot(p.x, p.z));
+        const ridges = [];
+        t.group.traverse((obj) => {
+          if (!obj.isMesh || obj.name !== "ridge") return;
+          const pos = obj.geometry.getAttribute("position");
+          ridges.push(Math.round(Math.hypot(pos.getX(0), pos.getZ(0)) * 10) / 10);
+        });
+        ridges.sort((a, b) => a - b);
         return {
           id: t.id,
           length: t.length,
@@ -575,6 +896,10 @@ try {
           halfWidth: t.halfWidth,
           minDistance: Math.round(minDistance * 100) / 100,
           worst,
+          minSegment: Math.round(minSegment * 100) / 100,
+          unitTangents,
+          trackReach: Math.round(trackReach),
+          ridges,
           counts,
           title: document.querySelector(`#layout-picker [data-layout="${t.id}"]`)?.title ?? "",
           nameText: document.getElementById("circuit-name").textContent,
@@ -603,6 +928,15 @@ try {
           // Tufts keep the tightest clearance (halfWidth + 15); assert a
           // 14 m margin beyond the road edge for every vegetation instance.
           entry.minDistance >= entry.halfWidth + 14 &&
+          entry.unitTangents &&
+          entry.minSegment > 2 &&
+          // Three ridge rings, each at least 400 m outside the furthest
+          // centreline point and spaced 400 m apart (the pre-fix inner ring sat
+          // 0-2 m from the track on Spa, Jeddah, Baku and Las Vegas).
+          entry.ridges.length === 3 &&
+          entry.ridges[0] >= entry.trackReach + 400 &&
+          entry.ridges[1] >= entry.ridges[0] + 400 &&
+          entry.ridges[2] >= entry.ridges[1] + 400 &&
           ["veg:conifer", "veg:broadleaf", "veg:belt", "veg:bush", "veg:tuft"].every(
             (mesh) => entry.counts[mesh] > 0
           )
