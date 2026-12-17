@@ -849,6 +849,32 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const nearGrandstand = (i, radius) =>
     grandstands.some((stand) => circularDistance(i, stand.index) < radius);
 
+  // Scenery (trees, bushes, grass) is placed by offsetting from one segment,
+  // but on a winding lap that point can land on a different straight. `nearest`
+  // scans the whole centreline, so this rejects any spot inside the road,
+  // kerbs, gravel, barriers, grandstands or pit complex rather than only the
+  // segment it was measured from. `clearance` is measured from the centreline.
+  function scenerySpot(x, z, clearance) {
+    const hit = nearest(x, z);
+    if (hit.distance < clearance) return null;
+    const side = hit.lateral < 0 ? -1 : 1;
+    if (
+      side === standsSide &&
+      hit.distance < TRACK.halfWidth + 34 &&
+      nearGrandstand(hit.index, Math.round(N * 0.032))
+    ) {
+      return null;
+    }
+    if (
+      side === pitSide &&
+      hit.distance < TRACK.halfWidth + 36 &&
+      circularDistance(hit.index, 0) < Math.max(4, Math.round(pitSegments * 0.22))
+    ) {
+      return null;
+    }
+    return hit;
+  }
+
   // --- terrain -------------------------------------------------------------
   const grassTex = makeGrassTexture();
   const grassRepeat = Math.round(260 * (layout.terrainSize / 3200));
@@ -1015,6 +1041,9 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   const pitSegments = 200 / (length / N);
   const pitI1 = Math.round(pitSegments * 0.47);
   const pitI0 = -Math.round(pitSegments * 0.53);
+  // True on the start/finish stretch where the pit lane, pit wall and garages
+  // sit on pitSide (the index range wraps around 0).
+  const inPitRange = (i) => i < pitI1 || i > N + pitI0;
   for (const side of [-1, 1]) {
     if (side !== pitSide) {
       group.add(buildWall(0, N, side * barrierOffset, 0.95, barrierMat, 0.02, 6));
@@ -1532,8 +1561,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     const radius = 90 + Math.random() * (layout.treeMax - 90);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    const hit = nearest(x, z);
-    if (hit.distance < TRACK.halfWidth + 30) continue;
+    if (!scenerySpot(x, z, TRACK.halfWidth + 30)) continue;
 
     const s = 0.7 + Math.random() * 0.95;
     const baseY = terrainHeight(x, z);
@@ -1598,8 +1626,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     const radius = 95 + Math.random() * (layout.treeMax - 95);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    const hit = nearest(x, z);
-    if (hit.distance < TRACK.halfWidth + 26) continue;
+    if (!scenerySpot(x, z, TRACK.halfWidth + 28)) continue;
 
     const s = 0.7 + Math.random() * 0.85;
     const baseY = terrainHeight(x, z);
@@ -1658,10 +1685,13 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     guard += 1;
     const i = Math.floor(Math.random() * N);
     const side = Math.random() < 0.5 ? -1 : 1;
-    if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
+    // Keep the belt off the pit straight's pit side: the lane, wall and garages
+    // occupy that strip.
+    if (side === pitSide && inPitRange(i)) continue;
     if (side === standsSide && nearGrandstand(i, Math.round(N * 0.032))) continue;
-    const off = TRACK.halfWidth + 21 + Math.random() * 47;
+    const off = TRACK.halfWidth + 24 + Math.random() * 44;
     const p = ringPoint(i, side * off);
+    if (!scenerySpot(p.x, p.z, TRACK.halfWidth + 22)) continue;
     const baseY = terrainHeight(p.x, p.z);
     const s = 0.65 + Math.random() * 0.7;
     const rot = Math.random() * Math.PI * 2;
@@ -1720,8 +1750,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     const radius = 62 + Math.random() * (layout.bushMax - 62);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    const hit = nearest(x, z);
-    if (hit.distance < TRACK.halfWidth + 15) continue;
+    if (!scenerySpot(x, z, TRACK.halfWidth + 22)) continue;
     const s = 0.55 + Math.random() * 1.25;
     posVec.set(x, terrainHeight(x, z) + 0.34 * s, z);
     treeQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2);
@@ -1764,9 +1793,11 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     guard += 1;
     const i = Math.floor(Math.random() * N);
     const side = Math.random() < 0.5 ? -1 : 1;
-    if (side === pitSide && (i < pitI1 || i > N + pitI0)) continue;
-    const off = TRACK.halfWidth + 14 + Math.random() * 46;
+    if (side === pitSide && inPitRange(i)) continue;
+    if (side === standsSide && nearGrandstand(i, Math.round(N * 0.032))) continue;
+    const off = TRACK.halfWidth + 16 + Math.random() * 44;
     const p = ringPoint(i, side * off);
+    if (!scenerySpot(p.x, p.z, TRACK.halfWidth + 15)) continue;
     const s = 0.55 + Math.random() * 0.95;
     posVec.set(p.x, terrainHeight(p.x, p.z) - 0.05, p.z);
     treeQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2);
