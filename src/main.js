@@ -3035,7 +3035,8 @@ function buildLayouts() {
     button.className = "layout";
     button.dataset.layout = id;
     button.setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-label", layout.label);
+    button.setAttribute("aria-label", `${layout.label} — ${layout.spec}`);
+    button.title = `${layout.label} · ${layout.spec}`;
     button.textContent = layout.abbr ?? id.toUpperCase();
     layoutPicker.append(button);
   }

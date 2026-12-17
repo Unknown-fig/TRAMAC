@@ -634,7 +634,7 @@ body.racing.replay .hud-phone {
 .garage-shell {
   height: 100%;
   display: grid;
-  grid-template-rows: 58px minmax(0, 1fr) 92px;
+  grid-template-rows: 58px minmax(0, 1fr) auto;
   gap: 10px;
 }
 
@@ -1419,12 +1419,17 @@ body.racing.replay .hud-phone {
 
 /* --------------------------------------------------------------- bottom */
 
+/* The footer uses two rows so the full 24-round calendar can sit as a
+   compact 12 x 2 grid beside the active circuit's name and specs. */
 .garage-bottom {
   display: grid;
-  grid-template-columns: minmax(260px, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "circuit circuit legal"
+    "mode . launch";
   align-items: center;
-  gap: 0 24px;
-  padding: 0 22px;
+  gap: 6px 24px;
+  padding: 9px 22px 10px;
   background:
     linear-gradient(90deg, rgba(12, 14, 18, 0.96), rgba(8, 9, 12, 0.8) 60%, rgba(12, 14, 18, 0.96)),
     linear-gradient(0deg, rgba(255, 255, 255, 0.03), transparent);
@@ -1433,6 +1438,7 @@ body.racing.replay .hud-phone {
 }
 
 .circuit-pick {
+  grid-area: circuit;
   display: flex;
   align-items: center;
   gap: 13px;
@@ -1450,18 +1456,21 @@ body.racing.replay .hud-phone {
 
 .circuit-main {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .circuit-copy {
+  flex: 0 1 360px;
   min-width: 0;
 }
 
 .circuit-copy strong {
   display: block;
-  font-size: 17px;
+  font-size: 16px;
+  line-height: 1.15;
   font-style: italic;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1472,7 +1481,7 @@ body.racing.replay .hud-phone {
 
 .circuit-copy span {
   display: block;
-  margin-top: 1px;
+  margin-top: 2px;
   font-size: 9px;
   letter-spacing: 0.1em;
   color: var(--muted);
@@ -1483,6 +1492,26 @@ body.racing.replay .hud-phone {
   flex-wrap: nowrap;
   gap: 3px;
   margin-left: 0;
+}
+
+#layout-picker {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 3px;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 566px;
+  min-width: 0;
+}
+
+#layout-picker .layout {
+  min-width: 0;
+  padding: 5px 2px;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .layout {
@@ -1512,6 +1541,7 @@ body.racing.replay .hud-phone {
 }
 
 .bottom-legal {
+  grid-area: legal;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1522,6 +1552,7 @@ body.racing.replay .hud-phone {
 }
 
 .launch {
+  grid-area: launch;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -2269,13 +2300,13 @@ body.racing.replay .hud-phone {
 }
 
 .mode-strip {
+  grid-area: mode;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px 10px;
-  min-height: 48px;
-  padding-left: 24px;
-  border-left: 1px solid var(--line);
+  min-width: 0;
+  padding: 0;
 }
 
 .mode-toggle {
@@ -3066,6 +3097,19 @@ body.photo #overlay {
 
 /* -------------------------------------------------------------- responsive */
 
+@media (max-width: 1340px) {
+  .bottom-legal {
+    display: none;
+  }
+
+  .garage-bottom {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "circuit circuit"
+      "mode launch";
+  }
+}
+
 @media (max-width: 1240px) {
   .garage-grid {
     grid-template-columns: 248px minmax(0, 1fr) 342px;
@@ -3078,13 +3122,19 @@ body.photo #overlay {
   .stage-heading h1 {
     font-size: clamp(36px, 4.5vw, 56px);
   }
+}
 
-  .bottom-legal {
-    display: none;
+@media (max-width: 1180px) and (min-width: 981px) {
+  .circuit-copy {
+    flex-basis: 320px;
   }
+}
 
-  .garage-bottom {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+@media (max-width: 1060px) and (min-width: 981px) {
+  #layout-picker .layout {
+    padding: 5px 1px;
+    font-size: 7px;
+    letter-spacing: 0.02em;
   }
 }
 
@@ -3167,8 +3217,27 @@ body.photo #overlay {
 
   .garage-bottom {
     grid-template-columns: 1fr;
+    grid-template-areas:
+      "circuit"
+      "mode"
+      "legal"
+      "launch";
     gap: 12px;
     padding: 14px;
+  }
+
+  .circuit-main {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .circuit-copy {
+    flex: 1 1 100%;
+  }
+
+  #layout-picker {
+    flex-basis: 100%;
+    max-width: 566px;
   }
 
   .launch {
@@ -3245,6 +3314,11 @@ body.photo #overlay {
     transform: none;
   }
 
+  #layout-picker {
+    grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+    max-width: none;
+  }
+
   .launch-state {
     display: none;
   }
@@ -3278,7 +3352,7 @@ body.photo #overlay {
 
 @media (max-height: 720px) and (min-width: 981px) {
   .garage-shell {
-    grid-template-rows: 54px minmax(0, 1fr) 84px;
+    grid-template-rows: 54px minmax(0, 1fr) auto;
   }
 
   .stage-heading {

@@ -43,15 +43,64 @@ const CAR_IDS = [
   "omni",
   "coupe",
 ];
+// The complete 24-round 2026 calendar in calendar order: the five original
+// venues first, then the nineteen added circuits, each normalised to its
+// official lap length.
+const EXPECTED_LAYOUT_IDS = [
+  "monza",
+  "monaco",
+  "silverstone",
+  "spa",
+  "interlagos",
+  "melbourne",
+  "shanghai",
+  "suzuka",
+  "bahrain",
+  "jeddah",
+  "miami",
+  "montreal",
+  "barcelona",
+  "austria",
+  "hungaroring",
+  "zandvoort",
+  "madrid",
+  "baku",
+  "singapore",
+  "austin",
+  "mexico",
+  "vegas",
+  "qatar",
+  "abudhabi",
+];
 const CIRCUIT_SPECS = {
   monza: { length: 5793, surface: "DRY" },
   monaco: { length: 3337, surface: "STREET" },
   silverstone: { length: 5891, surface: "DRY" },
   spa: { length: 7004, surface: "DRY" },
   interlagos: { length: 4309, surface: "DRY" },
+  melbourne: { length: 5278, surface: "PARK" },
+  shanghai: { length: 5451, surface: "DRY" },
+  suzuka: { length: 5807, surface: "DRY" },
+  bahrain: { length: 5412, surface: "DRY" },
+  jeddah: { length: 6174, surface: "STREET" },
+  miami: { length: 5412, surface: "DRY" },
+  montreal: { length: 4361, surface: "PARK" },
+  barcelona: { length: 4657, surface: "DRY" },
+  austria: { length: 4318, surface: "DRY" },
+  hungaroring: { length: 4381, surface: "DRY" },
+  zandvoort: { length: 4259, surface: "DRY" },
+  madrid: { length: 5474, surface: "DRY" },
+  baku: { length: 6003, surface: "STREET" },
+  singapore: { length: 4940, surface: "STREET" },
+  austin: { length: 5513, surface: "DRY" },
+  mexico: { length: 4304, surface: "DRY" },
+  vegas: { length: 6201, surface: "STREET" },
+  qatar: { length: 5419, surface: "DRY" },
+  abudhabi: { length: 5281, surface: "DRY" },
 };
 const layoutEntries = Object.entries(LAYOUTS);
 const layoutIds = layoutEntries.map(([id]) => id);
+const expectedOrder = EXPECTED_LAYOUT_IDS.join(",");
 const layoutGeometry = layoutEntries.map(([id, layout]) => {
   const N = layout.segments;
   const pts = [];
@@ -104,7 +153,9 @@ const layoutGeometry = layoutEntries.map(([id, layout]) => {
 check(
   "circuits",
   DEFAULT_LAYOUT === "monza" &&
-    layoutIds.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+    layoutIds.join(",") === expectedOrder &&
+    layoutEntries.length === 24 &&
+    Object.keys(CIRCUIT_SPECS).length === 24 &&
     layoutEntries.every(([id, layout]) => {
       const spec = CIRCUIT_SPECS[id];
       return (
@@ -113,28 +164,34 @@ check(
         layout.length === spec.length &&
         layout.surface === spec.surface &&
         layout.spec.includes(`${(spec.length / 1000).toFixed(2)} km`) &&
+        layout.spec.toLowerCase().includes(spec.surface.toLowerCase()) &&
         layout.name.length >= 3 &&
-        layout.label.length > 8 &&
-        layout.abbr.length >= 3 &&
+        layout.label.length >= 6 &&
+        /^[A-Z]{3,6}$/.test(layout.abbr) &&
         [1, -1].includes(layout.pitSide)
       );
     }) &&
-    new Set(layoutEntries.map(([, layout]) => layout.abbr)).size === 5 &&
-    new Set(layoutEntries.map(([, layout]) => layout.name)).size === 5 &&
+    new Set(layoutEntries.map(([, layout]) => layout.abbr)).size === 24 &&
+    new Set(layoutEntries.map(([, layout]) => layout.name)).size === 24 &&
     layoutGeometry.every(
       (g) =>
         Math.abs(g.length - CIRCUIT_SPECS[g.id].length) / CIRCUIT_SPECS[g.id].length < 0.002 &&
         g.closed < 0.01 &&
-        g.minSep > 150 &&
+        // Shanghai's inner spiral brings two sections to ~125 m, still eight
+        // times the road + gravel + barrier envelope.
+        g.minSep > 110 &&
         g.minRadius > 20
     ) &&
     layoutGeometry.find((g) => g.id === "spa").elevationRange > 25 &&
-    layoutGeometry.find((g) => g.id === "monza").elevationRange < 10
+    layoutGeometry.find((g) => g.id === "monza").elevationRange < 10 &&
+    layoutGeometry.find((g) => g.id === "austria").elevationRange > 25
 );
 
 const pools = { layouts: ["monza", "monaco"], cars: ["f26", "lmdh"] };
 const defaultLayouts = new Set();
-for (let i = 0; i < 40; i += 1) {
+// 400 consecutive days is enough for every seeded circuit to come up at least
+// once, so a circuit missing from the daily pool fails this check.
+for (let i = 0; i < 400; i += 1) {
   defaultLayouts.add(challengeFor("daily", new Date(2026, 0, 1 + i)).layoutId);
 }
 check(
@@ -469,11 +526,94 @@ try {
   check(
     "bootCircuits",
     boot.layout === "monza" &&
-      boot.layoutButtons.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+      boot.layoutButtons.length === 24 &&
+      boot.layoutButtons.join(",") === expectedOrder &&
       boot.circuitName === "Autodromo Nazionale Monza" &&
       boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
       boot.trackLabel === "MONZA · DRY"
   );
+
+  // Every circuit is playable from the picker, and no instanced tree, bush or
+  // grass tuft sits inside the track / gravel / barrier / pit envelope. The
+  // vegetation generators tag their base meshes `veg:*`; reading each instance
+  // matrix's translation and measuring it against the whole centreline catches
+  // scenery that lands on another section of a winding lap.
+  const circuitSweep = [];
+  for (const id of EXPECTED_LAYOUT_IDS) {
+    await page.click(`#layout-picker [data-layout="${id}"]`);
+    await page.waitForFunction((layoutId) => window.__tarmac.track.id === layoutId, id, {
+      timeout: 30000,
+    });
+    circuitSweep.push(
+      await page.evaluate(() => {
+        const t = window.__tarmac.track;
+        let minDistance = Infinity;
+        let worst = null;
+        const counts = {};
+        t.group.traverse((obj) => {
+          if (!obj.isInstancedMesh || !obj.name.startsWith("veg:")) return;
+          const arr = obj.instanceMatrix.array;
+          counts[obj.name] = (counts[obj.name] ?? 0) + obj.count;
+          for (let i = 0; i < obj.count; i += 1) {
+            const x = arr[i * 16 + 12];
+            const z = arr[i * 16 + 14];
+            const d = t.nearest(x, z).distance;
+            if (d < minDistance) {
+              minDistance = d;
+              worst = { mesh: obj.name, x: Math.round(x), z: Math.round(z), d: Math.round(d * 10) / 10 };
+            }
+          }
+        });
+        return {
+          id: t.id,
+          length: t.length,
+          spec: t.spec,
+          abbr: t.abbr,
+          name: t.name,
+          label: t.label,
+          surface: t.surface,
+          halfWidth: t.halfWidth,
+          minDistance: Math.round(minDistance * 100) / 100,
+          worst,
+          counts,
+          title: document.querySelector(`#layout-picker [data-layout="${t.id}"]`)?.title ?? "",
+          nameText: document.getElementById("circuit-name").textContent,
+          specText: document.getElementById("circuit-spec").textContent,
+          trackLabel: document.getElementById("track-label").textContent,
+        };
+      })
+    );
+  }
+  check(
+    "circuitSweep",
+    circuitSweep.length === 24 &&
+      circuitSweep.every((entry, index) => {
+        const spec = CIRCUIT_SPECS[entry.id];
+        return (
+          entry.id === EXPECTED_LAYOUT_IDS[index] &&
+          spec &&
+          Math.abs(entry.length - spec.length) <= spec.length * 0.002 &&
+          entry.surface === spec.surface &&
+          entry.spec.toLowerCase().includes(spec.surface.toLowerCase()) &&
+          entry.nameText === LAYOUTS[entry.id].label &&
+          entry.specText === entry.spec &&
+          entry.trackLabel === `${entry.name} · ${entry.surface}` &&
+          entry.title.includes(entry.label) &&
+          entry.abbr.length >= 3 &&
+          // Tufts keep the tightest clearance (halfWidth + 15); assert a
+          // 14 m margin beyond the road edge for every vegetation instance.
+          entry.minDistance >= entry.halfWidth + 14 &&
+          ["veg:conifer", "veg:broadleaf", "veg:belt", "veg:bush", "veg:tuft"].every(
+            (mesh) => entry.counts[mesh] > 0
+          )
+        );
+      }),
+    `circuitSweep: ${JSON.stringify(
+      circuitSweep.map(({ counts, ...rest }) => rest)
+    )}`
+  );
+  await page.click('#layout-picker [data-layout="monza"]');
+  await page.waitForFunction(() => window.__tarmac.track.id === "monza", null, { timeout: 30000 });
   check(
     "difficultyDefault",
     boot.difficulty === "moderate" &&

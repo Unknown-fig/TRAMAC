@@ -50,25 +50,55 @@ const audioDefaultOk =
   initialAudio.input === "80" &&
   initialAudio.label === "80";
 
-// Circuit picker: every layout is built from LAYOUTS. The five real-world
-// venues are hand-authored closed loops with their own length, surface, pit
-// side and elevation, and switching circuits round-trips without reloading.
+// Circuit picker: every one of the 24 Grand Prix layouts is built from
+// LAYOUTS. Each venue is a hand-authored closed loop with its own official
+// length, surface, pit side and elevation, and switching circuits round-trips
+// without reloading.
 const layoutButtons = await page.evaluate(() =>
   Array.from(document.querySelectorAll("#layout-picker [data-layout]")).map(
     (button) => button.dataset.layout
   )
 );
 const CIRCUIT_EXPECTED = {
-  monza: { length: 5793, surface: "DRY", pitSide: 1, spec: "5.79 km · 11 turns · Dry" },
-  monaco: { length: 3337, surface: "STREET", pitSide: 1, spec: "3.34 km · 19 turns · Street" },
-  silverstone: { length: 5891, surface: "DRY", pitSide: 1, spec: "5.89 km · 18 turns · Dry" },
-  spa: { length: 7004, surface: "DRY", pitSide: -1, spec: "7.00 km · 19 turns · Dry" },
-  interlagos: { length: 4309, surface: "DRY", pitSide: 1, spec: "4.31 km · 15 turns · Dry" },
+  monza: { length: 5793, surface: "DRY", abbr: "MONZA", pitSide: 1, spec: "5.79 km · 11 turns · Dry" },
+  monaco: { length: 3337, surface: "STREET", abbr: "MONACO", pitSide: 1, spec: "3.34 km · 19 turns · Street" },
+  silverstone: { length: 5891, surface: "DRY", abbr: "SILVER", pitSide: 1, spec: "5.89 km · 18 turns · Dry" },
+  spa: { length: 7004, surface: "DRY", abbr: "SPA", pitSide: -1, spec: "7.00 km · 19 turns · Dry" },
+  interlagos: { length: 4309, surface: "DRY", abbr: "INTER", pitSide: 1, spec: "4.31 km · 15 turns · Dry" },
+  melbourne: { length: 5278, surface: "PARK", abbr: "AUS", pitSide: 1, spec: "5.28 km · 14 turns · Park" },
+  shanghai: { length: 5451, surface: "DRY", abbr: "CHN", pitSide: -1, spec: "5.45 km · 16 turns · Dry" },
+  suzuka: { length: 5807, surface: "DRY", abbr: "JPN", pitSide: -1, spec: "5.81 km · 18 turns · Dry" },
+  bahrain: { length: 5412, surface: "DRY", abbr: "BHR", pitSide: 1, spec: "5.41 km · 15 turns · Dry" },
+  jeddah: { length: 6174, surface: "STREET", abbr: "JED", pitSide: 1, spec: "6.17 km · 27 turns · Street" },
+  miami: { length: 5412, surface: "DRY", abbr: "MIA", pitSide: 1, spec: "5.41 km · 19 turns · Dry" },
+  montreal: { length: 4361, surface: "PARK", abbr: "CAN", pitSide: 1, spec: "4.36 km · 14 turns · Park" },
+  barcelona: { length: 4657, surface: "DRY", abbr: "BCN", pitSide: 1, spec: "4.66 km · 14 turns · Dry" },
+  austria: { length: 4318, surface: "DRY", abbr: "AUT", pitSide: 1, spec: "4.32 km · 10 turns · Dry" },
+  hungaroring: { length: 4381, surface: "DRY", abbr: "HUN", pitSide: 1, spec: "4.38 km · 14 turns · Dry" },
+  zandvoort: { length: 4259, surface: "DRY", abbr: "NED", pitSide: 1, spec: "4.26 km · 14 turns · Dry" },
+  madrid: { length: 5474, surface: "DRY", abbr: "MAD", pitSide: 1, spec: "5.47 km · 22 turns · Dry" },
+  baku: { length: 6003, surface: "STREET", abbr: "AZE", pitSide: 1, spec: "6.00 km · 20 turns · Street" },
+  singapore: { length: 4940, surface: "STREET", abbr: "SGP", pitSide: 1, spec: "4.94 km · 19 turns · Street" },
+  austin: { length: 5513, surface: "DRY", abbr: "USA", pitSide: -1, spec: "5.51 km · 20 turns · Dry" },
+  mexico: { length: 4304, surface: "DRY", abbr: "MEX", pitSide: 1, spec: "4.30 km · 17 turns · Dry" },
+  vegas: { length: 6201, surface: "STREET", abbr: "LAS", pitSide: 1, spec: "6.20 km · 17 turns · Street" },
+  qatar: { length: 5419, surface: "DRY", abbr: "QAT", pitSide: 1, spec: "5.42 km · 16 turns · Dry" },
+  abudhabi: { length: 5281, surface: "DRY", abbr: "UAE", pitSide: 1, spec: "5.28 km · 16 turns · Dry" },
 };
 const circuitStates = {};
-for (const id of ["monaco", "spa", "silverstone", "interlagos", "monza"]) {
+const circuitOrder = [
+  ...Object.keys(CIRCUIT_EXPECTED).filter((id) => id !== "monza"),
+  "monza",
+];
+const layoutShots = new Set(["monaco", "spa", "shanghai", "suzuka", "melbourne", "vegas", "mexico", "monza"]);
+for (const id of circuitOrder) {
   await page.click(`[data-layout="${id}"]`);
-  await page.waitForTimeout(600);
+  await page.waitForFunction(
+    (layoutId) => window.__tarmac.track.id === layoutId,
+    id,
+    { timeout: 30000 }
+  );
+  await page.waitForTimeout(250);
   circuitStates[id] = await page.evaluate(() => {
     const t = window.__tarmac.track;
     const xs = t.points.map((p) => p.x);
@@ -80,6 +110,7 @@ for (const id of ["monaco", "spa", "silverstone", "interlagos", "monza"]) {
       id: t.id,
       length: t.length,
       surface: t.surface,
+      abbr: t.abbr,
       pitSide: t.pitSide,
       spec: t.spec,
       segments: t.segments,
@@ -90,26 +121,32 @@ for (const id of ["monaco", "spa", "silverstone", "interlagos", "monza"]) {
       animate: typeof t.animate,
       label: document.getElementById("circuit-name").textContent,
       specText: document.getElementById("circuit-spec").textContent,
+      trackLabel: document.getElementById("track-label").textContent,
+      buttonLabel: document.querySelector(`[data-layout="${t.id}"]`)?.textContent,
     };
   });
-  if (id === "spa") {
+  if (layoutShots.has(id)) {
     await page.screenshot({
-      path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-circuit-spa.png",
+      path: `C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-circuit-${id}.png`,
     });
   }
 }
 const layoutsOk =
-  layoutButtons.join(",") === "monza,monaco,silverstone,spa,interlagos" &&
+  layoutButtons.length === 24 &&
+  layoutButtons.join(",") === Object.keys(CIRCUIT_EXPECTED).join(",") &&
   Object.entries(CIRCUIT_EXPECTED).every(([id, expected]) => {
     const state = circuitStates[id];
     return (
       state?.id === id &&
       Math.abs(state.length - expected.length) <= expected.length * 0.002 &&
       state.surface === expected.surface &&
+      state.abbr === expected.abbr &&
       state.pitSide === expected.pitSide &&
       state.spec === expected.spec &&
       state.specText === expected.spec &&
-      state.label.length > 8 &&
+      state.buttonLabel === expected.abbr &&
+      state.label.length >= 6 &&
+      state.trackLabel.endsWith(` · ${expected.surface}`) &&
       state.segments >= 600 &&
       state.closed < 0.01 &&
       state.xSpan > 300 &&
@@ -118,7 +155,8 @@ const layoutsOk =
     );
   }) &&
   circuitStates.spa.yRange > 25 &&
-  circuitStates.monza.yRange < 10;
+  circuitStates.monza.yRange < 10 &&
+  circuitStates.austria.yRange > 25;
 
 // Livery picker: every swatch selects, updates the active state and persists.
 await page.click('[data-livery="verde"]');

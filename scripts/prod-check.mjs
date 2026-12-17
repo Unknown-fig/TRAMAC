@@ -248,7 +248,32 @@ async function main() {
   check(
     "boot circuits",
     JSON.stringify(boot.layouts) ===
-      JSON.stringify(["monza", "monaco", "silverstone", "spa", "interlagos"]) &&
+      JSON.stringify([
+        "monza",
+        "monaco",
+        "silverstone",
+        "spa",
+        "interlagos",
+        "melbourne",
+        "shanghai",
+        "suzuka",
+        "bahrain",
+        "jeddah",
+        "miami",
+        "montreal",
+        "barcelona",
+        "austria",
+        "hungaroring",
+        "zandvoort",
+        "madrid",
+        "baku",
+        "singapore",
+        "austin",
+        "mexico",
+        "vegas",
+        "qatar",
+        "abudhabi",
+      ]) &&
       boot.circuitName === "Autodromo Nazionale Monza" &&
       boot.circuitSpec === "5.79 km · 11 turns · Dry" &&
       boot.trackLabel === "MONZA · DRY",

@@ -2,7 +2,32 @@
 // key (the date or ISO week), so two players who open the same link get the
 // same car, circuit and tune without a server.
 
-const DEFAULT_LAYOUTS = ["monza", "monaco", "silverstone", "spa", "interlagos"];
+const DEFAULT_LAYOUTS = [
+  "monza",
+  "monaco",
+  "silverstone",
+  "spa",
+  "interlagos",
+  "melbourne",
+  "shanghai",
+  "suzuka",
+  "bahrain",
+  "jeddah",
+  "miami",
+  "montreal",
+  "barcelona",
+  "austria",
+  "hungaroring",
+  "zandvoort",
+  "madrid",
+  "baku",
+  "singapore",
+  "austin",
+  "mexico",
+  "vegas",
+  "qatar",
+  "abudhabi",
+];
 const DEFAULT_CARS = [
   "f26",
   "f25",

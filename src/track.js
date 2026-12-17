@@ -96,10 +96,11 @@ function loopLayout(def) {
   };
 }
 
-// Five real Grand Prix circuits. Each control-point sketch follows the
-// circuit's actual corner sequence (chicanes, hairpins, esses, long straights)
-// and is normalised to its official lap length; elevation profiles follow the
-// character of each venue (flat Monza, climbing Monaco, rolling Spa).
+// The complete 24-round calendar of the 2026 FIA Formula One World
+// Championship. Each control-point sketch follows the character of its venue
+// (chicanes, hairpins, esses, long straights) and is normalised to the
+// circuit's official lap length; elevation profiles follow the terrain of each
+// venue (flat street circuits, climbing Spa and Austria, rolling Suzuka).
 export const LAYOUTS = {
   // Autodromo Nazionale Monza — the Temple of Speed. Long pit straight into
   // the Rettifilo chicane, Curva Grande, Roggia, the two Lesmos, the Serraglio
@@ -294,6 +295,714 @@ export const LAYOUTS = {
         4.2 * Math.sin(a + 0.6) +
         2.6 * Math.sin(2 * a + 2.0) +
         1.1 * Math.sin(3 * a + 0.5)
+      );
+    },
+  }),
+
+  // Albert Park Circuit — Melbourne. A parkland loop around the lake: long
+  // start straight into the fast Turns 1-3, the lakeside sweep, the chicane
+  // at Turns 9-10 and the tight final complex onto the main straight.
+  melbourne: loopLayout({
+    id: "melbourne",
+    name: "MELBOURNE",
+    label: "Albert Park Circuit",
+    abbr: "AUS",
+    spec: "5.28 km · 14 turns · Park",
+    surface: "PARK",
+    length: 5278,
+    segments: 780,
+    terrainSize: 4600,
+    treeMax: 1450,
+    bushMax: 760,
+    ridgeScale: 1.5,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.55, 0.44], [-0.25, 0.44], [0.05, 0.445], [0.32, 0.44],
+      [0.48, 0.41], [0.56, 0.34], [0.57, 0.25], [0.51, 0.19],
+      [0.56, 0.12], [0.51, 0.05], [0.55, -0.03], [0.50, -0.12],
+      [0.53, -0.22], [0.46, -0.31], [0.47, -0.40], [0.38, -0.47],
+      [0.25, -0.48], [0.15, -0.43], [0.08, -0.50], [-0.03, -0.52],
+      [-0.17, -0.48], [-0.31, -0.42], [-0.43, -0.34], [-0.51, -0.22],
+      [-0.54, -0.08], [-0.56, 0.08], [-0.57, 0.24], [-0.58, 0.36],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        2.2 * Math.sin(a + 0.5) +
+        1.4 * Math.sin(2 * a + 1.3) +
+        0.5 * Math.sin(3 * a + 0.4)
+      );
+    },
+  }),
+
+  // Shanghai International Circuit — the "Shang" snail: a long start straight
+  // into the tightening Turns 1-4 spiral, the back section, the multi-apex
+  // complex and the long hairpin point onto the main straight.
+  shanghai: loopLayout({
+    id: "shanghai",
+    name: "SHANGHAI",
+    label: "Shanghai International Circuit",
+    abbr: "CHN",
+    spec: "5.45 km · 16 turns · Dry",
+    surface: "DRY",
+    length: 5451,
+    segments: 800,
+    terrainSize: 4800,
+    treeMax: 1400,
+    bushMax: 720,
+    ridgeScale: 1.55,
+    fogFar: 3400,
+    smooth: 3,
+    control: [
+      [-0.45, -0.45], [-0.15, -0.45], [0.15, -0.45], [0.38, -0.43],
+      [0.52, -0.38], [0.58, -0.29], [0.55, -0.20], [0.59, -0.11],
+      [0.53, -0.02], [0.56, 0.08], [0.51, 0.16], [0.54, 0.25],
+      [0.47, 0.33], [0.36, 0.39], [0.18, 0.43], [-0.02, 0.45],
+      [-0.22, 0.44], [-0.40, 0.41], [-0.52, 0.35], [-0.58, 0.25],
+      [-0.60, 0.13], [-0.56, 0.03], [-0.58, -0.07], [-0.54, -0.16],
+      [-0.40, -0.18], [-0.20, -0.18], [0.02, -0.18], [0.20, -0.19],
+      [0.30, -0.24], [0.28, -0.31], [0.18, -0.33], [0.00, -0.32],
+      [-0.20, -0.31], [-0.38, -0.31], [-0.52, -0.32], [-0.58, -0.38],
+      [-0.55, -0.44],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        3.0 * Math.sin(a + 0.3) +
+        1.6 * Math.sin(2 * a + 1.9) +
+        0.6 * Math.sin(3 * a + 0.8)
+      );
+    },
+  }),
+
+  // Suzuka International Racing Course — the only figure-eight on the
+  // calendar, traced here as a flowing loop with the first-curve sweep, the
+  // climbing esses, the Degner curves, the hairpin and the 130R sweep.
+  suzuka: loopLayout({
+    id: "suzuka",
+    name: "SUZUKA",
+    label: "Suzuka International Racing Course",
+    abbr: "JPN",
+    spec: "5.81 km · 18 turns · Dry",
+    surface: "DRY",
+    length: 5807,
+    segments: 810,
+    terrainSize: 5000,
+    treeMax: 1600,
+    bushMax: 800,
+    ridgeScale: 1.7,
+    fogFar: 3500,
+    smooth: 3,
+    control: [
+      [-0.46, -0.42], [-0.18, -0.41], [0.10, -0.40], [0.35, -0.40],
+      [0.50, -0.36], [0.58, -0.27], [0.56, -0.17], [0.61, -0.08],
+      [0.56, 0.02], [0.61, 0.12], [0.56, 0.22], [0.58, 0.32],
+      [0.48, 0.40], [0.34, 0.44], [0.18, 0.42], [0.04, 0.46],
+      [-0.12, 0.48], [-0.26, 0.46], [-0.38, 0.42], [-0.46, 0.34],
+      [-0.42, 0.26], [-0.48, 0.18], [-0.44, 0.10], [-0.50, 0.02],
+      [-0.46, -0.06], [-0.52, -0.14], [-0.48, -0.22], [-0.54, -0.30],
+      [-0.60, -0.38], [-0.54, -0.45],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        11.0 * Math.sin(a + 0.8) +
+        5.0 * Math.sin(2 * a + 2.2) +
+        2.2 * Math.sin(3 * a + 0.4)
+      );
+    },
+  }),
+
+  // Bahrain International Circuit — a stop-and-go desert loop built around a
+  // long start straight, the Turn 1 braking zone, the Turn 8 hairpin and the
+  // floodlit final sector.
+  bahrain: loopLayout({
+    id: "bahrain",
+    name: "BAHRAIN",
+    label: "Bahrain International Circuit",
+    abbr: "BHR",
+    spec: "5.41 km · 15 turns · Dry",
+    surface: "DRY",
+    length: 5412,
+    segments: 790,
+    terrainSize: 5000,
+    treeMax: 1000,
+    bushMax: 520,
+    ridgeScale: 1.65,
+    fogFar: 3500,
+    smooth: 3,
+    control: [
+      [-0.55, 0.35], [-0.20, 0.36], [0.15, 0.37], [0.45, 0.36],
+      [0.57, 0.29], [0.61, 0.18], [0.55, 0.10], [0.60, 0.00],
+      [0.55, -0.10], [0.60, -0.22], [0.55, -0.33], [0.45, -0.42],
+      [0.30, -0.46], [0.14, -0.44], [0.02, -0.48], [-0.14, -0.50],
+      [-0.32, -0.48], [-0.46, -0.42], [-0.56, -0.32], [-0.60, -0.20],
+      [-0.56, -0.10], [-0.62, 0.00], [-0.57, 0.10], [-0.62, 0.20],
+      [-0.56, 0.29],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        3.5 * Math.sin(a + 0.2) +
+        1.8 * Math.sin(2 * a + 1.1) +
+        0.7 * Math.sin(3 * a + 2.4)
+      );
+    },
+  }),
+
+  // Jeddah Corniche Circuit — the fastest street circuit in F1: a long,
+  // narrow ribbon of high-speed sweeps along the Red Sea corniche ending in
+  // the tight final corners and the short run to the line.
+  jeddah: loopLayout({
+    id: "jeddah",
+    name: "JEDDAH",
+    label: "Jeddah Corniche Circuit",
+    abbr: "JED",
+    spec: "6.17 km · 27 turns · Street",
+    surface: "STREET",
+    length: 6174,
+    segments: 840,
+    terrainSize: 4600,
+    treeMax: 850,
+    bushMax: 460,
+    ridgeScale: 1.35,
+    fogFar: 3000,
+    smooth: 3,
+    control: [
+      [-0.55, 0.22], [-0.25, 0.24], [0.05, 0.26], [0.30, 0.27],
+      [0.48, 0.24], [0.58, 0.17], [0.56, 0.08], [0.62, 0.00],
+      [0.58, -0.09], [0.62, -0.18], [0.55, -0.27], [0.45, -0.34],
+      [0.30, -0.36], [0.15, -0.34], [0.02, -0.38], [-0.12, -0.42],
+      [-0.26, -0.40], [-0.36, -0.42], [-0.34, -0.34], [-0.42, -0.28],
+      [-0.50, -0.30], [-0.58, -0.24], [-0.56, -0.15], [-0.62, -0.07],
+      [-0.57, 0.03], [-0.61, 0.12], [-0.58, 0.19],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        2.0 * Math.sin(a + 0.6) +
+        1.2 * Math.sin(2 * a + 1.5) +
+        0.5 * Math.sin(3 * a + 2.2)
+      );
+    },
+  }),
+
+  // Miami International Autodrome — a purpose-built circuit around the Hard
+  // Rock Stadium: a long start straight, a tight stadium infield section and
+  // the sweeping 180-degree final complex onto the main straight.
+  miami: loopLayout({
+    id: "miami",
+    name: "MIAMI",
+    label: "Miami International Autodrome",
+    abbr: "MIA",
+    spec: "5.41 km · 19 turns · Dry",
+    surface: "DRY",
+    length: 5412,
+    segments: 790,
+    terrainSize: 4800,
+    treeMax: 1250,
+    bushMax: 680,
+    ridgeScale: 1.45,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.55, 0.25], [-0.25, 0.26], [0.05, 0.27], [0.32, 0.28],
+      [0.50, 0.24], [0.60, 0.15], [0.58, 0.04], [0.50, -0.02],
+      [0.38, -0.04], [0.30, -0.10], [0.34, -0.18], [0.44, -0.20],
+      [0.54, -0.25], [0.56, -0.35], [0.46, -0.43], [0.30, -0.45],
+      [0.14, -0.42], [0.00, -0.46], [-0.16, -0.48], [-0.32, -0.45],
+      [-0.46, -0.38], [-0.56, -0.28], [-0.60, -0.15], [-0.56, -0.03],
+      [-0.62, 0.08], [-0.57, 0.18],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        1.2 * Math.sin(a + 0.4) +
+        0.8 * Math.sin(2 * a + 1.7) +
+        0.4 * Math.sin(3 * a + 0.9)
+      );
+    },
+  }),
+
+  // Circuit Gilles Villeneuve — Montreal's island park circuit: the long
+  // Casino straight, the Turn 6 hairpin at the far end, the Pont de la
+  // Concorde back straight and the tight final chicane.
+  montreal: loopLayout({
+    id: "montreal",
+    name: "MONTREAL",
+    label: "Circuit Gilles Villeneuve",
+    abbr: "CAN",
+    spec: "4.36 km · 14 turns · Park",
+    surface: "PARK",
+    length: 4361,
+    segments: 750,
+    terrainSize: 4400,
+    treeMax: 1400,
+    bushMax: 740,
+    ridgeScale: 1.45,
+    fogFar: 3200,
+    smooth: 3,
+    control: [
+      [-0.55, 0.30], [-0.25, 0.31], [0.05, 0.32], [0.35, 0.32],
+      [0.50, 0.28], [0.58, 0.20], [0.60, 0.10], [0.55, 0.02],
+      [0.47, -0.03], [0.50, -0.11], [0.58, -0.16], [0.56, -0.26],
+      [0.46, -0.34], [0.32, -0.38], [0.16, -0.36], [0.04, -0.40],
+      [-0.10, -0.44], [-0.26, -0.42], [-0.36, -0.46], [-0.48, -0.40],
+      [-0.57, -0.31], [-0.61, -0.20], [-0.55, -0.12], [-0.60, -0.03],
+      [-0.56, 0.06], [-0.61, 0.15], [-0.58, 0.24],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        3.5 * Math.sin(a + 0.5) +
+        1.8 * Math.sin(2 * a + 1.8) +
+        0.8 * Math.sin(3 * a + 0.7)
+      );
+    },
+  }),
+
+  // Circuit de Barcelona-Catalunya — the long main straight uphill to Turn 1,
+  // the Turn 3 sweep, the back section and the final sector around the
+  // stadium section onto the start/finish line.
+  barcelona: loopLayout({
+    id: "barcelona",
+    name: "BARCELONA",
+    label: "Circuit de Barcelona-Catalunya",
+    abbr: "BCN",
+    spec: "4.66 km · 14 turns · Dry",
+    surface: "DRY",
+    length: 4657,
+    segments: 770,
+    terrainSize: 4600,
+    treeMax: 1350,
+    bushMax: 700,
+    ridgeScale: 1.55,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.55, 0.30], [-0.25, 0.31], [0.05, 0.32], [0.32, 0.32],
+      [0.48, 0.29], [0.58, 0.22], [0.57, 0.12], [0.50, 0.06],
+      [0.40, 0.04], [0.34, -0.02], [0.38, -0.09], [0.48, -0.13],
+      [0.57, -0.19], [0.56, -0.28], [0.46, -0.35], [0.32, -0.38],
+      [0.16, -0.35], [0.00, -0.36], [-0.14, -0.36], [-0.22, -0.41],
+      [-0.30, -0.46], [-0.42, -0.47], [-0.52, -0.42], [-0.58, -0.33],
+      [-0.60, -0.22], [-0.56, -0.13], [-0.62, -0.04], [-0.58, 0.06],
+      [-0.60, 0.16], [-0.58, 0.24],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        7.0 * Math.sin(a + 0.7) +
+        3.2 * Math.sin(2 * a + 2.0) +
+        1.3 * Math.sin(3 * a + 0.5)
+      );
+    },
+  }),
+
+  // Red Bull Ring — Austria's short alpine circuit: a steep uphill run to
+  // Turn 1, the fast downhill sweep through Turns 3-4, and the tight final
+  // two corners back onto the start straight.
+  austria: loopLayout({
+    id: "austria",
+    name: "AUSTRIA",
+    label: "Red Bull Ring",
+    abbr: "AUT",
+    spec: "4.32 km · 10 turns · Dry",
+    surface: "DRY",
+    length: 4318,
+    segments: 750,
+    terrainSize: 4800,
+    treeMax: 1550,
+    bushMax: 800,
+    ridgeScale: 1.8,
+    fogFar: 3500,
+    smooth: 3,
+    control: [
+      [-0.30, 0.50], [-0.05, 0.51], [0.18, 0.48], [0.34, 0.40],
+      [0.44, 0.28], [0.48, 0.14], [0.42, 0.04], [0.48, -0.06],
+      [0.44, -0.18], [0.50, -0.30], [0.42, -0.42], [0.28, -0.50],
+      [0.10, -0.52], [-0.08, -0.48], [-0.24, -0.48], [-0.38, -0.40],
+      [-0.46, -0.28], [-0.50, -0.14], [-0.44, -0.02], [-0.50, 0.10],
+      [-0.46, 0.24], [-0.42, 0.38], [-0.36, 0.46],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        22.0 * Math.sin(a + 0.3) +
+        8.5 * Math.sin(2 * a + 1.2) +
+        2.5 * Math.sin(3 * a + 2.3)
+      );
+    },
+  }),
+
+  // Hungaroring — a tight, dusty bowl outside Budapest with a long start
+  // straight, the Turn 1 downhill sweep and a constant sequence of medium-
+  // speed corners with almost no rest.
+  hungaroring: loopLayout({
+    id: "hungaroring",
+    name: "HUNGARORING",
+    label: "Hungaroring",
+    abbr: "HUN",
+    spec: "4.38 km · 14 turns · Dry",
+    surface: "DRY",
+    length: 4381,
+    segments: 755,
+    terrainSize: 4600,
+    treeMax: 1350,
+    bushMax: 700,
+    ridgeScale: 1.55,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.50, 0.28], [-0.20, 0.30], [0.08, 0.32], [0.30, 0.32],
+      [0.42, 0.28], [0.46, 0.18], [0.40, 0.10], [0.44, 0.01],
+      [0.52, -0.04], [0.58, -0.13], [0.54, -0.24], [0.44, -0.31],
+      [0.30, -0.34], [0.18, -0.30], [0.08, -0.36], [-0.02, -0.43],
+      [-0.16, -0.46], [-0.30, -0.43], [-0.42, -0.37], [-0.53, -0.29],
+      [-0.59, -0.18], [-0.55, -0.07], [-0.61, 0.04], [-0.56, 0.15],
+      [-0.59, 0.23],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        9.0 * Math.sin(a + 0.6) +
+        4.0 * Math.sin(2 * a + 1.7) +
+        1.5 * Math.sin(3 * a + 0.2)
+      );
+    },
+  }),
+
+  // Circuit Zandvoort — the Dutch dune circuit: a fast, banked sweep through
+  // the opening corners, the technical middle sector and the flat-out final
+  // banked corner onto the main straight.
+  zandvoort: loopLayout({
+    id: "zandvoort",
+    name: "ZANDVOORT",
+    label: "Circuit Zandvoort",
+    abbr: "NED",
+    spec: "4.26 km · 14 turns · Dry",
+    surface: "DRY",
+    length: 4259,
+    segments: 745,
+    terrainSize: 4400,
+    treeMax: 1200,
+    bushMax: 640,
+    ridgeScale: 1.45,
+    fogFar: 3100,
+    smooth: 3,
+    control: [
+      [-0.50, 0.30], [-0.25, 0.38], [0.02, 0.42], [0.26, 0.40],
+      [0.44, 0.32], [0.56, 0.20], [0.58, 0.08], [0.52, -0.02],
+      [0.58, -0.12], [0.52, -0.24], [0.42, -0.34], [0.28, -0.40],
+      [0.12, -0.38], [-0.02, -0.30], [-0.14, -0.20], [-0.28, -0.14],
+      [-0.42, -0.14], [-0.54, -0.08], [-0.60, 0.03], [-0.57, 0.14],
+      [-0.60, 0.23],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        5.0 * Math.sin(a + 0.4) +
+        2.5 * Math.sin(2 * a + 1.6) +
+        1.2 * Math.sin(3 * a + 0.8)
+      );
+    },
+  }),
+
+  // Madring — Madrid's modern street circuit around the IFEMA exhibition
+  // centre: a long straight, a tight opening complex, sweeping mid-sector
+  // curves and a final technical loop onto the start/finish line.
+  madrid: loopLayout({
+    id: "madrid",
+    name: "MADRID",
+    label: "Madring",
+    abbr: "MAD",
+    spec: "5.47 km · 22 turns · Dry",
+    surface: "DRY",
+    length: 5474,
+    segments: 790,
+    terrainSize: 4800,
+    treeMax: 1150,
+    bushMax: 620,
+    ridgeScale: 1.5,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.52, 0.32], [-0.25, 0.33], [0.03, 0.34], [0.30, 0.34],
+      [0.47, 0.30], [0.57, 0.22], [0.56, 0.12], [0.50, 0.05],
+      [0.52, -0.03], [0.58, -0.10], [0.55, -0.20], [0.48, -0.27],
+      [0.38, -0.30], [0.30, -0.36], [0.32, -0.44], [0.24, -0.49],
+      [0.10, -0.48], [0.00, -0.42], [-0.12, -0.44], [-0.26, -0.46],
+      [-0.40, -0.42], [-0.52, -0.35], [-0.59, -0.24], [-0.57, -0.12],
+      [-0.62, 0.00], [-0.57, 0.12], [-0.60, 0.24],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        7.0 * Math.sin(a + 0.5) +
+        3.5 * Math.sin(2 * a + 1.9) +
+        1.5 * Math.sin(3 * a + 0.6)
+      );
+    },
+  }),
+
+  // Baku City Circuit — the Caspian street circuit: the huge flat-out run
+  // past the old city walls, the tight castle section, the 2.2 km main
+  // straight and the fast sweep back towards the waterfront.
+  baku: loopLayout({
+    id: "baku",
+    name: "BAKU",
+    label: "Baku City Circuit",
+    abbr: "AZE",
+    spec: "6.00 km · 20 turns · Street",
+    surface: "STREET",
+    length: 6003,
+    segments: 830,
+    terrainSize: 4600,
+    treeMax: 850,
+    bushMax: 460,
+    ridgeScale: 1.35,
+    fogFar: 3000,
+    smooth: 3,
+    control: [
+      [-0.62, 0.20], [-0.35, 0.21], [-0.08, 0.22], [0.18, 0.23],
+      [0.42, 0.23], [0.56, 0.20], [0.64, 0.12], [0.62, 0.02],
+      [0.56, -0.06], [0.50, -0.12], [0.42, -0.14], [0.34, -0.10],
+      [0.28, -0.18], [0.22, -0.24], [0.10, -0.25], [-0.04, -0.22],
+      [-0.18, -0.23], [-0.30, -0.26], [-0.42, -0.27], [-0.54, -0.24],
+      [-0.62, -0.16], [-0.58, -0.06], [-0.64, 0.04], [-0.60, 0.13],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        5.0 * Math.sin(a + 0.3) +
+        2.5 * Math.sin(2 * a + 1.4) +
+        1.0 * Math.sin(3 * a + 2.1)
+      );
+    },
+  }),
+
+  // Marina Bay Street Circuit — Singapore's floodlit street loop: a dense
+  // sequence of 90-degree corners, the Anderson Bridge section and the long
+  // final straight between the grandstands.
+  singapore: loopLayout({
+    id: "singapore",
+    name: "SINGAPORE",
+    label: "Marina Bay Street Circuit",
+    abbr: "SGP",
+    spec: "4.94 km · 19 turns · Street",
+    surface: "STREET",
+    length: 4940,
+    segments: 760,
+    terrainSize: 4200,
+    treeMax: 900,
+    bushMax: 500,
+    ridgeScale: 1.25,
+    fogFar: 2700,
+    smooth: 3,
+    control: [
+      [-0.48, 0.36], [-0.18, 0.37], [0.10, 0.36], [0.34, 0.36],
+      [0.48, 0.32], [0.56, 0.23], [0.54, 0.12], [0.46, 0.08],
+      [0.36, 0.09], [0.30, 0.02], [0.36, -0.05], [0.46, -0.09],
+      [0.54, -0.16], [0.52, -0.27], [0.42, -0.34], [0.28, -0.36],
+      [0.16, -0.31], [0.06, -0.36], [-0.06, -0.41], [-0.22, -0.42],
+      [-0.38, -0.39], [-0.50, -0.32], [-0.57, -0.21], [-0.52, -0.10],
+      [-0.58, -0.01], [-0.54, 0.10], [-0.59, 0.20], [-0.56, 0.30],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        1.2 * Math.sin(a + 0.2) +
+        0.7 * Math.sin(2 * a + 1.5) +
+        0.3 * Math.sin(3 * a + 0.6)
+      );
+    },
+  }),
+
+  // Circuit of the Americas — Austin's signature uphill Turn 1 hairpin, the
+  // fast esses through the middle, the long back straight and the stadium
+  // section onto the main straight.
+  austin: loopLayout({
+    id: "austin",
+    name: "AUSTIN",
+    label: "Circuit of the Americas",
+    abbr: "USA",
+    spec: "5.51 km · 20 turns · Dry",
+    surface: "DRY",
+    length: 5513,
+    segments: 800,
+    terrainSize: 4900,
+    treeMax: 1300,
+    bushMax: 680,
+    ridgeScale: 1.6,
+    fogFar: 3400,
+    smooth: 3,
+    control: [
+      [-0.36, -0.44], [-0.10, -0.43], [0.14, -0.42], [0.34, -0.41],
+      [0.46, -0.37], [0.55, -0.29], [0.58, -0.18], [0.54, -0.07],
+      [0.58, 0.03], [0.54, 0.13], [0.50, 0.23], [0.42, 0.32],
+      [0.32, 0.38], [0.24, 0.44], [0.14, 0.47], [0.02, 0.46],
+      [-0.10, 0.42], [-0.22, 0.38], [-0.34, 0.40], [-0.46, 0.44],
+      [-0.56, 0.40], [-0.60, 0.31], [-0.54, 0.24], [-0.44, 0.22],
+      [-0.36, 0.24], [-0.30, 0.18], [-0.34, 0.10], [-0.42, 0.04],
+      [-0.48, -0.04], [-0.42, -0.12], [-0.34, -0.18], [-0.36, -0.26],
+      [-0.44, -0.32], [-0.55, -0.36], [-0.60, -0.44], [-0.52, -0.50],
+      [-0.42, -0.48],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        12.0 * Math.sin(a + 0.9) +
+        5.0 * Math.sin(2 * a + 2.1) +
+        2.0 * Math.sin(3 * a + 0.5)
+      );
+    },
+  }),
+
+  // Autódromo Hermanos Rodríguez — Mexico City's high-altitude circuit: the
+  // long start straight, the fast esses, the stadium hairpin section and the
+  // flat-out Peraltada onto the main straight.
+  mexico: loopLayout({
+    id: "mexico",
+    name: "MEXICO",
+    label: "Autódromo Hermanos Rodríguez",
+    abbr: "MEX",
+    spec: "4.30 km · 17 turns · Dry",
+    surface: "DRY",
+    length: 4304,
+    segments: 750,
+    terrainSize: 4600,
+    treeMax: 1150,
+    bushMax: 600,
+    ridgeScale: 1.5,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.58, 0.20], [-0.30, 0.21], [0.00, 0.22], [0.28, 0.23],
+      [0.48, 0.22], [0.60, 0.16], [0.62, 0.06], [0.56, -0.02],
+      [0.46, -0.06], [0.36, -0.04], [0.30, -0.10], [0.34, -0.17],
+      [0.42, -0.20], [0.36, -0.26], [0.24, -0.27], [0.10, -0.25],
+      [-0.06, -0.24], [-0.22, -0.25], [-0.38, -0.26], [-0.50, -0.24],
+      [-0.60, -0.20], [-0.58, -0.10], [-0.64, 0.00], [-0.60, 0.12],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        3.5 * Math.sin(a + 0.4) +
+        1.8 * Math.sin(2 * a + 1.5) +
+        0.8 * Math.sin(3 * a + 0.9)
+      );
+    },
+  }),
+
+  // Las Vegas Strip Circuit — a flat-out dash down the Strip and back, with
+  // the tight Koval Lane chicane and the sweeping final corner onto the
+  // start/finish straight.
+  vegas: loopLayout({
+    id: "vegas",
+    name: "LAS VEGAS",
+    label: "Las Vegas Strip Circuit",
+    abbr: "LAS",
+    spec: "6.20 km · 17 turns · Street",
+    surface: "STREET",
+    length: 6201,
+    segments: 840,
+    terrainSize: 4600,
+    treeMax: 850,
+    bushMax: 460,
+    ridgeScale: 1.35,
+    fogFar: 3000,
+    smooth: 3,
+    control: [
+      [-0.64, 0.14], [-0.36, 0.155], [-0.08, 0.17], [0.20, 0.185],
+      [0.44, 0.195], [0.60, 0.18], [0.68, 0.11], [0.66, 0.01],
+      [0.58, -0.03], [0.48, -0.02], [0.40, -0.05], [0.46, -0.10],
+      [0.56, -0.12], [0.64, -0.16], [0.60, -0.24], [0.48, -0.27],
+      [0.30, -0.25], [0.10, -0.24], [-0.12, -0.25], [-0.34, -0.26],
+      [-0.54, -0.25], [-0.64, -0.20], [-0.60, -0.10], [-0.66, 0.00],
+      [-0.62, 0.08],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        1.0 * Math.sin(a + 0.3) +
+        0.6 * Math.sin(2 * a + 1.2) +
+        0.3 * Math.sin(3 * a + 0.7)
+      );
+    },
+  }),
+
+  // Lusail International Circuit — Qatar's flowing desert circuit built for
+  // high-speed sweeps: the long start straight, the Turn 1 complex, the
+  // medium-speed esses and the fast final corner onto the main straight.
+  qatar: loopLayout({
+    id: "qatar",
+    name: "QATAR",
+    label: "Lusail International Circuit",
+    abbr: "QAT",
+    spec: "5.42 km · 16 turns · Dry",
+    surface: "DRY",
+    length: 5419,
+    segments: 790,
+    terrainSize: 4900,
+    treeMax: 950,
+    bushMax: 500,
+    ridgeScale: 1.6,
+    fogFar: 3400,
+    smooth: 3,
+    control: [
+      [-0.55, 0.24], [-0.25, 0.25], [0.05, 0.26], [0.32, 0.26],
+      [0.50, 0.22], [0.61, 0.13], [0.60, 0.02], [0.52, -0.06],
+      [0.44, -0.08], [0.40, -0.16], [0.46, -0.24], [0.54, -0.31],
+      [0.48, -0.40], [0.36, -0.44], [0.22, -0.42], [0.10, -0.36],
+      [-0.06, -0.34], [-0.22, -0.36], [-0.38, -0.38], [-0.50, -0.34],
+      [-0.60, -0.26], [-0.61, -0.15], [-0.56, -0.05], [-0.62, 0.05],
+      [-0.58, 0.15],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        2.0 * Math.sin(a + 0.5) +
+        1.0 * Math.sin(2 * a + 1.6) +
+        0.5 * Math.sin(3 * a + 0.3)
+      );
+    },
+  }),
+
+  // Yas Marina Circuit — Abu Dhabi's marina loop: the long start straight,
+  // the tight marina hairpin section, the floodlit hotel section and the
+  // fast final sweep onto the main straight.
+  abudhabi: loopLayout({
+    id: "abudhabi",
+    name: "ABU DHABI",
+    label: "Yas Marina Circuit",
+    abbr: "UAE",
+    spec: "5.28 km · 16 turns · Dry",
+    surface: "DRY",
+    length: 5281,
+    segments: 780,
+    terrainSize: 4800,
+    treeMax: 1050,
+    bushMax: 560,
+    ridgeScale: 1.55,
+    fogFar: 3300,
+    smooth: 3,
+    control: [
+      [-0.55, 0.26], [-0.25, 0.27], [0.05, 0.28], [0.32, 0.28],
+      [0.48, 0.25], [0.59, 0.18], [0.58, 0.08], [0.50, 0.03],
+      [0.40, 0.04], [0.32, 0.00], [0.36, -0.07], [0.46, -0.10],
+      [0.57, -0.15], [0.55, -0.25], [0.45, -0.32], [0.32, -0.34],
+      [0.18, -0.31], [0.06, -0.35], [-0.08, -0.40], [-0.22, -0.42],
+      [-0.36, -0.40], [-0.50, -0.42], [-0.60, -0.36], [-0.62, -0.26],
+      [-0.54, -0.21], [-0.44, -0.22], [-0.40, -0.16], [-0.48, -0.12],
+      [-0.58, -0.10], [-0.60, 0.00], [-0.55, 0.08], [-0.61, 0.17],
+    ],
+    elevationAt(t) {
+      const a = t * TAU;
+      return (
+        1.5 * Math.sin(a + 0.4) +
+        0.9 * Math.sin(2 * a + 1.4) +
+        0.4 * Math.sin(3 * a + 0.5)
       );
     },
   }),
@@ -1552,6 +2261,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     leafMat,
     treeCount
   );
+  trunk.name = "veg:conifer";
 
   let placed = 0;
   let guard = 0;
@@ -1618,6 +2328,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     leafMat,
     broadCount
   );
+  broadTrunk.name = "veg:broadleaf";
   placed = 0;
   guard = 0;
   while (placed < broadCount && guard < 7000) {
@@ -1679,6 +2390,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     leafMat,
     beltCount
   );
+  beltTrunk.name = "veg:belt";
   placed = 0;
   guard = 0;
   while (placed < beltCount && guard < 9000) {
@@ -1742,6 +2454,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
     }),
     bushCount
   );
+  bushes.name = "veg:bush";
   placed = 0;
   guard = 0;
   while (placed < bushCount && guard < 5000) {
@@ -1787,6 +2500,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   // is always partly on screen. Culling it as a unit would pop clumps in and
   // out, so leave it visible.
   tufts.frustumCulled = false;
+  tufts.name = "veg:tuft";
   placed = 0;
   guard = 0;
   while (placed < tuftCount && guard < tuftCount * 6) {

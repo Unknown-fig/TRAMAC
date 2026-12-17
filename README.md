@@ -1,6 +1,6 @@
 # TARMAC
 
-**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, five hand-authored Grand Prix circuits and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
+**A browser racing game built to ship, not to simulate.** Twelve licensed car bodies, a full paint and tune studio, all 24 hand-authored Grand Prix circuits of the 2026 calendar and a lap clock. Three.js + Vite, fully static: no backend, no accounts, no runtime asset fetches.
 
 [![build](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml/badge.svg)](https://github.com/Unknown-fig/TRAMAC/actions/workflows/ci.yml)
 [![demo](https://img.shields.io/badge/play-in%20browser-e10600)](https://unknown-fig.github.io/TRAMAC/)
@@ -25,7 +25,7 @@
 | **What** | Single-page 3D racing game, desktop-first, keyboard, wheel/gamepad and phone controller |
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
 | **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
-| **Content** | 12 GLB car bodies, 5 hand-authored GP circuit layouts, 100% procedural scenery |
+| **Content** | 12 GLB car bodies, 24 hand-authored GP circuit layouts, 100% procedural scenery |
 | **Persistence** | `localStorage` only: per-car setup, layout, volume, best laps, ghosts, medals, challenge records, mode, difficulty, phone pairing |
 | **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
 | **Deploy** | Static build to GitHub Pages via Actions |
@@ -88,13 +88,13 @@ The phone page is a full controller and presents horizontally by default, even w
 
 **GYRO** switches from drag steering to phone motion. Hold the phone like a wheel and rotate it left or right; the angle is measured against the pose captured when gyro was enabled, so it does not matter how far the phone is tilted back. It maps all four screen orientations, re-centres when the phone is rotated, laid flat or the controller layout is switched, and ignores the compass. **ZERO** re-calibrates the current pose as straight, and **SENS** scales steering from 0.5× to 2.0× (`tarmac.phone.gyroSens`). Gyro needs `DeviceOrientationEvent`, which browsers expose only in a secure context, so the pairing link uses HTTPS. On iOS, tap **GYRO** and allow motion access when prompted; if motion is blocked, allow it in the browser's site settings.
 
-The controller server keeps plain HTTP on `4174` for the game relay and as a fallback, and serves the phone page over HTTPS on `4175`. If HTTPS cannot start, the pairing link falls back to HTTP and every control except gyro still works. The self-signed certificate is cached in `.tarmac-cache/controller-tls.json` and regenerated automatically when the laptop's LAN addresses change. The game itself always connects to the relay over `ws://127.0.0.1:4174`, so the certificate only affects the phone.
+The controller server keeps plain HTTP on `4174` for the game relay and as a fallback, and serves the phone page over HTTPS on `4175`. If HTTPS cannot start, the pairing link falls back to HTTP and every control except gyro still works. The self-signed certificate is cached in `.tarmac-cache/controller-tls.json` and regenerated automatically when the laptop's LAN addresses change. A local page dials the relay over `ws://127.0.0.1:4174`; the HTTPS deployment (or any HTTPS-served page) cannot use plain LAN sockets, so it tries the relay on the same machine over loopback instead (`http://127.0.0.1:4174`, then `https://127.0.0.1:4175`, and the matching `ws://`/`wss://` socket). Some browsers gate that behind a local-network permission prompt; if it is denied or the server is not running, the sheet shows a clear message pointing at `npm run dev` and `http://localhost:5173`.
 
 The link survives interruptions on both sides. Disconnecting or reloading the game keeps the saved room code and URL, so **Reconnect Phone** reuses the same pairing; **New Code** is an explicit action that swaps the relay room, rewrites the link/QR and abandons the old code. If the PC link drops, the phone stays in the room, shows a game-offline banner and relinks automatically when the game reconnects to the same code. Pairing a new game tab replaces the stale game socket without asking the phone to re-pair.
 
 While racing, the HUD phone pill and the pause card's **Phone** button open the Controls sheet (the HUD pill auto-pauses first); the main phone button always shows the current link state (`Connect Phone`, `Reconnect Phone`, `Connecting…`, `Waiting for Phone`, `Phone Linked`).
 
-The phone link is local-network only. It cannot be reached from the static HTTPS deployment because browsers block an insecure `ws://` link from an HTTPS page; use the local dev/preview build for phone control.
+The phone link is local-network only: the game must be on the same machine as the controller server (`npm run dev`, `npm run preview`, or `npm run controller`). The hosted HTTPS page attempts the loopback relay when its browser permits local-network access; otherwise use the local dev/preview build for phone control.
 
 ## What is in the box
 
@@ -123,16 +123,35 @@ The phone link is local-network only. It cannot be reached from the static HTTPS
 
 ### Circuits and world
 
-- **Five Grand Prix circuits**, hand-authored as control-point sketches that follow each venue's corner sequence, smoothed with Chaikin corner cutting, centred and uniformly scaled to the real lap length. These are approximations built for gameplay, not official track data:
+- **All 24 Grand Prix circuits of the 2026 calendar**, hand-authored as control-point sketches that follow each venue's corner sequence, smoothed with Chaikin corner cutting, centred and uniformly scaled to the venue's official lap length. These are approximations built for gameplay, not official track data. The garage footer shows every round as a 12×2 picker (four rows on phones) with the venue's three-letter code:
 
-  | Circuit | Length | Character |
-  | --- | --- | --- |
-  | Autodromo Nazionale Monza | 5.79 km, 11 turns | flat Temple of Speed: long straights, Rettifilo chicane, Lesmos, Parabolica |
-  | Circuit de Monaco | 3.34 km, 19 turns | tight street loop: Casino Square, Grand Hotel hairpin, tunnel, harbour chicane |
-  | Silverstone Circuit | 5.89 km, 18 turns | fast and flowing: Abbey, Maggotts-Becketts-Chapel esses, Hangar straight, Stowe |
-  | Circuit de Spa-Francorchamps | 7.00 km, 19 turns | Eau Rouge/Raidillon climb, Kemmel straight, roughly 34 m of elevation change |
-  | Autódromo José Carlos Pace (Interlagos) | 4.31 km, 15 turns | anti-clockwise: Senna S, Reta Oposta, Ferradura, Junção |
-- Each layout declares its own surface label (`Dry`, or `Street` for Monaco) shown in the circuit spec and HUD, plus an elevation profile, fog distance and pit side. The pit lane, wall, garages and timing tower are cut on the infield side regardless of the loop's winding, and the grandstands sit opposite the pits.
+  | Circuit | Length | Surface | Character |
+  | --- | --- | --- | --- |
+  | Autodromo Nazionale Monza | 5.79 km, 11 turns | Dry | flat Temple of Speed: long straights, Rettifilo chicane, Lesmos, Parabolica |
+  | Circuit de Monaco | 3.34 km, 19 turns | Street | tight street loop: Casino Square, Grand Hotel hairpin, tunnel, harbour chicane |
+  | Silverstone Circuit | 5.89 km, 18 turns | Dry | fast and flowing: Abbey, Maggotts-Becketts-Chapel esses, Hangar straight, Stowe |
+  | Circuit de Spa-Francorchamps | 7.00 km, 19 turns | Dry | Eau Rouge/Raidillon climb, Kemmel straight, roughly 30 m of elevation change |
+  | Autódromo José Carlos Pace (Interlagos) | 4.31 km, 15 turns | Dry | anti-clockwise: Senna S, Reta Oposta, Ferradura, Junção |
+  | Albert Park Circuit (Melbourne) | 5.28 km, 14 turns | Park | lakeside parkland loop: fast Turns 1-3, chicane, tight final complex |
+  | Shanghai International Circuit | 5.45 km, 16 turns | Dry | the "Shang" snail: tightening Turns 1-4 spiral, multi-apex complex, long hairpin |
+  | Suzuka International Racing Course | 5.81 km, 18 turns | Dry | flowing figure-eight character: first-curve sweep, climbing esses, Degner, 130R |
+  | Bahrain International Circuit | 5.41 km, 15 turns | Dry | stop-and-go desert loop: long straight, Turn 1 braking zone, Turn 8 hairpin |
+  | Jeddah Corniche Circuit | 6.17 km, 27 turns | Street | fastest street circuit: high-speed sweeps along the Red Sea corniche |
+  | Miami International Autodrome | 5.41 km, 19 turns | Dry | stadium infield section and a 180-degree final complex |
+  | Circuit Gilles Villeneuve (Montreal) | 4.36 km, 14 turns | Park | island park loop: Casino straight, Turn 6 hairpin, Pont de la Concorde, final chicane |
+  | Circuit de Barcelona-Catalunya | 4.66 km, 14 turns | Dry | long main straight uphill to Turn 1, Turn 3 sweep, stadium final sector |
+  | Red Bull Ring (Austria) | 4.32 km, 10 turns | Dry | steep alpine climbs: uphill Turn 1, fast downhill sweep, tight final two corners |
+  | Hungaroring | 4.38 km, 14 turns | Dry | tight dusty bowl: constant medium-speed corners with almost no rest |
+  | Circuit Zandvoort | 4.26 km, 14 turns | Dry | dune circuit: fast banked opening sweep, technical middle, flat-out final corner |
+  | Madring (Madrid) | 5.47 km, 22 turns | Dry | modern street circuit around the IFEMA exhibition centre |
+  | Baku City Circuit | 6.00 km, 20 turns | Street | flat-out run past the old city walls, tight castle section, 2.2 km main straight |
+  | Marina Bay Street Circuit (Singapore) | 4.94 km, 19 turns | Street | floodlit 90-degree street loop, Anderson Bridge, long final straight |
+  | Circuit of the Americas (Austin) | 5.51 km, 20 turns | Dry | uphill Turn 1 hairpin, fast esses, long back straight, stadium section |
+  | Autódromo Hermanos Rodríguez (Mexico City) | 4.30 km, 17 turns | Dry | high-altitude loop: long straight, fast esses, stadium hairpin, Peraltada |
+  | Las Vegas Strip Circuit | 6.20 km, 17 turns | Street | flat-out dash down the Strip, Koval Lane chicane, sweeping final corner |
+  | Lusail International Circuit (Qatar) | 5.42 km, 16 turns | Dry | flowing high-speed sweeps: long straight, Turn 1 complex, medium-speed esses |
+  | Yas Marina Circuit (Abu Dhabi) | 5.28 km, 16 turns | Dry | marina loop: long straight, tight marina hairpin, floodlit hotel section |
+- Each layout declares its own surface label (`Dry`, `Street` or `Park`) shown in the circuit spec and HUD, plus an elevation profile, fog distance and pit side. The pit lane, wall, garages and timing tower are cut on the infield side regardless of the loop's winding, and the grandstands sit opposite the pits. Scenery (trees, bushes, grass tufts) is placed with a whole-centreline clearance test, so nothing lands on the road, kerbs, gravel, barriers, grandstands or pit complex even where a winding lap passes close to itself.
 - Circuit furniture scaled per layout: kerbs, edge lines, gravel traps, run-off aprons, barriers with posts, tyre walls, advertising boards, a start gantry with working lights, and a sponsor bridge.
 - Pit lane, continuous pit wall, garage building, timing tower, and three grandstands with tiered seating, roofs and instanced spectators.
 - Environment: terrain heightfield blended into a flat verge, conifer and broadleaf tree belts, bushes, instanced grass tufts on the verge, marshal posts, layered mountain ridges with snow caps, drifting sprite clouds, circling birds, wind-animated start-line flags and distance fog.
@@ -183,7 +202,7 @@ src/main.js           renderer, sky/sun, loop, countdown, lap logic, cameras, ra
 src/car-model.js      GLB loading, paint zones, wheel rigging, material roles, model cache
 src/customization.js  per-car setup model, presets, tuning maths and persistence
 src/car-mesh.js       procedural fallback car
-src/track.js          five GP circuit layouts, centreline, terrain, scenery and animation
+src/track.js          24 GP circuit layouts, centreline, terrain, scenery and animation
 src/track-math.js     pure track-space distance, point and pace helpers
 src/lap-data.js       ghost encode/decode/interpolation, deltas and medal targets
 src/challenge.js      seeded daily/weekly challenges and share links
@@ -227,15 +246,15 @@ npm run check:prod  # /TRAMAC/ production build: all models, hotlap + race rende
 
 `smoke.mjs` runs the vehicle model in plain Node, with no browser: 5 s full-throttle above 130 km/h, top speed inside 240-275 km/h (lands near 257), braking, steering direction, a slip bound at speed, the grass penalty, the reverse cap, and a ~64 m turning radius at 100 km/h.
 
-`capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It cycles all five circuits and asserts each layout's length, surface, pit side, spec text, closed loop, bounds and elevation profile (including Spa's climb), then starts the race, runs the crowd cheer and clap hooks, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, quits back to the garage and asserts the studio overlay returns, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
+`capture.mjs` drives the real game in headless Edge through Playwright. It waits for GLB decode, checks all twelve car chips and that every body reports a four-wheel rig, one active rail row and plausible dimensions, verifies livery persistence and that the AMG and Omni disable their swatches, then exercises the studio end to end: paint, finish, tint, rims, calipers, wheel size, ride height and tune, including a reload to prove the per-car setup and volume persist, and a Full Reset. It cycles all 24 circuits and asserts each layout's length, surface, abbreviation, pit side, spec text, closed loop, bounds and elevation profile (including Spa's and Austria's climbs), then starts the race, runs the crowd cheer and clap hooks, crosses the line, asserts lap 2 and a saved best, cycles all three cameras, asserts pause freezes the clock, quits back to the garage and asserts the studio overlay returns, asserts restart resets lap and progress, and aims at the barrier at 60 m/s to assert the car stays inside the wall and loses speed. It also asserts a fresh profile opens at 80% volume.
 
 `diag.mjs` loads the dev page, waits 5 s and reports console events, page errors and the presence of the test hook and overlay, catching runtime regressions that the driven flow may skip.
 
 `controls-check.mjs` runs a throwaway controller relay on port `4399`, then verifies the HTTP page, room join, phone-to-game input, phone commands, filtered commands, telemetry, events, last-frame replay and room cleanup, plus pads staying in the room across game disconnect/rejoin (input sent while the game is away is not buffered) and a newer game socket replacing a stale one. In headless Edge it opens the body-level controls sheet, merges remote input, pairs a real WebSocket phone to the dev server on `4174`, asserts the pairing link is HTTPS on the secure port (`4175`), drives the game from that socket, checks the HUD phone pill and pause-card phone button, disconnects and reconnects on the saved code, then opens the real HTTPS controller page at 390×844 and asserts the default forced-horizontal frame (rotated 844×390 logical geometry, every control inside the horizontal frame, accessible layout toggle), switches to natural portrait and checks persistence across reload, restores horizontal, then verifies the room gate (prefill, invalid code, cancel, switching rooms while holding throttle resets inputs and telemetry), the game-offline banner and relink, throttle after rejoin, **New Code** regeneration (new room, host preserved, old pad input isolated) and a page reload that restores the saved pairing and reconnects. It resizes the phone to 844×390 and asserts the natural landscape grid (steering fills the left column, telemetry, pedals and commands stack on the right, no scrolling or clipped commands), drives the game with landscape drag steering, then enables gyro and feeds synthetic `deviceorientation` frames: right and left roll reach the game, roll is independent of tilt-back angle, a flat phone centres, **ZERO** recalibrates, sensitivity scales and persists, all four screen orientations map correctly, rotating re-arms neutral, drag steering is locked out, forced-rotation drag maps to logical steering, and turning gyro off restores drag. It finishes with a synthetic Logitech wheel through rest calibration, full pedal travel, live remapping, persistence, reset, start, camera and pause button edges.
 
-`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, default circuit pool, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the circuit picker, difficulty toggle, damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot, targets and circuit details, mode and difficulty toggles with persistence, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a twelve-car race grid built from the other eleven official car models, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset), retirement at 100% damage (car brakes to a stop, ignores throttle, DNF results with the player classified last), difficulty pace scaling from easy through moderate to hard, swapping the player car and rebuilding the rival field, race results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
+`features-check.mjs` exercises the pure modules in Node (challenge determinism and seeding, the 24-circuit data set and geometry, default circuit pool, ghost round trip and distance delta, medal thresholds, standings, replay interpolation, oriented-box contact separation/normals/rotation) plus static markup/style checks for the circuit picker, difficulty toggle, damage HUD and pause tools, and the real game in headless Edge: fresh-profile hotlap boot, targets and circuit details, a sweep through all 24 picker buttons asserting each circuit's name, spec, HUD label, official length, surface, elevation and that every instanced tree, bush and grass tuft clears the whole centreline by at least 14 m beyond the road edge, mode and difficulty toggles with persistence, the challenge sheet and fixed-setup start, replay open/camera/scrub/exit, photo mode with a real PNG download, challenge exit restoring the garage, a twelve-car race grid built from the other eleven official car models, an armed rival clash (damage, rival reaction, handling loss, HUD/vignette, FX, reset), retirement at 100% damage (car brakes to a stop, ignores throttle, DNF results with the player classified last), difficulty pace scaling from easy through moderate to hard, swapping the player car and rebuilding the rival field, race results, the share-card canvas and PNG export, an injected ghost loading with a live delta, medal persistence after a lap, and a shared `?daily=` link booting into the same event.
 
-`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders with the five circuits and default Monza details, the difficulty toggle switches and persists before locking in a running race, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors; race mode also asserts the MODERATE difficulty badge, locked difficulty buttons and visible `P7 / 12` grid position. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
+`check:prod` builds with `--base=/TRAMAC/` into a temporary directory, serves it strictly under `/TRAMAC/` (never the domain root), and drives it in headless Edge. It checks the menu renders with all 24 circuits and default Monza details, the difficulty toggle switches and persists before locking in a running race, the dev-only `window.__tarmac` hook is absent, all twelve official GLB bodies and the KTX2 transcoder JS/WASM load from the subpath, and both the default hotlap flow and race mode start, drive and render non-black gameplay frames with no console, page, network or off-base errors; race mode also asserts the MODERATE difficulty badge, locked difficulty buttons and visible `P7 / 12` grid position. The Pages deploy workflow runs the same check against its built `dist/` before uploading the artifact.
 
 ## Scope decisions
 
@@ -244,7 +263,7 @@ TARMAC is a deliberately simpler take on [LibreCorsa](https://librecorsa.org). T
 | LibreCorsa | TARMAC |
 | --- | --- |
 | 500 Hz physics, 2 kHz substeps, tyre thermodynamics | 120 Hz arcade model, one grip curve |
-| 24 circuits, 40 layouts, hosted GLB assets | five hand-authored Grand Prix circuit layouts |
+| 24 circuits, 40 layouts, hosted GLB assets | 24 hand-authored Grand Prix circuit layouts |
 | 20+ cars with per-car physics and cockpits | twelve bodies sharing one handling model, tuned per car |
 | Career, AI races, pit stops, flags, VSC | open practice plus a three-lap twelve-car AI race with three difficulty modes |
 | P2P and scheduled multiplayer | none |
