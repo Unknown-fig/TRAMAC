@@ -3270,7 +3270,9 @@ function syncRemoteUi(state = remote.state) {
   } else {
     controlsUi.phoneStatus.textContent = "IDLE";
     controlsUi.phoneHint.textContent =
-      "The local controller server starts with npm run dev, preview or controller.";
+      window.location.protocol === "https:"
+        ? "Hosted HTTPS pages block the local controller unless the browser allows local network access. Run npm run dev and open http://localhost:5173 to pair a phone."
+        : "The local controller server starts with npm run dev, preview or controller.";
   }
 
   if (hudPhoneDot) {

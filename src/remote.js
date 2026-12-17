@@ -35,10 +35,6 @@ function storeValue(key, value) {
   }
 }
 
-function wsProtocol() {
-  return window.location.protocol === "https:" ? "wss" : "ws";
-}
-
 // The game can be opened as localhost or [::1]; the controller server only
 // listens on IPv4, so dial 127.0.0.1 explicitly for local pages.
 function localHost() {
@@ -101,16 +97,113 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     onChange?.({ ...state });
   }
 
+  // A page served from the public HTTPS site cannot talk to the LAN relay
+  // directly (mixed content and private-network rules). Best effort is the
+  // relay on this same machine: loopback is exempt from mixed content, so try
+  // the plain HTTP port first and fall back to the HTTPS listener in case its
+  // certificate was accepted. Some browsers gate this behind a local-network
+  // permission prompt; if it fails we surface a clear message instead of
+  // refusing to try.
   async function fetchServerInfo() {
-    if (window.location.protocol === "https:") {
-      throw new Error("Phone control needs the local HTTP build. Open the game with npm run dev or npm run controller.");
+    const candidates =
+      window.location.protocol === "https:"
+        ? [
+            `http://127.0.0.1:${CONTROLLER_PORT}/api/info`,
+            `https://127.0.0.1:${CONTROLLER_PORT + 1}/api/info`,
+          ]
+        : [`http://${localHost()}:${CONTROLLER_PORT}/api/info`];
+    let lastError = null;
+    for (const url of candidates) {
+      try {
+        const response = await fetch(url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout?.(2500),
+        });
+        if (!response.ok) {
+          throw new Error(`Controller server returned ${response.status}.`);
+        }
+        const info = await response.json();
+        return { ...info, viaHttps: url.startsWith("https:") };
+      } catch (error) {
+        lastError = error;
+      }
     }
-    const response = await fetch(
-      `http://${localHost()}:${CONTROLLER_PORT}/api/info`,
-      { cache: "no-store", signal: AbortSignal.timeout?.(2500) }
+    throw lastError ?? new Error("Controller server not found.");
+  }
+
+  function connectError(error) {
+    if (error?.name === "TimeoutError") {
+      return "Controller server did not respond on port 4174.";
+    }
+    if (window.location.protocol === "https:") {
+      return "This hosted HTTPS page could not reach the local controller. Run `npm run dev` and open http://localhost:5173 to use a phone, or allow local network access for this site.";
+    }
+    return (
+      error?.message ||
+      "Controller server not found. Start it with npm run controller."
     );
-    if (!response.ok) throw new Error("Controller server returned an error.");
-    return response.json();
+  }
+
+  // Candidate game sockets in preference order. On a hosted HTTPS page loopback
+  // WS is tried first (works when local-network access is allowed), then the
+  // WSS listener in case its self-signed certificate was trusted.
+  function gameSocketUrls(info, room) {
+    const port = Number(info?.port) || CONTROLLER_PORT;
+    const securePort = Number(info?.httpsPort) || 0;
+    if (window.location.protocol !== "https:") {
+      return [`ws://${localHost()}:${port}/ws?role=game&room=${room}`];
+    }
+    const urls = [];
+    if (info?.viaHttps) {
+      if (securePort) urls.push(`wss://127.0.0.1:${securePort}/ws?role=game&room=${room}`);
+      urls.push(`ws://127.0.0.1:${port}/ws?role=game&room=${room}`);
+    } else {
+      urls.push(`ws://127.0.0.1:${port}/ws?role=game&room=${room}`);
+      if (securePort) urls.push(`wss://127.0.0.1:${securePort}/ws?role=game&room=${room}`);
+    }
+    return urls;
+  }
+
+  // Try each candidate until one opens; resolves with the live WebSocket.
+  function openGameSocket(urls) {
+    return new Promise((resolve, reject) => {
+      let index = 0;
+      let lastError = null;
+      const attempt = () => {
+        if (index >= urls.length) {
+          reject(lastError ?? new Error("Phone link failed."));
+          return;
+        }
+        let ws;
+        try {
+          ws = new WebSocket(urls[index]);
+          index += 1;
+        } catch (error) {
+          lastError = error;
+          attempt();
+          return;
+        }
+        let settled = false;
+        ws.addEventListener("open", () => {
+          if (settled) return;
+          settled = true;
+          resolve(ws);
+        });
+        const failed = () => {
+          if (settled) return;
+          settled = true;
+          try {
+            ws.close();
+          } catch {
+            /* already closing */
+          }
+          attempt();
+        };
+        ws.addEventListener("error", failed);
+        ws.addEventListener("close", failed);
+      };
+      attempt();
+    });
   }
 
   function dropSocket() {
@@ -145,14 +238,7 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
       info = await fetchServerInfo();
     } catch (error) {
       if (gen !== generation) return { ...state };
-      emit({
-        status: "error",
-        error:
-          error?.name === "TimeoutError"
-            ? "Controller server did not respond on port 4174."
-            : error?.message ||
-              "Controller server not found. Start it with npm run controller.",
-      });
+      emit({ status: "error", error: connectError(error) });
       return { ...state };
     }
     if (gen !== generation) return { ...state };
@@ -170,12 +256,24 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
 
     let ws;
     try {
-      ws = new WebSocket(
-        `${wsProtocol()}://${localHost()}:${port}/ws?role=game&room=${room}`
-      );
+      ws = await openGameSocket(gameSocketUrls(info, room));
     } catch (error) {
       if (gen !== generation) return { ...state };
-      emit({ status: "error", error: error?.message || "Could not open the phone link." });
+      emit({
+        status: "error",
+        error:
+          window.location.protocol === "https:"
+            ? connectError(error)
+            : "Phone link failed. Check that the controller server is running.",
+      });
+      return { ...state };
+    }
+    if (gen !== generation) {
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
       return { ...state };
     }
     socket = ws;
