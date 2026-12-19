@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { createCarMesh } from "./car-mesh.js";
+import { DEFAULT_HELMET, HELMET_VISORS, normaliseHelmet } from "./characters.js";
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -1193,6 +1194,186 @@ function disposeFallback(group) {
   });
 }
 
+// Helmet worn by the driver figure that sits in the GLB cockpit. The exported
+// bodies ship without a driver, so every mounted model gets its own small
+// assembly (own materials and geometries) in the wrapper group. The decoded
+// GLB scene itself is cached and shared across the garage and rivals and is
+// never mutated here.
+function createHelmetAssembly() {
+  const root = new THREE.Group();
+  root.name = "TARMAC_DRIVER_HELMET";
+  root.visible = false;
+
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: DEFAULT_HELMET.paint,
+    metalness: 0.32,
+    roughness: 0.26,
+    clearcoat: 1,
+    clearcoatRoughness: 0.1,
+  });
+  const secondaryMat = new THREE.MeshPhysicalMaterial({
+    color: DEFAULT_HELMET.secondary,
+    metalness: 0.25,
+    roughness: 0.3,
+    clearcoat: 1,
+    clearcoatRoughness: 0.16,
+  });
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    color: DEFAULT_HELMET.accent,
+    metalness: 0.4,
+    roughness: 0.36,
+  });
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: HELMET_VISORS.smoke.color,
+    metalness: 0.68,
+    roughness: 0.1,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+  });
+  const materials = [paintMat, secondaryMat, accentMat, visorMat];
+  const geometries = [];
+
+  function track(geometry) {
+    geometries.push(geometry);
+    return geometry;
+  }
+
+  function add(geometry, material, x = 0, y = 0, z = 0) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    return mesh;
+  }
+
+  // Neck collar in the accent colour.
+  add(track(new THREE.CylinderGeometry(0.09, 0.112, 0.075, 18)), accentMat, 0, -0.13, 0);
+
+  // Dome shell.
+  const dome = add(track(new THREE.SphereGeometry(0.15, 28, 22)), paintMat);
+  dome.scale.set(0.92, 1, 1.02);
+
+  // Front visor patch (slightly proud of the dome so it never z-fights).
+  const visor = add(
+    track(
+      new THREE.SphereGeometry(
+        0.1535,
+        22,
+        10,
+        Math.PI / 2 - 0.82,
+        1.64,
+        1.06,
+        0.54
+      )
+    ),
+    visorMat
+  );
+  visor.scale.set(0.92, 1, 1.02);
+
+  // Stripes: three meridian bands running over the crown.
+  const stripes = new THREE.Group();
+  for (const offset of [-0.27, 0, 0.27]) {
+    const bandMesh = new THREE.Mesh(
+      track(
+        new THREE.SphereGeometry(
+          0.1525,
+          6,
+          24,
+          Math.PI / 2 + offset - 0.05,
+          0.1,
+          0.16,
+          Math.PI - 0.32
+        )
+      ),
+      secondaryMat
+    );
+    bandMesh.scale.set(0.92, 1, 1.02);
+    stripes.add(bandMesh);
+  }
+  root.add(stripes);
+
+  // Split: one half of the shell in the secondary colour.
+  const split = new THREE.Group();
+  const half = new THREE.Mesh(
+    track(
+      new THREE.SphereGeometry(
+        0.1515,
+        20,
+        18,
+        Math.PI / 2,
+        Math.PI,
+        0.06,
+        Math.PI - 0.12
+      )
+    ),
+    secondaryMat
+  );
+  half.scale.set(0.92, 1, 1.02);
+  split.add(half);
+  root.add(split);
+
+  // Chevron: stacked V bars on the forehead above the visor.
+  const chevron = new THREE.Group();
+  function chevronV(material, y, spread, width, thickness) {
+    const theta = Math.acos(clampNumber(y / 0.15, -1, 1));
+    const z = 1.02 * 0.15 * Math.sin(theta);
+    const tilt = -Math.atan2(y, z);
+    for (const side of [-1, 1]) {
+      const bar = new THREE.Mesh(
+        track(new THREE.BoxGeometry(width, thickness, 0.018)),
+        material
+      );
+      bar.position.set(side * spread, y, z + 0.008);
+      bar.rotation.z = side * 0.62;
+      bar.rotation.x = tilt;
+      bar.castShadow = true;
+      chevron.add(bar);
+    }
+  }
+  chevronV(secondaryMat, 0.112, 0.026, 0.075, 0.03);
+  chevronV(accentMat, 0.088, 0.018, 0.052, 0.02);
+  root.add(chevron);
+
+  // Band: wide ring around the upper shell with an accent pinstripe.
+  const band = new THREE.Group();
+  const wideBand = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.152, 24, 6, 0, Math.PI * 2, 0.74, 0.24)),
+    secondaryMat
+  );
+  wideBand.scale.set(0.92, 1, 1.02);
+  band.add(wideBand);
+  const pinBand = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.1535, 24, 3, 0, Math.PI * 2, 0.64, 0.06)),
+    accentMat
+  );
+  pinBand.scale.set(0.92, 1, 1.02);
+  band.add(pinBand);
+  root.add(band);
+
+  const groups = { stripes, split, chevron, band };
+
+  function setHelmet(helmet) {
+    const spec = normaliseHelmet(helmet);
+    paintMat.color.setHex(spec.paint);
+    secondaryMat.color.setHex(spec.secondary);
+    accentMat.color.setHex(spec.accent);
+    const visorSpec = HELMET_VISORS[spec.visor] ?? HELMET_VISORS.smoke;
+    visorMat.color.setHex(visorSpec.color);
+    for (const [pattern, patternGroup] of Object.entries(groups)) {
+      patternGroup.visible = spec.pattern === pattern;
+    }
+    return spec;
+  }
+
+  function dispose() {
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+  }
+
+  return { group: root, setHelmet, dispose };
+}
+
 /**
  * Returns the real GLB car when it has decoded, with the procedural car visible
  * until then so the menu is never empty. Switching models re-uses the decoded
@@ -1215,6 +1396,12 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
 
   const fallback = createCarMesh();
   group.add(fallback.group);
+
+  const helmet = createHelmetAssembly();
+  helmet.setHelmet(DEFAULT_HELMET);
+  group.add(helmet.group);
+  let driverHelmet = normaliseHelmet(DEFAULT_HELMET);
+  let driverHidden = false;
 
   // Always normalise the fallback camera specs to the { x, y, z, pitch, fov }
   // shape the prepared GLB cameras use. Before the GLB decodes (or if it fails)
@@ -1277,6 +1464,10 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
       });
       Object.assign(chase.near, prepared.chase.near);
       Object.assign(chase.far, prepared.chase.far);
+
+      helmet.setHelmet(driverHelmet);
+      helmet.group.position.set(cockpit.x, cockpit.y - 0.12, cockpit.z - 0.12);
+      helmet.group.visible = !driverHidden;
 
       status = "ready";
       resolveReady("ready");
@@ -1342,9 +1533,23 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
       if (active) active.spin(value);
       else fallback.spin(value);
     },
+    get driverHelmet() {
+      return { ...driverHelmet };
+    },
+    setDriverHelmet(next) {
+      driverHelmet = helmet.setHelmet(next);
+      fallback.setDriverHelmet(driverHelmet);
+      return { ...driverHelmet };
+    },
     setDriverHidden(hidden) {
-      if (active) active.setDriverHidden(hidden);
-      else fallback.setDriverHidden(hidden);
+      driverHidden = Boolean(hidden);
+      if (active) {
+        active.setDriverHidden(driverHidden);
+        helmet.group.visible = !driverHidden;
+      } else {
+        fallback.setDriverHidden(driverHidden);
+        helmet.group.visible = false;
+      }
     },
     dispose() {
       if (disposed) return;
@@ -1353,6 +1558,8 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
       if (active?.scene.parent === group) group.remove(active.scene);
       group.remove(fallback.group);
       disposeFallback(fallback.group);
+      group.remove(helmet.group);
+      helmet.dispose();
       group.clear();
     },
   };

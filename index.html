@@ -21,6 +21,13 @@
           <span id="difficulty-badge" class="badge difficulty" hidden>MODERATE</span>
           <span id="track-label" class="track-label">MONZA · ROAD</span>
         </div>
+        <div id="driver-chip" class="driver-chip">
+          <span id="driver-chip-helmet" class="driver-chip-helmet" aria-hidden="true"></span>
+          <span class="driver-chip-copy">
+            <b id="driver-chip-name">YOU</b>
+            <small id="driver-chip-meta">TARMAC · #0</small>
+          </span>
+        </div>
         <div class="lap-line">
           <span class="key">LAP</span>
           <span id="lap" class="value">1</span>
@@ -93,6 +100,8 @@
         <span id="hud-phone-label">PHONE</span>
       </button>
 
+      <div id="radio-feed" class="radio-feed" role="log" aria-live="polite" aria-label="Team radio" hidden></div>
+
       <div class="help-bar">
         <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> DRIVE</span>
         <span><kbd>SPACE</kbd> HANDBRAKE</span>
@@ -154,6 +163,14 @@
                   <span id="stage-livery">FACTORY SPEC</span>
                 </div>
 
+                <div class="stage-driver" aria-label="Driver">
+                  <span id="stage-driver-helmet" class="stage-driver-helmet" aria-hidden="true"></span>
+                  <div class="stage-driver-copy">
+                    <b id="stage-driver-name">YOU</b>
+                    <span id="stage-driver-meta">TARMAC · #0</span>
+                  </div>
+                </div>
+
                 <div class="stage-heading">
                   <p id="car-class" class="stage-kicker">FORMULA OPEN-WHEEL</p>
                   <h1 id="car-name">LC26</h1>
@@ -204,6 +221,7 @@
                 <button class="config-tab" data-tab="wheels" type="button" role="tab" aria-selected="false">WHEELS</button>
                 <button class="config-tab" data-tab="tune" type="button" role="tab" aria-selected="false">TUNE</button>
                 <button class="config-tab" data-tab="tyres" type="button" role="tab" aria-selected="false">TYRES</button>
+                <button class="config-tab" data-tab="driver" type="button" role="tab" aria-selected="false">DRIVER</button>
               </div>
 
               <div class="config-scroll">
@@ -352,6 +370,58 @@
                     <p id="weather-note" class="panel-hint"></p>
                   </section>
                 </div>
+
+                <div class="tab-panel" data-panel="driver" hidden>
+                  <section class="control-block">
+                    <header><span>HELMET DESIGN</span><em>01</em></header>
+                    <div class="helmet-preview-wrap">
+                      <div id="helmet-preview" class="helmet-preview" aria-hidden="true"></div>
+                      <div class="helmet-preview-copy">
+                        <b id="helmet-preview-name">YOU</b>
+                        <span id="helmet-preview-meta">TARMAC · #0</span>
+                      </div>
+                    </div>
+                    <div class="helmet-picker-block">
+                      <span class="field-label">PATTERN</span>
+                      <div id="helmet-pattern-picker" class="helmet-pattern-grid" role="group" aria-label="Helmet pattern"></div>
+                    </div>
+                    <div class="helmet-picker-block">
+                      <span class="field-label">VISOR</span>
+                      <div id="helmet-visor-picker" class="helmet-visor-grid" role="group" aria-label="Helmet visor"></div>
+                    </div>
+                    <label class="color-row" for="helmet-primary">
+                      <span>PRIMARY</span>
+                      <input id="helmet-primary" type="color" value="#e10600" />
+                      <output id="hex-helmet-primary" for="helmet-primary">#E10600</output>
+                    </label>
+                    <label class="color-row" for="helmet-secondary">
+                      <span>SECONDARY</span>
+                      <input id="helmet-secondary" type="color" value="#f2f2ed" />
+                      <output id="hex-helmet-secondary" for="helmet-secondary">#F2F2ED</output>
+                    </label>
+                    <label class="color-row" for="helmet-accent">
+                      <span>ACCENT</span>
+                      <input id="helmet-accent" type="color" value="#17191d" />
+                      <output id="hex-helmet-accent" for="helmet-accent">#17191D</output>
+                    </label>
+                  </section>
+
+                  <section class="control-block">
+                    <header><span>DRIVER PROFILE</span><em>02</em></header>
+                    <label class="driver-field" for="driver-name">
+                      <span>DRIVER NAME</span>
+                      <input id="driver-name" type="text" maxlength="14" value="YOU" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="driver-field" for="driver-number">
+                      <span>RACE NUMBER</span>
+                      <input id="driver-number" type="number" min="1" max="99" step="1" value="1" inputmode="numeric" />
+                    </label>
+                    <p class="panel-hint">
+                      Your name, number and helmet appear in the garage, cockpit,
+                      race HUD and results. Career mode can sign you to a team.
+                    </p>
+                  </section>
+                </div>
               </div>
 
               <div class="config-actions">
@@ -387,6 +457,9 @@
               </div>
               <button id="challenges-button" class="tool-button challenge-launch" type="button">
                 CHALLENGES
+              </button>
+              <button id="career-button" class="tool-button career-launch" type="button">
+                CAREER
               </button>
             </div>
 
@@ -441,6 +514,46 @@
             <div id="challenge-grid" class="challenge-grid"></div>
           </div>
         </div>
+
+        <div id="career-modal" class="challenge-modal career-modal" hidden>
+          <div class="challenge-card career-card" role="dialog" aria-modal="true" aria-labelledby="career-title">
+            <header class="challenge-card-head">
+              <div>
+                <p class="eyebrow">DRIVER CAREER</p>
+                <h2 id="career-title">Career</h2>
+              </div>
+              <button id="career-close" class="tool-button" type="button">CLOSE</button>
+            </header>
+            <div class="career-scroll">
+              <section id="career-profile" class="career-profile"></section>
+              <section class="career-section">
+                <header class="career-section-head"><span>TEAM OBJECTIVE</span></header>
+                <div id="career-objective" class="career-objective"></div>
+              </section>
+              <section class="career-section">
+                <header class="career-section-head"><span>CONTRACT OFFERS</span></header>
+                <div id="career-offers" class="career-offers"></div>
+              </section>
+              <section class="career-section">
+                <header class="career-section-head"><span>CHAMPIONSHIP STANDINGS</span></header>
+                <ol id="career-standings" class="career-standings"></ol>
+              </section>
+              <section class="career-section">
+                <header class="career-section-head"><span>RIVALRIES</span></header>
+                <div id="career-rivalries" class="career-rivalries"></div>
+              </section>
+              <section class="career-section">
+                <header class="career-section-head"><span>SEASON CALENDAR</span></header>
+                <div id="career-calendar" class="career-calendar"></div>
+              </section>
+            </div>
+            <footer class="career-actions">
+              <button id="career-start" class="start-button" type="button">
+                <span id="career-start-label">START CAREER</span>
+              </button>
+            </footer>
+          </div>
+        </div>
       </div>
 
       <div class="pause-view" id="pause-view" hidden>
@@ -472,6 +585,7 @@
           <p id="results-eyebrow" class="eyebrow">RACE COMPLETE</p>
           <h2 id="results-title">P3</h2>
           <p id="results-subtitle" class="results-subtitle">3 LAPS</p>
+          <div id="results-podium" class="results-podium" aria-label="Podium" hidden></div>
           <div id="results-stats" class="results-stats"></div>
           <ol id="results-list" class="results-list"></ol>
           <div id="results-share-row" class="results-share-row" hidden>
@@ -480,10 +594,10 @@
           </div>
           <div class="results-actions">
             <button id="results-again" class="start-button" type="button">
-              <span>RUN AGAIN</span>
+              <span id="results-again-label">RUN AGAIN</span>
             </button>
             <button id="results-garage" class="pause-quit" type="button">
-              <span>BACK TO GARAGE</span>
+              <span id="results-garage-label">BACK TO GARAGE</span>
             </button>
           </div>
         </div>

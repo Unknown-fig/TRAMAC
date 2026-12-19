@@ -36,6 +36,50 @@ import {
   weatherWearFactor,
   wearGripFactor,
 } from "../src/weather.js";
+import {
+  DEFAULT_DRIVER,
+  DEFAULT_HELMET,
+  ENGINEER,
+  HELMET_PATTERNS,
+  HELMET_PATTERN_ORDER,
+  HELMET_VISORS,
+  HELMET_VISOR_ORDER,
+  RIVAL_BY_ID,
+  RIVAL_DRIVERS,
+  TEAMS,
+  TEAM_ORDER,
+  drawHelmetCanvas,
+  engineerLine,
+  helmetHex,
+  helmetSvg,
+  hexToCss,
+  normaliseDriver,
+  normaliseHelmet,
+  rivalLine,
+} from "../src/characters.js";
+import {
+  CALENDAR,
+  CAREER_LAPS,
+  CAREER_ROUND_COUNT,
+  CAREER_STORAGE_KEY,
+  DRIVER_STORAGE_KEY,
+  HELMET_STORAGE_KEY,
+  POINTS_TABLE,
+  acceptContract,
+  careerRounds,
+  contractOffers,
+  contractScore,
+  createCareer,
+  decodeCareer,
+  decodeDriver,
+  decodeHelmet,
+  formOrder,
+  normaliseCareer,
+  pointsForPosition,
+  rankedStandings,
+  recordRound,
+  teamObjective,
+} from "../src/career.js";
 
 const failures = [];
 const results = {};
@@ -862,6 +906,635 @@ check(
     rotated.cx < 3.2
 );
 
+// ----------------------------------------------------- characters and career
+const normalisedDefault = normaliseHelmet(DEFAULT_HELMET);
+check(
+  "characterHelmetModel",
+  hexToCss(0xe10600) === "#e10600" &&
+    hexToCss(0x00aaff) === "#00aaff" &&
+    helmetHex("#abc") === 0xaabbcc &&
+    helmetHex("#00AAFF") === 0x00aaff &&
+    helmetHex("0x123456") === 0x123456 &&
+    helmetHex("nope") === 0x111317 &&
+    HELMET_PATTERN_ORDER.join(",") === "stripes,split,chevron,band,solid" &&
+    HELMET_PATTERN_ORDER.every(
+      (id) =>
+        HELMET_PATTERNS[id]?.id === id &&
+        HELMET_PATTERNS[id].label === id.toUpperCase() &&
+        HELMET_PATTERNS[id].blurb.length > 10
+    ) &&
+    HELMET_VISOR_ORDER.join(",") === "smoke,gold,mirror,blue,red" &&
+    HELMET_VISOR_ORDER.every(
+      (id) =>
+        HELMET_VISORS[id]?.id === id &&
+        /^#[0-9a-f]{6}$/i.test(HELMET_VISORS[id].css) &&
+        Number.isInteger(HELMET_VISORS[id].color)
+    ) &&
+    JSON.stringify(normalisedDefault) === JSON.stringify(DEFAULT_HELMET) &&
+    DEFAULT_HELMET.pattern === "stripes" &&
+    DEFAULT_HELMET.visor === "smoke" &&
+    JSON.stringify(
+      normaliseHelmet({
+        paint: "#00aaff",
+        secondary: "bogus",
+        accent: 0x111111,
+        pattern: "nope",
+        visor: "nope",
+      })
+    ) ===
+      JSON.stringify({
+        paint: 0x00aaff,
+        secondary: DEFAULT_HELMET.secondary,
+        accent: 0x111111,
+        pattern: "stripes",
+        visor: "smoke",
+      }) &&
+    JSON.stringify(normaliseDriver({})) ===
+      JSON.stringify({ name: "YOU", number: 7, helmet: DEFAULT_HELMET }) &&
+    DEFAULT_DRIVER.name === "YOU" &&
+    DEFAULT_DRIVER.number === 7 &&
+    normaliseDriver(" bob ").name === "BOB" &&
+    normaliseDriver({ name: "  ace  ", number: 44 }).name === "ACE" &&
+    normaliseDriver({ name: "abcdefghijklmnop", number: 44 }).name ===
+      "ABCDEFGHIJKLMN" &&
+    normaliseDriver({ name: "x", number: 0 }).number === 1 &&
+    normaliseDriver({ name: "x", number: 150 }).number === 99 &&
+    normaliseDriver({ name: "x", number: "abc" }).number === 7 &&
+    normaliseDriver({ name: "x", number: "44" }).number === 44
+);
+const helmetSvgs = [];
+let helmetSvgOk = true;
+for (const pattern of HELMET_PATTERN_ORDER) {
+  for (const visor of HELMET_VISOR_ORDER) {
+    const helmet = { ...DEFAULT_HELMET, pattern, visor };
+    const svg = helmetSvg(helmet, { size: 40 });
+    helmetSvgs.push(svg);
+    const h = normaliseHelmet(helmet);
+    if (
+      !svg.startsWith("<svg ") ||
+      !svg.endsWith("</svg>") ||
+      !svg.includes('viewBox="0 0 64 64"') ||
+      !svg.includes('width="40"') ||
+      !svg.includes(`fill="${hexToCss(h.paint)}"`) ||
+      !svg.includes(`fill="${HELMET_VISORS[visor].css}"`) ||
+      svg.includes("id=") ||
+      svg.includes("<clipPath") ||
+      !svg.includes('role="img"') ||
+      !svg.includes('aria-label="Driver helmet"')
+    ) {
+      helmetSvgOk = false;
+    }
+  }
+}
+const patternSvgs = HELMET_PATTERN_ORDER.map((pattern) =>
+  helmetSvg({ ...DEFAULT_HELMET, pattern })
+);
+check(
+  "characterHelmetSvg",
+  helmetSvgOk &&
+    new Set(patternSvgs).size === HELMET_PATTERN_ORDER.length &&
+    new Set(helmetSvgs).size === HELMET_PATTERN_ORDER.length * HELMET_VISOR_ORDER.length &&
+    helmetSvg(DEFAULT_HELMET, { decorative: true }).includes('aria-hidden="true"') &&
+    !helmetSvg(DEFAULT_HELMET, { decorative: true }).includes('role="img"') &&
+    helmetSvg(DEFAULT_HELMET, { label: 'A "quote" <x>', size: 8 }).includes(
+      'aria-label="A &quot;quote&quot; &lt;x&gt;"'
+    ) &&
+    helmetSvg(DEFAULT_HELMET, { size: 8 }).includes('width="12"') &&
+    RIVAL_DRIVERS.every((driver) => {
+      const svg = helmetSvg(driver.helmet, { decorative: true });
+      return (
+        svg.includes('aria-hidden="true"') &&
+        svg.includes(`fill="${hexToCss(driver.helmet.paint)}"`) &&
+        svg.includes(`fill="${HELMET_VISORS[driver.helmet.visor].css}"`)
+      );
+    })
+);
+const canvasCalls = [];
+const canvasStub = {
+  fillStyle: "",
+  strokeStyle: "",
+  lineWidth: 0,
+  lineCap: "",
+  save() {
+    canvasCalls.push("save");
+  },
+  restore() {
+    canvasCalls.push("restore");
+  },
+  translate(x, y) {
+    canvasCalls.push(["translate", x, y]);
+  },
+  scale(x, y) {
+    canvasCalls.push(["scale", x, y]);
+  },
+  beginPath() {},
+  closePath() {},
+  ellipse() {},
+  fill() {
+    canvasCalls.push(["fill", this.fillStyle]);
+  },
+  stroke() {},
+  fillRect(...args) {
+    canvasCalls.push(["fillRect", ...args, this.fillStyle]);
+  },
+  moveTo() {},
+  lineTo() {},
+  quadraticCurveTo() {},
+  bezierCurveTo() {},
+};
+drawHelmetCanvas(
+  canvasStub,
+  { ...DEFAULT_HELMET, pattern: "chevron", visor: "gold" },
+  100,
+  80,
+  64
+);
+let drawNullOk = true;
+try {
+  drawHelmetCanvas(null, DEFAULT_HELMET, 0, 0, 64);
+} catch {
+  drawNullOk = false;
+}
+const canvasFills = canvasCalls.filter((call) => Array.isArray(call) && call[0] === "fill");
+check(
+  "characterHelmetCanvas",
+  drawNullOk &&
+    canvasCalls.filter((call) => call === "save").length === 1 &&
+    canvasCalls.filter((call) => call === "restore").length === 1 &&
+    canvasCalls.some(
+      (call) =>
+        Array.isArray(call) &&
+        call[0] === "translate" &&
+        call[1] === 100 - 32 &&
+        call[2] === 80 - 32
+    ) &&
+    canvasCalls.some(
+      (call) => Array.isArray(call) && call[0] === "scale" && call[1] === 1 && call[2] === 1
+    ) &&
+    canvasFills.some((call) => call[1] === hexToCss(DEFAULT_HELMET.paint)) &&
+    canvasFills.some((call) => call[1] === hexToCss(DEFAULT_HELMET.secondary)) &&
+    canvasFills.some((call) => call[1] === hexToCss(DEFAULT_HELMET.accent)) &&
+    canvasFills.some((call) => call[1] === HELMET_VISORS.gold.css)
+);
+check(
+  "characterTeamsRivals",
+  TEAM_ORDER.length === 11 &&
+    TEAM_ORDER.every(
+      (id, index) =>
+        TEAMS[id]?.id === id &&
+        TEAMS[id].name === id.toUpperCase() &&
+        /^#[0-9a-f]{6}$/i.test(TEAMS[id].css) &&
+        Number.isInteger(TEAMS[id].color) &&
+        TEAMS[id].blurb.length > 20 &&
+        TEAMS[id].objective.points > 0 &&
+        TEAMS[id].objective.label.includes(String(TEAMS[id].objective.points)) &&
+        (index === 0 ||
+          TEAM_ORDER[index - 1] === id ||
+          TEAMS[TEAM_ORDER[index - 1]].requiredScore > TEAMS[id].requiredScore)
+    ) &&
+    TEAMS.arrow.requiredScore === 0 &&
+    RIVAL_DRIVERS.length === 11 &&
+    new Set(RIVAL_DRIVERS.map((driver) => driver.id)).size === 11 &&
+    new Set(RIVAL_DRIVERS.map((driver) => driver.name)).size === 11 &&
+    new Set(RIVAL_DRIVERS.map((driver) => driver.number)).size === 11 &&
+    new Set(RIVAL_DRIVERS.map((driver) => driver.teamId)).size === 11 &&
+    RIVAL_DRIVERS.every(
+      (driver) =>
+        driver.team === TEAMS[driver.teamId].name &&
+        driver.teamColor === TEAMS[driver.teamId].color &&
+        driver.tier === TEAMS[driver.teamId].tier &&
+        driver.country.length === 3 &&
+        driver.bio.length > 20 &&
+        driver.personality.length > 2 &&
+        driver.rivalry >= 0 &&
+        driver.rivalry <= 100 &&
+        Array.isArray(driver.taunt) &&
+        driver.taunt.length >= 2 &&
+        Array.isArray(driver.radio) &&
+        driver.radio.length >= 2 &&
+        HELMET_PATTERNS[driver.helmet.pattern]?.id === driver.helmet.pattern &&
+        HELMET_VISORS[driver.helmet.visor]?.id === driver.helmet.visor &&
+        RIVAL_BY_ID[driver.id] === driver
+    ) &&
+    Object.keys(RIVAL_BY_ID).length === 11 &&
+    RIVAL_DRIVERS.map((driver) => driver.teamId).sort().join(",") ===
+      [...TEAM_ORDER].sort().join(",")
+);
+const ENGINEER_EVENTS = [
+  "lights",
+  "go",
+  "contact",
+  "wall",
+  "offtrack",
+  "lap",
+  "finalLap",
+  "position",
+  "wear",
+  "weather",
+  "finish",
+  "retire",
+];
+const RIVAL_EVENTS = [
+  "go",
+  "contact",
+  "pass",
+  "win",
+  "lose",
+  "finish",
+  "retire",
+  "taunt",
+  "radio",
+  "general",
+  "unknown",
+];
+const cleanLine = (line) =>
+  typeof line === "string" &&
+  line.length > 8 &&
+  !/[{}]/.test(line) &&
+  !/undefined|NaN/.test(line) &&
+  line === line.replace(/\s+/g, " ").trim();
+check(
+  "characterRadioLines",
+  ENGINEER.id === "engineer" &&
+    ENGINEER.name === "MAYA CHEN" &&
+    ENGINEER.role === "RACE ENGINEER" &&
+    ENGINEER_EVENTS.every((event) =>
+      cleanLine(
+        engineerLine(event, {
+          name: "ACE TURBO",
+          lap: 2,
+          total: 3,
+          time: "1:02.345",
+          position: 4,
+          gap: "+0.8S",
+          wear: "62%",
+          weather: "LIGHT RAIN",
+          count: 3,
+        })
+      )
+    ) &&
+    engineerLine("lights", { name: "ACE TURBO", lap: 1, total: 3 }) ===
+      "ACE TURBO, all systems green. Lights out shortly, target a clean launch." &&
+    engineerLine("go", { name: "ACE TURBO", lap: 1, total: 3 }) ===
+      "Go go go! Good launch, keep your nose clean into turn one." &&
+    engineerLine("wear", { wear: 37 }) ===
+      "Tyres are at 37% life. Grip is dropping, bring it home smoothly." &&
+    engineerLine("position", { position: 2, gap: "+1.2S" }) ===
+      "Position gained, now P2. Heads down, gap is +1.2S." &&
+    engineerLine("lights", { name: "ACE TURBO", lap: 1, total: 3 }) ===
+      engineerLine("lights", { name: "ACE TURBO", lap: 1, total: 3 }) &&
+    engineerLine("nonsense", { name: "ACE" }) === engineerLine("lap", { name: "ACE" }) &&
+    cleanLine(engineerLine("lap", { lap: 2, total: 3, time: "1:02.345", count: 2 })) &&
+    engineerLine("lap", { lap: 2, total: 3, time: "1:02.345", count: 2 }).includes(
+      "Lap 2 of 3"
+    ) &&
+    RIVAL_DRIVERS.every((driver) =>
+      RIVAL_EVENTS.every((event) =>
+        cleanLine(
+          rivalLine(event, driver, {
+            player: "ACE TURBO",
+            lap: 2,
+            position: 3,
+            count: 5,
+          })
+        )
+      )
+    ) &&
+    RIVAL_DRIVERS.every((driver) =>
+      driver.taunt.includes(rivalLine("taunt", driver, { player: "ACE", lap: 1 })) &&
+      driver.radio.includes(rivalLine("radio", driver, { player: "ACE", lap: 1 }))
+    ) &&
+    rivalLine("taunt", RIVAL_DRIVERS[0], { player: "ACE TURBO", lap: 1 }) ===
+      "The title stays with AURORA. Enjoy second place." &&
+    rivalLine("taunt", RIVAL_DRIVERS[0], { player: "ACE TURBO", lap: 1 }) ===
+      rivalLine("taunt", RIVAL_DRIVERS[0], { player: "ACE TURBO", lap: 1 }) &&
+    rivalLine("pass", RIVAL_DRIVERS[0], { player: "ACE TURBO", lap: 1 }).length > 8
+);
+
+const freshCareer = createCareer({ name: "ace turbo", number: 44 });
+check(
+  "careerDefaults",
+  CAREER_STORAGE_KEY === "tarmac.career" &&
+    DRIVER_STORAGE_KEY === "tarmac.driver" &&
+    HELMET_STORAGE_KEY === "tarmac.helmet" &&
+    CAREER_LAPS === 3 &&
+    CAREER_ROUND_COUNT === 24 &&
+    CALENDAR.length === 24 &&
+    CALENDAR.map((event) => event.layoutId).join(",") ===
+      Object.keys(LAYOUTS).join(",") &&
+    new Set(CALENDAR.map((event) => event.gp)).size === 24 &&
+    CALENDAR.every(
+      (event) => event.gp.endsWith("GP") && event.country.length > 2 && event.city.length > 2
+    ) &&
+    POINTS_TABLE.join(",") === "25,18,15,12,10,8,6,4,2,1" &&
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(pointsForPosition).join(",") ===
+      "25,18,15,12,10,8,6,4,2,1,0,0" &&
+    pointsForPosition(0) === 0 &&
+    pointsForPosition(13) === 0 &&
+    careerRounds(1).length === 24 &&
+    JSON.stringify(careerRounds(3)) === JSON.stringify(careerRounds(3)) &&
+    JSON.stringify(careerRounds(1)) !== JSON.stringify(careerRounds(2)) &&
+    careerRounds(1).every(
+      (round, index) =>
+        round.season === 1 &&
+        round.round === index &&
+        round.number === index + 1 &&
+        round.laps === CAREER_LAPS &&
+        round.layoutId === CALENDAR[index].layoutId &&
+        round.gp === CALENDAR[index].gp &&
+        Boolean(WEATHERS[round.weatherId]) &&
+        Boolean(TYRES[round.tyreId])
+    ) &&
+    careerRounds(1)[0].layoutId === "monza" &&
+    careerRounds(1)[0].weatherId === "clear" &&
+    careerRounds(1)[0].tyreId === "medium" &&
+    freshCareer.driverName === "ACE TURBO" &&
+    freshCareer.teamId === "arrow" &&
+    freshCareer.season === 1 &&
+    freshCareer.round === 0 &&
+    freshCareer.points === 0 &&
+    freshCareer.wins === 0 &&
+    freshCareer.podiums === 0 &&
+    freshCareer.championships === 0 &&
+    freshCareer.seasonComplete === false &&
+    freshCareer.offers.length === 0 &&
+    freshCareer.lastSeasonSummary === null &&
+    freshCareer.history.length === 0 &&
+    freshCareer.seasons.length === 0 &&
+    Object.keys(freshCareer.standings).length === 12 &&
+    Object.values(freshCareer.standings).every(
+      (entry) => entry.points === 0 && entry.wins === 0 && entry.podiums === 0 && entry.starts === 0
+    ) &&
+    RIVAL_DRIVERS.every((driver) => freshCareer.rivalries[driver.id] === driver.rivalry) &&
+    createCareer({ name: "x" }, "aurora").teamId === "aurora" &&
+    createCareer({ name: "x" }, "not-a-team").teamId === "arrow" &&
+    normaliseCareer({}).teamId === "arrow" &&
+    normaliseCareer({ season: -3, round: 99 }).season === 1 &&
+    normaliseCareer({ season: -3, round: 99 }).round === 24 &&
+    decodeCareer("not json") === null &&
+    decodeCareer("[]") === null &&
+    decodeCareer(JSON.stringify({ v: 99 })) === null &&
+    decodeCareer(null) === null &&
+    decodeDriver("not json") === null &&
+    decodeDriver("[]") === null &&
+    decodeHelmet("not json") === null &&
+    decodeHelmet("[1]") === null &&
+    JSON.stringify(decodeDriver(JSON.stringify(freshCareerDriver()))) ===
+      JSON.stringify(freshCareerDriver()) &&
+    decodeDriver(JSON.stringify({ name: "ace", number: 44 })).name === "ACE" &&
+    decodeDriver(JSON.stringify({ name: "ace", number: 44 })).number === 44 &&
+    decodeHelmet(JSON.stringify({ pattern: "band", visor: "red", paint: "#00aaff" })).pattern ===
+      "band" &&
+    decodeHelmet(JSON.stringify({ pattern: "band", visor: "red", paint: "#00aaff" })).visor ===
+      "red" &&
+    decodeHelmet(JSON.stringify({ pattern: "band", visor: "red", paint: "#00aaff" })).paint ===
+      0x00aaff &&
+    decodeCareer(JSON.stringify(freshCareer))?.driverName === "ACE TURBO"
+);
+function freshCareerDriver() {
+  return {
+    name: "ACE",
+    number: 44,
+    helmet: { ...DEFAULT_HELMET, pattern: "chevron", visor: "gold" },
+  };
+}
+
+const careerRound1 = recordRound(freshCareer, {
+  position: 1,
+  contacts: [],
+  cleanPasses: [],
+  bestLap: 80.5,
+  time: 245.1,
+  weatherId: "clear",
+  tyreId: "medium",
+});
+const formOne = formOrder(1, 0);
+const bumpOut = recordRound(careerRound1, {
+  position: 5,
+  contacts: [2, 2, 99, -1, "x"],
+  cleanPasses: [3],
+  bestLap: 0,
+  time: 0,
+  weatherId: "bogus",
+  tyreId: "bogus",
+});
+const retiredRound = recordRound(careerRound1, {
+  position: 12,
+  retired: true,
+  contacts: [],
+  cleanPasses: [],
+});
+const lastPlace = recordRound(freshCareer, { position: 12 });
+let clampedRivalry = createCareer({ name: "x" });
+for (let i = 0; i < 8; i += 1) {
+  clampedRivalry = recordRound(clampedRivalry, { position: 12, contacts: [0] });
+}
+check(
+  "careerRecordRound",
+  careerRound1.round === 1 &&
+    careerRound1.points === 25 &&
+    careerRound1.wins === 1 &&
+    careerRound1.podiums === 1 &&
+    careerRound1.starts === 1 &&
+    careerRound1.championships === 0 &&
+    careerRound1.seasonComplete === false &&
+    careerRound1.offers.length === 0 &&
+    careerRound1.history.length === 1 &&
+    JSON.stringify(careerRound1.history[0]) ===
+      JSON.stringify({
+        season: 1,
+        round: 0,
+        layoutId: "monza",
+        position: 1,
+        points: 25,
+        weatherId: "clear",
+        tyreId: "medium",
+        retired: false,
+        bestLap: 80.5,
+        time: 245.1,
+        teamId: "arrow",
+      }) &&
+    JSON.stringify(careerRound1.standings.player) ===
+      JSON.stringify({ points: 25, wins: 1, podiums: 1, starts: 1 }) &&
+    Object.values(careerRound1.standings).reduce((sum, entry) => sum + entry.points, 0) ===
+      POINTS_TABLE.reduce((sum, value) => sum + value, 0) &&
+    formOne.length === 11 &&
+    new Set(formOne).size === 11 &&
+    formOne.every((id) => Boolean(RIVAL_BY_ID[id])) &&
+    formOne.forEach((id, index) => {
+      const expected = pointsForPosition(index + 2);
+      if (careerRound1.standings[id].points !== expected) return false;
+      if (index === 0 && careerRound1.standings[id].wins !== 0) return false;
+      return true;
+    }) !== false &&
+    formOne.every(
+      (id, index) =>
+        careerRound1.standings[id].points === pointsForPosition(index + 2) &&
+        careerRound1.standings[id].starts === 1
+    ) &&
+    freshCareer.round === 0 &&
+    freshCareer.points === 0 &&
+    freshCareer.history.length === 0 &&
+    freshCareer.standings.player.points === 0 &&
+    careerRound1 !== freshCareer &&
+    bumpOut.round === 2 &&
+    bumpOut.points === 35 &&
+    bumpOut.wins === 1 &&
+    bumpOut.podiums === 1 &&
+    bumpOut.starts === 2 &&
+    bumpOut.history.length === 2 &&
+    bumpOut.history[1].weatherId === "overcast" &&
+    bumpOut.history[1].tyreId === "medium" &&
+    bumpOut.history[1].bestLap === null &&
+    bumpOut.history[1].time === null &&
+    bumpOut.history[1].points === 10 &&
+    bumpOut.rivalries[RIVAL_DRIVERS[2].id] === 60 &&
+    bumpOut.rivalries[RIVAL_DRIVERS[3].id] === 34 &&
+    clampedRivalry.rivalries[RIVAL_DRIVERS[0].id] === 100 &&
+    retiredRound.round === 2 &&
+    retiredRound.points === 25 &&
+    retiredRound.wins === 1 &&
+    retiredRound.podiums === 1 &&
+    retiredRound.starts === 2 &&
+    retiredRound.history[1].position === 12 &&
+    retiredRound.history[1].points === 0 &&
+    retiredRound.history[1].retired === true &&
+    lastPlace.round === 1 &&
+    lastPlace.points === 0 &&
+    lastPlace.wins === 0 &&
+    lastPlace.podiums === 0 &&
+    lastPlace.starts === 1 &&
+    lastPlace.standings.player.points === 0 &&
+    recordRound(freshCareer, {}).round === 1 &&
+    formOrder(1, 0).join(",") === formOne.join(",") &&
+    formOrder(1, 1).join(",") !== formOne.join(",") &&
+    formOrder(2, 0).join(",") !== formOne.join(",")
+);
+
+let seasonRun = createCareer({ name: "ace turbo", number: 44 });
+for (let i = 0; i < 23; i += 1) {
+  seasonRun = recordRound(seasonRun, { position: 1, contacts: [], cleanPasses: [] });
+}
+const after23 = {
+  round: seasonRun.round,
+  points: seasonRun.points,
+  seasonComplete: seasonRun.seasonComplete,
+  offers: seasonRun.offers.length,
+  history: seasonRun.history.length,
+};
+const seasonDone = recordRound(seasonRun, { position: 1, contacts: [], cleanPasses: [] });
+const acceptedAurora = acceptContract(seasonDone, "aurora");
+let lowSeason = createCareer({ name: "backmarker" });
+for (let i = 0; i < 24; i += 1) {
+  lowSeason = recordRound(lowSeason, { position: 12 });
+}
+const rankedOne = rankedStandings(careerRound1, "ACE TURBO");
+const globalOrder = rankedOne.map((entry) => entry.points);
+check(
+  "careerSeasonAndContracts",
+  after23.round === 23 &&
+    after23.points === 575 &&
+    after23.seasonComplete === false &&
+    after23.offers === 0 &&
+    after23.history === 23 &&
+    seasonDone.round === 24 &&
+    seasonDone.points === 600 &&
+    seasonDone.wins === 24 &&
+    seasonDone.podiums === 24 &&
+    seasonDone.starts === 24 &&
+    seasonDone.seasonComplete === true &&
+    seasonDone.championships === 1 &&
+    seasonDone.seasons.length === 1 &&
+    seasonDone.lastSeasonSummary !== null &&
+    seasonDone.lastSeasonSummary.season === 1 &&
+    seasonDone.lastSeasonSummary.teamId === "arrow" &&
+    seasonDone.lastSeasonSummary.driverName === "ACE TURBO" &&
+    seasonDone.lastSeasonSummary.points === 600 &&
+    seasonDone.lastSeasonSummary.position === 1 &&
+    seasonDone.lastSeasonSummary.champion === "player" &&
+    seasonDone.lastSeasonSummary.championName === "ACE TURBO" &&
+    seasonDone.lastSeasonSummary.championship === true &&
+    seasonDone.lastSeasonSummary.objectiveMet === true &&
+    seasonDone.lastSeasonSummary.rounds === 24 &&
+    seasonDone.offers.join(",") === TEAM_ORDER.join(",") &&
+    seasonDone.lastSeasonSummary.offers.join(",") === TEAM_ORDER.join(",") &&
+    contractOffers(seasonDone).join(",") === TEAM_ORDER.join(",") &&
+    contractOffers(freshCareer).length === 0 &&
+    contractOffers(careerRound1).length === 0 &&
+    contractScore(seasonDone) > contractScore(careerRound1) &&
+    contractScore(careerRound1) > contractScore(freshCareer) &&
+    recordRound(seasonDone, { position: 1 }) === seasonDone &&
+    acceptContract(seasonDone, "nope") === seasonDone &&
+    acceptContract(freshCareer, "arrow") === freshCareer &&
+    lowSeason.points === 0 &&
+    lowSeason.seasonComplete === true &&
+    lowSeason.championships === 0 &&
+    lowSeason.offers.join(",") === "arrow" &&
+    lowSeason.lastSeasonSummary.champion !== "player" &&
+    lowSeason.lastSeasonSummary.championship === false &&
+    lowSeason.lastSeasonSummary.objectiveMet === false &&
+    acceptContract(lowSeason, "aurora") === lowSeason &&
+    acceptContract(lowSeason, "arrow").season === 2 &&
+    acceptedAurora.season === 2 &&
+    acceptedAurora.round === 0 &&
+    acceptedAurora.teamId === "aurora" &&
+    acceptedAurora.points === 0 &&
+    acceptedAurora.wins === 0 &&
+    acceptedAurora.podiums === 0 &&
+    acceptedAurora.starts === 0 &&
+    acceptedAurora.championships === 1 &&
+    acceptedAurora.seasons.length === 1 &&
+    acceptedAurora.history.length === 24 &&
+    acceptedAurora.driverName === "ACE TURBO" &&
+    acceptedAurora.seasonComplete === false &&
+    acceptedAurora.offers.length === 0 &&
+    acceptedAurora.lastSeasonSummary === null &&
+    JSON.stringify(acceptedAurora.rivalries) === JSON.stringify(seasonDone.rivalries) &&
+    Object.values(acceptedAurora.standings).every(
+      (entry) => entry.points === 0 && entry.starts === 0
+    ) &&
+    teamObjective(freshCareer).met === false &&
+    teamObjective(freshCareer).target === 18 &&
+    teamObjective(freshCareer).points === 0 &&
+    teamObjective(careerRound1).met === true &&
+    teamObjective({ teamId: "aurora", points: 164 }).met === false &&
+    teamObjective({ teamId: "aurora", points: 165 }).met === true &&
+    teamObjective({ teamId: "aurora", points: 165 }).label === "Score 165 points" &&
+    rankedOne.length === 12 &&
+    rankedOne[0].player === true &&
+    rankedOne[0].name === "ACE TURBO" &&
+    rankedOne[0].points === 25 &&
+    rankedOne[0].team === "ARROW" &&
+    rankedOne.findIndex((entry) => entry.player) === 0 &&
+    rankedOne.every(
+      (entry, index) =>
+        entry.position === index + 1 &&
+        (index === 0 || globalOrder[index - 1] >= entry.points)
+    ) &&
+    rankedStandings(careerRound1)[0].name === "ACE TURBO" &&
+    acceptedAurora.teamId !== freshCareer.teamId
+);
+const nextSeason = recordRound(acceptedAurora, { position: 2 });
+check(
+  "careerNextSeason",
+  nextSeason.season === 2 &&
+    nextSeason.round === 1 &&
+    nextSeason.points === 18 &&
+    nextSeason.wins === 0 &&
+    nextSeason.podiums === 1 &&
+    nextSeason.starts === 1 &&
+    nextSeason.championships === 1 &&
+    nextSeason.seasons.length === 1 &&
+    nextSeason.history.length === 25 &&
+    nextSeason.history[24].season === 2 &&
+    nextSeason.history[24].round === 0 &&
+    nextSeason.history[24].layoutId === "monza" &&
+    nextSeason.history[24].teamId === "aurora" &&
+    nextSeason.history[24].points === 18 &&
+    careerRounds(2)[0].season === 2 &&
+    nextSeason.seasonComplete === false
+);
+
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
 const requiredIds = [
@@ -922,7 +1595,46 @@ const requiredIds = [
   "tyre-life-val",
   "weather-picker",
   "weather-note",
+  "driver-chip",
+  "driver-chip-helmet",
+  "driver-chip-name",
+  "driver-chip-meta",
+  "radio-feed",
+  "stage-driver-helmet",
+  "stage-driver-name",
+  "stage-driver-meta",
+  "helmet-preview",
+  "helmet-preview-name",
+  "helmet-preview-meta",
+  "helmet-pattern-picker",
+  "helmet-visor-picker",
+  "helmet-primary",
+  "helmet-secondary",
+  "helmet-accent",
+  "hex-helmet-primary",
+  "hex-helmet-secondary",
+  "hex-helmet-accent",
+  "driver-name",
+  "driver-number",
+  "career-button",
+  "career-modal",
+  "career-close",
+  "career-profile",
+  "career-objective",
+  "career-offers",
+  "career-standings",
+  "career-rivalries",
+  "career-calendar",
+  "career-start",
+  "career-start-label",
+  "results-podium",
+  "results-again-label",
+  "results-garage-label",
 ];
+const radioFeedIndex = html.indexOf('id="radio-feed"');
+const helpBarIndex = html.indexOf('<div class="help-bar"');
+const resultsPodiumIndex = html.indexOf('id="results-podium"');
+const resultsStatsIndex = html.indexOf('id="results-stats"');
 check(
   "markup",
   requiredIds.every((id) => html.includes(`id="${id}"`)) &&
@@ -933,7 +1645,15 @@ check(
     ) &&
     html.includes('data-tab="tyres"') &&
     html.includes('data-panel="tyres"') &&
+    html.includes('data-tab="driver"') &&
+    html.includes('data-panel="driver"') &&
+    radioFeedIndex !== -1 &&
+    helpBarIndex !== -1 &&
+    radioFeedIndex < helpBarIndex &&
     html.includes('class="map-meta"') &&
+    resultsPodiumIndex !== -1 &&
+    resultsStatsIndex !== -1 &&
+    resultsPodiumIndex < resultsStatsIndex &&
     html.includes("Autodromo Nazionale Monza") &&
     !html.includes("Tarmadrome") &&
     !html.includes("TARMADROME")
@@ -971,6 +1691,34 @@ check(
     ".weather-option[data-weather=\"heavy_rain\"] .weather-swatch",
     ".weather-option[data-weather=\"clear\"] .weather-swatch",
     ".map-meta",
+    ".driver-chip",
+    ".driver-chip-helmet",
+    ".radio-feed",
+    ".radio-msg.engineer",
+    ".radio-msg.rival",
+    ".stage-driver",
+    ".helmet-preview",
+    ".helmet-pattern-grid",
+    ".helmet-visor-grid",
+    ".helmet-pattern.active",
+    ".driver-field",
+    ".career-modal",
+    ".career-profile",
+    ".career-objective-card",
+    ".career-offer",
+    ".career-standings",
+    ".career-standing.player",
+    ".career-rivalries",
+    ".career-calendar",
+    ".career-round.done",
+    ".career-round.next",
+    ".career-round.upcoming",
+    ".results-podium",
+    ".podium-card.p1",
+    ".podium-card.p2",
+    ".podium-card.p3",
+    ".podium-card.player",
+    ".result-av",
   ].every((selector) => css.includes(selector))
 );
 
@@ -1163,7 +1911,7 @@ try {
       boot.tyreBadges.join("") === "SMHIW" &&
       boot.activeTyre === "medium" &&
       boot.activeWeather === "clear" &&
-      boot.tabs.join(",") === "paint,wheels,tune,tyres" &&
+      boot.tabs.join(",") === "paint,wheels,tune,tyres,driver" &&
       boot.tyresPanel &&
       JSON.stringify(boot.handling) === JSON.stringify(boot.stats) &&
       boot.weatherInfo.weather === "clear" &&
@@ -2586,9 +3334,9 @@ try {
       wxSetup.weatherOptions.join(",") === WEATHER_ORDER.join(",") &&
       wxSetup.swatches === 4 &&
       wxSetup.badges.join("") === "SMHIW" &&
-      wxSetup.tabs.join(",") === "paint,wheels,tune,tyres" &&
-      wxSetup.tabLabels.join(",") === "PAINT,WHEELS,TUNE,TYRES" &&
-      wxSetup.panels.join(",") === "paint,wheels,tune,tyres" &&
+      wxSetup.tabs.join(",") === "paint,wheels,tune,tyres,driver" &&
+      wxSetup.tabLabels.join(",") === "PAINT,WHEELS,TUNE,TYRES,DRIVER" &&
+      wxSetup.panels.join(",") === "paint,wheels,tune,tyres,driver" &&
       wxSetup.weatherBlurbs.join("|") ===
         WEATHER_ORDER.map((id) => WEATHERS[id].blurb).join("|") &&
       wxSetup.tyreBlurbs.join("|") === TYRE_ORDER.map((id) => TYRES[id].blurb).join("|") &&

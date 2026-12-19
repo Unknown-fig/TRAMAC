@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { DEFAULT_HELMET, HELMET_VISORS, normaliseHelmet } from "./characters.js";
 
 function numberTexture(number) {
   const c = document.createElement("canvas");
@@ -78,10 +79,29 @@ export function createCarMesh() {
     roughness: 0.38,
   });
   const helmetMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf3c400,
+    color: DEFAULT_HELMET.paint,
     metalness: 0.3,
     roughness: 0.28,
     clearcoat: 1,
+  });
+  const helmetStripeMat = new THREE.MeshPhysicalMaterial({
+    color: DEFAULT_HELMET.secondary,
+    metalness: 0.25,
+    roughness: 0.32,
+    clearcoat: 1,
+    clearcoatRoughness: 0.16,
+  });
+  const helmetAccentMat = new THREE.MeshPhysicalMaterial({
+    color: DEFAULT_HELMET.accent,
+    metalness: 0.4,
+    roughness: 0.38,
+  });
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: HELMET_VISORS.smoke.color,
+    metalness: 0.65,
+    roughness: 0.12,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
   });
 
   function rbox(w, h, d, radius, material, x, y, z, parent = group) {
@@ -170,15 +190,27 @@ export function createCarMesh() {
   helmet.position.set(0, 0.79, 0.02);
   helmet.scale.set(0.92, 1, 1.02);
   driverHead.add(helmet);
-  rbox(0.25, 0.105, 0.06, 0.03, carbon, 0, 0.8, 0.15, driverHead);
+  rbox(0.25, 0.105, 0.06, 0.03, helmetAccentMat, 0, 0.8, 0.15, driverHead);
+  rbox(0.21, 0.07, 0.02, 0.012, visorMat, 0, 0.8, 0.183, driverHead);
   const helmetStripe = new THREE.Mesh(
     new THREE.TorusGeometry(0.16, 0.014, 6, 20, Math.PI),
-    white
+    helmetStripeMat
   );
   helmetStripe.rotation.y = Math.PI / 2;
   helmetStripe.rotation.z = Math.PI / 2;
   helmetStripe.position.set(0, 0.8, 0.02);
   driverHead.add(helmetStripe);
+
+  function setDriverHelmet(helmet) {
+    const spec = normaliseHelmet(helmet);
+    helmetMat.color.setHex(spec.paint);
+    helmetStripeMat.color.setHex(spec.secondary);
+    helmetAccentMat.color.setHex(spec.accent);
+    const visor = HELMET_VISORS[spec.visor] ?? HELMET_VISORS.smoke;
+    visorMat.color.setHex(visor.color);
+    helmetStripe.visible = spec.pattern !== "solid";
+  }
+  setDriverHelmet(DEFAULT_HELMET);
 
   // Steering wheel, angled toward the driver.
   const wheelGroup = new THREE.Group();
@@ -391,6 +423,7 @@ export function createCarMesh() {
         w.spin.rotation.x = wheelSpin;
       }
     },
+    setDriverHelmet,
     setDriverHidden(hidden) {
       driverHead.visible = !hidden;
     },

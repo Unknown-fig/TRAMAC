@@ -418,6 +418,28 @@ export function createEngineAudio() {
     }
   }
 
+  // Pit-wall radio chirp: a short two-tone squelch before a message lands.
+  function radio() {
+    if (!ctx || !master || muted) return;
+    const now = ctx.currentTime;
+    for (const [freq, at, dur] of [
+      [1480, 0, 0.055],
+      [1860, 0.06, 0.075],
+    ]) {
+      const osc = ctx.createOscillator();
+      osc.type = "square";
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now + at);
+      gain.gain.exponentialRampToValueAtTime(0.04, now + at + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + at + dur);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(now + at);
+      osc.stop(now + at + dur + 0.02);
+    }
+  }
+
   return {
     start,
     update,
@@ -431,6 +453,7 @@ export function createEngineAudio() {
     clash,
     clap,
     cheer,
+    radio,
     get ready() {
       return init();
     },

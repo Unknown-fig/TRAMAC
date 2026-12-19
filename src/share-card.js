@@ -1,6 +1,8 @@
 // Canvas result card. No backend: the card is drawn locally and handed to the
 // Web Share API when the device can share files, otherwise it downloads a PNG.
 
+import { drawHelmetCanvas, normaliseHelmet } from "./characters.js";
+
 const WIDTH = 1200;
 const HEIGHT = 630;
 
@@ -100,10 +102,11 @@ export function drawResultCard(canvas, data) {
 
   // Detail rows.
   const rows = [
+    ["DRIVER", data.driver ?? "YOU"],
     ["TUNE", data.tune ?? "FIXED"],
     ["RESULT", data.result ?? ""],
   ];
-  let y = 444;
+  let y = 426;
   for (const [label, value] of rows) {
     g.fillStyle = "#7d8792";
     g.font = "700 14px 'Chakra Petch', 'Arial Narrow', sans-serif";
@@ -112,9 +115,12 @@ export function drawResultCard(canvas, data) {
     g.fillStyle = "#e6e9ed";
     g.font = "600 22px 'Cascadia Mono', Consolas, monospace";
     g.letterSpacing = "0px";
-    g.fillText(value, 176, y + 1);
-    y += 56;
+    g.fillText(String(value).slice(0, 30), 176, y + 1);
+    y += 40;
   }
+
+  // Driver helmet on the red panel above the medal badge.
+  drawHelmetCanvas(g, normaliseHelmet(data.helmet), 968, 128, 136);
 
   // Medal badge on the red panel.
   if (data.medal) {

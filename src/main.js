@@ -90,6 +90,39 @@ import {
   formatWeatherGrip,
 } from "./weather.js";
 import { createWeatherFx } from "./weather-fx.js";
+import {
+  DEFAULT_DRIVER,
+  DEFAULT_HELMET,
+  ENGINEER,
+  HELMET_PATTERNS,
+  HELMET_PATTERN_ORDER,
+  HELMET_VISORS,
+  HELMET_VISOR_ORDER,
+  RIVAL_DRIVERS,
+  TEAMS,
+  engineerLine,
+  helmetSvg,
+  normaliseDriver,
+  rivalLine,
+} from "./characters.js";
+import {
+  CAREER_LAPS,
+  CAREER_ROUND_COUNT,
+  CAREER_STORAGE_KEY,
+  DRIVER_STORAGE_KEY,
+  HELMET_STORAGE_KEY,
+  acceptContract,
+  careerRounds,
+  contractOffers,
+  createCareer,
+  decodeCareer,
+  decodeDriver,
+  decodeHelmet,
+  pointsForPosition,
+  rankedStandings,
+  recordRound,
+  teamObjective,
+} from "./career.js";
 
 const FIXED_STEP = 1 / 120;
 const MAX_SPEED = 74;
@@ -137,6 +170,9 @@ const resultsStats = $("results-stats");
 const resultsList = $("results-list");
 const resultsAgain = $("results-again");
 const resultsGarage = $("results-garage");
+const resultsAgainLabel = $("results-again-label");
+const resultsGarageLabel = $("results-garage-label");
+const resultsPodium = $("results-podium");
 const resultsShareRow = $("results-share-row");
 const resultsCardButton = $("results-card-button");
 const resultsCopyButton = $("results-copy-button");
@@ -294,6 +330,37 @@ const statValueEls = {
 };
 const configTabs = Array.from(document.querySelectorAll(".config-tab"));
 const tabPanels = Array.from(document.querySelectorAll(".tab-panel"));
+const driverChipHelmet = $("driver-chip-helmet");
+const driverChipName = $("driver-chip-name");
+const driverChipMeta = $("driver-chip-meta");
+const radioFeed = $("radio-feed");
+const stageDriverHelmet = $("stage-driver-helmet");
+const stageDriverName = $("stage-driver-name");
+const stageDriverMeta = $("stage-driver-meta");
+const helmetPreview = $("helmet-preview");
+const helmetPreviewName = $("helmet-preview-name");
+const helmetPreviewMeta = $("helmet-preview-meta");
+const helmetPatternPicker = $("helmet-pattern-picker");
+const helmetVisorPicker = $("helmet-visor-picker");
+const helmetPrimary = $("helmet-primary");
+const helmetSecondary = $("helmet-secondary");
+const helmetAccent = $("helmet-accent");
+const hexHelmetPrimary = $("hex-helmet-primary");
+const hexHelmetSecondary = $("hex-helmet-secondary");
+const hexHelmetAccent = $("hex-helmet-accent");
+const driverNameInput = $("driver-name");
+const driverNumberInput = $("driver-number");
+const careerButton = $("career-button");
+const careerModal = $("career-modal");
+const careerClose = $("career-close");
+const careerProfile = $("career-profile");
+const careerObjective = $("career-objective");
+const careerOffers = $("career-offers");
+const careerStandings = $("career-standings");
+const careerRivalries = $("career-rivalries");
+const careerCalendar = $("career-calendar");
+const careerStart = $("career-start");
+const careerStartLabel = $("career-start-label");
 const tuneBindings = [
   ["power", tunePower, tunePowerValue],
   ["grip", tuneGrip, tuneGripValue],
@@ -428,6 +495,34 @@ function readNumber(key, fallback, min, max) {
   }
 }
 
+function readRaw(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+// Driver identity and career progress persist in localStorage. The helmet is
+// stored under its own key as well so older profiles can be upgraded cleanly.
+const storedDriver = decodeDriver(readRaw(DRIVER_STORAGE_KEY));
+const storedHelmet = decodeHelmet(readRaw(HELMET_STORAGE_KEY));
+let playerDriver = normaliseDriver({
+  name: storedDriver?.name ?? DEFAULT_DRIVER.name,
+  number: storedDriver?.number ?? DEFAULT_DRIVER.number,
+  helmet: storedHelmet ?? storedDriver?.helmet ?? DEFAULT_HELMET,
+});
+let career = decodeCareer(readRaw(CAREER_STORAGE_KEY));
+
+function saveDriverState() {
+  store(DRIVER_STORAGE_KEY, JSON.stringify(playerDriver));
+  store(HELMET_STORAGE_KEY, JSON.stringify(playerDriver.helmet));
+}
+
+function saveCareerState() {
+  if (career) store(CAREER_STORAGE_KEY, JSON.stringify(career));
+}
+
 let layoutId = readStored("tarmac.layout", Object.keys(LAYOUTS), DEFAULT_LAYOUT);
 let track = createTrack(layoutId);
 scene.add(track.group);
@@ -552,6 +647,22 @@ let rivalField = null;
 let requestedChallenge = null;
 let lastResults = null;
 let shareCardBlobUrl = null;
+let careerReturn = null;
+let careerCleanPasses = [];
+let careerContactedSet = new Set();
+let careerAheadSet = new Set();
+let lastCleanPassAt = -99;
+let radioMessages = [];
+let radioSeq = 0;
+let radioChatterClock = 0;
+let lastRadioContactAt = -99;
+let lastRadioWallAt = -99;
+let lastRadioOfftrackAt = -99;
+let lastRadioRivalAt = -99;
+let lastWearRadioBucket = 0;
+let lastPositionRadio = PLAYER_GRID_SLOT + 1;
+let countdownTauntDone = false;
+let rivalIdentityKey = "";
 
 // Ghost trace for the current lap, plus the stored ghost it is racing.
 let ghostData = null;
@@ -659,8 +770,13 @@ function playerRaceDistance() {
 
 function modeLabel() {
   if (gameMode === "race") return "RACE";
+  if (gameMode === "career") return "CAREER";
   if (gameMode === "challenge") return activeChallenge?.short ?? "CHALLENGE";
   return "PRACTICE";
+}
+
+function isRaceLike() {
+  return gameMode === "race" || gameMode === "career";
 }
 
 
@@ -820,7 +936,7 @@ function refreshGhost() {
   ghostSamples = [];
   ghostSampleClock = 0;
   ghostCar.group.visible = false;
-  if (gameMode === "race") return;
+  if (isRaceLike()) return;
   try {
     const key = ghostStorageKey(ghostScope(), carModel.id);
     ghostData = decodeGhost(window.localStorage.getItem(key));
@@ -830,7 +946,7 @@ function refreshGhost() {
 }
 
 function finishGhostLap(lapTime) {
-  if (gameMode === "race") {
+  if (isRaceLike()) {
     ghostSamples = [];
     ghostSampleClock = 0;
     return;
@@ -867,7 +983,7 @@ function finishGhostLap(lapTime) {
 
 function recordGhostSample(dt) {
   if (!running || paused || countdown > 0 || raceFinished) return;
-  if (gameMode === "race" || lapStart === null) return;
+  if (isRaceLike() || lapStart === null) return;
   if (ghostSamples.length >= GHOST_MAX_SAMPLES) return;
   ghostSampleClock += dt;
   const step = 1 / GHOST_RATE;
@@ -885,7 +1001,7 @@ function recordGhostSample(dt) {
 function updateGhostVisual(now) {
   if (
     !ghostData ||
-    gameMode === "race" ||
+    isRaceLike() ||
     !running ||
     paused ||
     countdown > 0 ||
@@ -910,7 +1026,7 @@ function updateGhostVisual(now) {
 }
 
 function liveGhostDelta() {
-  if (!ghostData || lapStart === null || gameMode === "race") return null;
+  if (!ghostData || lapStart === null || isRaceLike()) return null;
   const distance = Math.min(progress, track.length);
   if (distance < 3) return null;
   return deltaAtDistance(ghostData.samples, distance, raceClock - lapStart);
@@ -1237,7 +1353,7 @@ function syncTyreHud() {
 
 function syncConditionControls() {
   const weather = weatherFor(weatherId);
-  const locked = gameMode === "challenge";
+  const locked = gameMode === "challenge" || gameMode === "career";
   if (tyrePicker) {
     for (const button of tyrePicker.querySelectorAll("[data-tyre]")) {
       const active = button.dataset.tyre === tyreId;
@@ -1303,12 +1419,12 @@ function applyTyre(id, { persist = true, fresh = true } = {}) {
 }
 
 function selectWeather(id) {
-  if (gameMode === "challenge") return false;
+  if (gameMode === "challenge" || gameMode === "career") return false;
   return applyWeather(id);
 }
 
 function selectTyre(id) {
-  if (gameMode === "challenge") return false;
+  if (gameMode === "challenge" || gameMode === "career") return false;
   return applyTyre(id, { fresh: true });
 }
 
@@ -1328,8 +1444,8 @@ function markPlayerRetired() {
 
 function setDifficulty(id) {
   if (!DIFFICULTIES[id] || id === difficultyKey) return false;
-  // Difficulty is locked once a race is underway or during a challenge.
-  if (gameMode === "challenge" || running) return false;
+  // Difficulty is locked once a race is underway or during a fixed event.
+  if (gameMode === "challenge" || gameMode === "career" || running) return false;
   difficultyKey = id;
   store("tarmac.difficulty", id);
   if (rivalField) {
@@ -1341,6 +1457,7 @@ function setDifficulty(id) {
 }
 
 function updateModeUi() {
+  const conditionsLocked = gameMode === "challenge" || gameMode === "career";
   if (modeBadge) {
     modeBadge.textContent = modeLabel();
     modeBadge.className = `badge ${gameMode}`;
@@ -1349,11 +1466,11 @@ function updateModeUi() {
     lapTotalEl.hidden = gameMode === "hotlap";
     lapTotalEl.textContent = `/ ${raceTotalLaps}`;
   }
-  if (positionEl) positionEl.hidden = gameMode !== "race";
-  if (damageRow) damageRow.hidden = gameMode !== "race";
+  if (positionEl) positionEl.hidden = !isRaceLike();
+  if (damageRow) damageRow.hidden = !isRaceLike();
   const diff = activeDifficulty();
   if (difficultyBadge) {
-    difficultyBadge.hidden = gameMode !== "race";
+    difficultyBadge.hidden = !isRaceLike();
     difficultyBadge.textContent = diff.label;
     difficultyBadge.className = `badge difficulty ${diff.id}`;
   }
@@ -1362,52 +1479,610 @@ function updateModeUi() {
       const active = button.dataset.difficulty === diff.id;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
-      button.disabled = gameMode === "challenge" || running;
+      button.disabled = conditionsLocked || running;
     }
   }
   if (startLabel) {
     startLabel.textContent =
       gameMode === "race"
         ? "START RACE"
-        : gameMode === "challenge"
-          ? "START CHALLENGE"
-          : "START ENGINE";
+        : gameMode === "career"
+          ? "START CAREER"
+          : gameMode === "challenge"
+            ? "START CHALLENGE"
+            : "START ENGINE";
   }
   if (modeToggle) {
     for (const button of modeToggle.querySelectorAll("[data-mode]")) {
       const active = button.dataset.mode === garageMode;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
-      button.disabled = gameMode === "challenge";
+      button.disabled = conditionsLocked;
     }
   }
   syncConditionControls();
   updateLaunchState();
 }
 
+// ---------------------------------------------------- characters & career
+
+function careerTeam() {
+  return TEAMS[career?.teamId] ?? TEAMS.arrow;
+}
+
+function playerTeam() {
+  if (gameMode === "career") return careerTeam();
+  return { id: "tarmac", name: "TARMAC", color: 0xe10600, css: "#e10600" };
+}
+
+function rivalPlayerIdentity() {
+  const team = playerTeam();
+  return {
+    name: playerDriver.name,
+    team: team.name,
+    color: team.color,
+    number: playerDriver.number,
+    helmet: playerDriver.helmet,
+  };
+}
+
+function playerIdentityKey() {
+  const team = playerTeam();
+  return `${playerDriver.name}|${team.id}|${team.color}|${playerDriver.number}|${JSON.stringify(
+    playerDriver.helmet
+  )}`;
+}
+
+function buildHelmetPicker() {
+  if (helmetPatternPicker) {
+    helmetPatternPicker.innerHTML = "";
+    for (const id of HELMET_PATTERN_ORDER) {
+      const pattern = HELMET_PATTERNS[id];
+      if (!pattern) continue;
+      const button = element("button", "helmet-pattern");
+      button.type = "button";
+      button.dataset.helmetPattern = id;
+      button.title = pattern.blurb;
+      button.setAttribute("aria-pressed", "false");
+      button.append(element("span", "", pattern.label));
+      helmetPatternPicker.append(button);
+    }
+  }
+  if (helmetVisorPicker) {
+    helmetVisorPicker.innerHTML = "";
+    for (const id of HELMET_VISOR_ORDER) {
+      const visor = HELMET_VISORS[id];
+      if (!visor) continue;
+      const button = element("button", "helmet-visor");
+      button.type = "button";
+      button.dataset.helmetVisor = id;
+      button.title = visor.blurb;
+      button.setAttribute("aria-pressed", "false");
+      const swatch = element("i");
+      swatch.style.setProperty("--visor", visor.css);
+      button.append(swatch, element("span", "", visor.label));
+      helmetVisorPicker.append(button);
+    }
+  }
+}
+
+function syncDriverUi({ skipName = false, skipNumber = false } = {}) {
+  playerDriver = normaliseDriver(playerDriver);
+  const helmet = playerDriver.helmet;
+  const team = playerTeam();
+  const meta = `${team.name} · #${playerDriver.number}`;
+
+  if (driverChipHelmet) {
+    driverChipHelmet.innerHTML = helmetSvg(helmet, { size: 25, decorative: true });
+  }
+  if (driverChipName) driverChipName.textContent = playerDriver.name;
+  if (driverChipMeta) driverChipMeta.textContent = meta;
+  if (stageDriverHelmet) {
+    stageDriverHelmet.innerHTML = helmetSvg(helmet, { size: 40, decorative: true });
+  }
+  if (stageDriverName) stageDriverName.textContent = playerDriver.name;
+  if (stageDriverMeta) stageDriverMeta.textContent = meta;
+  if (helmetPreview) {
+    helmetPreview.innerHTML = helmetSvg(helmet, { size: 78, decorative: true });
+  }
+  if (helmetPreviewName) helmetPreviewName.textContent = playerDriver.name;
+  if (helmetPreviewMeta) helmetPreviewMeta.textContent = meta;
+
+  if (helmetPrimary) helmetPrimary.value = hexToCss(helmet.paint);
+  if (helmetSecondary) helmetSecondary.value = hexToCss(helmet.secondary);
+  if (helmetAccent) helmetAccent.value = hexToCss(helmet.accent);
+  if (hexHelmetPrimary) hexHelmetPrimary.textContent = hexToCss(helmet.paint).toUpperCase();
+  if (hexHelmetSecondary) {
+    hexHelmetSecondary.textContent = hexToCss(helmet.secondary).toUpperCase();
+  }
+  if (hexHelmetAccent) hexHelmetAccent.textContent = hexToCss(helmet.accent).toUpperCase();
+
+  if (!skipName && driverNameInput) driverNameInput.value = playerDriver.name;
+  if (!skipNumber && driverNumberInput) {
+    driverNumberInput.value = String(playerDriver.number);
+  }
+
+  if (helmetPatternPicker) {
+    for (const button of helmetPatternPicker.querySelectorAll("[data-helmet-pattern]")) {
+      const id = button.dataset.helmetPattern;
+      const active = id === helmet.pattern;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.innerHTML = `${helmetSvg(
+        { ...helmet, pattern: id },
+        { size: 26, decorative: true }
+      )}<span>${HELMET_PATTERNS[id]?.label ?? id}</span>`;
+    }
+  }
+  if (helmetVisorPicker) {
+    for (const button of helmetVisorPicker.querySelectorAll("[data-helmet-visor]")) {
+      const active = button.dataset.helmetVisor === helmet.visor;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  carModel.setDriverHelmet(helmet);
+  if (career && career.driverName !== playerDriver.name) {
+    career = { ...career, driverName: playerDriver.name };
+    saveCareerState();
+  }
+  if (!running && rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
+}
+
+// Team radio feed. Lines come from characters.js so every message stays
+// deterministic and testable without a speaker or audio device.
+function pushRadio(kind, speaker, role, text, color, ttl = 5.5) {
+  if (!radioFeed || !text) return;
+  radioSeq += 1;
+  const msg = { id: radioSeq, kind, speaker, role, text, ttl, node: null };
+  const node = element("div", `radio-msg ${kind}`);
+  if (kind === "rival" && color) node.style.setProperty("--team", color);
+  const head = element("div", "radio-head");
+  head.append(element("span", "", speaker), element("em", "", role));
+  node.append(head, element("p", "radio-text", text));
+  msg.node = node;
+  radioMessages.push(msg);
+  radioFeed.append(node);
+  while (radioFeed.children.length > 3) radioFeed.firstElementChild?.remove();
+  radioFeed.hidden = false;
+  audio.radio();
+}
+
+function engineerRadio(event, ctx = {}, ttl = 5.5) {
+  const text = engineerLine(event, { name: playerDriver.name, ...ctx });
+  pushRadio("engineer", `${ENGINEER.short} · ${ENGINEER.role}`, "TEAM", text, null, ttl);
+}
+
+function rivalRadio(event, driver, ctx = {}, ttl = 5) {
+  if (!driver) return;
+  const text = rivalLine(event, driver, { player: playerDriver.name, lap, ...ctx });
+  const color = TEAMS[driver.teamId]?.css ?? null;
+  pushRadio("rival", `${driver.name} · ${driver.team}`, "RIVAL", text, color, ttl);
+}
+
+function clearRadio() {
+  radioMessages = [];
+  if (radioFeed) {
+    radioFeed.innerHTML = "";
+    radioFeed.hidden = true;
+  }
+}
+
+function nearestRival() {
+  if (!rivalField) return RIVAL_DRIVERS[0] ?? null;
+  let best = null;
+  let bestGap = Infinity;
+  const mine = playerRaceDistance();
+  for (const rival of rivalField.rivals) {
+    const gap = Math.abs(rival.distance - mine);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = rival;
+    }
+  }
+  return best?.driver ?? RIVAL_DRIVERS[0] ?? null;
+}
+
+function updateRadio(dt) {
+  if (!radioMessages.length) {
+    if (radioFeed && !radioFeed.hidden) radioFeed.hidden = true;
+  } else {
+    for (const msg of radioMessages) msg.ttl -= dt;
+    while (radioMessages.length && radioMessages[0].ttl <= 0) {
+      const expired = radioMessages.shift();
+      expired.node?.remove();
+    }
+    if (radioFeed && radioFeed.children.length === 0) radioFeed.hidden = true;
+  }
+  if (!isRaceLike() || paused || raceFinished || countdown > 0) return;
+  radioChatterClock += dt;
+  if (radioChatterClock >= 22) {
+    radioChatterClock = 0;
+    const driver = nearestRival();
+    if (driver && raceClock > 4 && raceClock - lastRadioRivalAt > 12) {
+      lastRadioRivalAt = raceClock;
+      rivalRadio("radio", driver, { count: radioSeq + 1 }, 5.2);
+    }
+  }
+}
+
+function onRivalContact(rival) {
+  if (!rival || !isRaceLike()) return;
+  const index = rivalField ? rivalField.rivals.indexOf(rival) : -1;
+  if (gameMode === "career" && index >= 0) careerContactedSet.add(index);
+  if (raceClock - lastRadioContactAt < 3.5) return;
+  lastRadioContactAt = raceClock;
+  engineerRadio("contact", { count: radioSeq + 1 });
+  rivalRadio("contact", rival.driver, { count: radioSeq + 1 }, 5);
+}
+
+function onWallHit(velocity) {
+  if (!isRaceLike() || velocity <= 10) return;
+  if (raceClock - lastRadioWallAt < 6) return;
+  lastRadioWallAt = raceClock;
+  engineerRadio("wall", { count: radioSeq + 1 });
+}
+
+function onGrassEntry() {
+  if (!isRaceLike() || playerRetired) return;
+  if (raceClock - lastRadioOfftrackAt < 10) return;
+  if (raceClock - lastRadioContactAt < 5 || raceClock - lastRadioWallAt < 5) return;
+  lastRadioOfftrackAt = raceClock;
+  engineerRadio("offtrack", { count: radioSeq + 1 });
+}
+
+function checkTyreRadio() {
+  if (!isRaceLike()) return;
+  const bucket = Math.floor(tyreWear * 10);
+  if (bucket >= 7 && bucket !== lastWearRadioBucket) {
+    lastWearRadioBucket = bucket;
+    const life = Math.max(0, Math.round((1 - tyreWear) * 100));
+    engineerRadio("wear", { wear: `${life}%`, count: radioSeq + 1 });
+  }
+}
+
+function trackCleanPasses() {
+  if (!isRaceLike() || !rivalField || playerRetired) return;
+  if (raceClock - lastRadioContactAt < 3) return;
+  const mine = playerRaceDistance();
+  for (let index = 0; index < rivalField.rivals.length; index += 1) {
+    const rival = rivalField.rivals[index];
+    if (rival.finished) continue;
+    const ahead = rival.distance > mine;
+    const wasAhead = careerAheadSet.has(index);
+    if (wasAhead && !ahead) {
+      careerAheadSet.delete(index);
+      if (raceClock - lastCleanPassAt > 2) {
+        lastCleanPassAt = raceClock;
+        if (gameMode === "career") careerCleanPasses.push(index);
+        rivalRadio("pass", rival.driver, { count: radioSeq + 1 }, 4.6);
+      }
+    } else if (!wasAhead && ahead) {
+      careerAheadSet.add(index);
+    }
+  }
+}
+
+function gapToAhead() {
+  if (!rivalField) return "--.---";
+  const mine = playerRaceDistance();
+  let best = Infinity;
+  let speed = MAX_SPEED;
+  for (const rival of rivalField.rivals) {
+    if (rival.distance > mine && rival.distance - mine < best) {
+      best = rival.distance - mine;
+      speed = Math.max(rival.speed, 20);
+    }
+  }
+  if (!Number.isFinite(best)) return "LEAD";
+  return `+${(best / speed).toFixed(1)}S`;
+}
+
+// Career hub and round flow.
+function closeCareer() {
+  if (careerModal) careerModal.hidden = true;
+}
+
+function acceptCareerContract(teamId) {
+  if (!career) return false;
+  const next = acceptContract(career, teamId);
+  if (next === career) return false;
+  career = next;
+  saveCareerState();
+  syncDriverUi();
+  renderCareer();
+  return true;
+}
+
+function renderCareer() {
+  const team = careerTeam();
+  const ranked = rankedStandings(career, playerDriver.name);
+  const me = ranked.find((entry) => entry.player);
+  const position = me?.position ?? RIVAL_COUNT + 1;
+  const rounds = careerRounds(career.season);
+
+  if (careerProfile) {
+    careerProfile.innerHTML = "";
+    const helmet = element("div", "career-profile-helmet");
+    helmet.innerHTML = helmetSvg(playerDriver.helmet, { size: 72, decorative: true });
+    const copy = element("div", "career-profile-copy");
+    copy.append(
+      element(
+        "span",
+        "",
+        `SEASON ${career.season} · ${team.name} · #${playerDriver.number}`
+      ),
+      element("b", "", playerDriver.name)
+    );
+    const chips = element("div", "career-chips");
+    const teamChip = element("span", "career-chip team", team.name);
+    teamChip.style.setProperty("--team", team.css);
+    chips.append(
+      teamChip,
+      element("span", "career-chip", `${career.points} PTS`),
+      element("span", "career-chip", `P${position} IN CHAMPIONSHIP`),
+      element("span", "career-chip", `${career.wins} WINS`),
+      element("span", "career-chip", `${career.podiums} PODIUMS`),
+      element("span", "career-chip", `${career.championships} TITLES`)
+    );
+    copy.append(chips);
+    careerProfile.append(helmet, copy);
+  }
+
+  const objective = teamObjective(career);
+  if (careerObjective) {
+    careerObjective.innerHTML = "";
+    const card = element("div", "career-objective-card");
+    card.style.setProperty("--team", team.css);
+    const head = element("div", "career-objective-head");
+    head.append(
+      element("b", "", `${team.name} · TIER ${team.tier}`),
+      element("span", "", objective.label),
+      element(
+        "em",
+        objective.met ? "met" : "",
+        objective.met ? "OBJECTIVE MET" : `${objective.points} / ${objective.target} PTS`
+      )
+    );
+    const track = element("i", "career-objective-track");
+    const fill = element("b");
+    const pct = Math.min(
+      100,
+      Math.round((objective.points / Math.max(1, objective.target)) * 100)
+    );
+    fill.style.width = `${pct}%`;
+    track.append(fill);
+    card.append(head, track);
+    const noteText = career.lastSeasonSummary
+      ? `Season ${career.lastSeasonSummary.season}: P${career.lastSeasonSummary.position} · ${career.lastSeasonSummary.points} pts · ${career.lastSeasonSummary.wins} wins · ${career.lastSeasonSummary.podiums} podiums.`
+      : team.blurb;
+    card.append(element("p", "career-objective-note", noteText));
+    careerObjective.append(card);
+  }
+
+  if (careerOffers) {
+    careerOffers.innerHTML = "";
+    const offers = contractOffers(career);
+    if (offers.length) {
+      for (const id of offers) {
+        const offerTeam = TEAMS[id];
+        if (!offerTeam) continue;
+        const current = id === career.teamId;
+        const button = element("button", `career-offer${current ? " current" : ""}`);
+        button.type = "button";
+        button.dataset.careerOffer = id;
+        button.style.setProperty("--team", offerTeam.css);
+        const head = element("div", "career-offer-head");
+        head.append(
+          element("b", "", offerTeam.name),
+          element("em", "", `TIER ${offerTeam.tier}`)
+        );
+        const foot = element("div", "career-offer-foot");
+        foot.append(
+          element("span", "", offerTeam.objective.label),
+          element("strong", "", current ? "CURRENT TEAM" : "SIGN CONTRACT")
+        );
+        button.append(head, element("p", "", offerTeam.blurb), foot);
+        careerOffers.append(button);
+      }
+    } else {
+      careerOffers.append(
+        element(
+          "p",
+          "career-objective-note",
+          `Complete all ${CAREER_ROUND_COUNT} rounds to open contract talks. ${team.blurb}`
+        )
+      );
+    }
+  }
+
+  if (careerStandings) {
+    careerStandings.innerHTML = "";
+    for (const entry of ranked) {
+      const row = element("li", `career-standing${entry.player ? " player" : ""}`);
+      row.style.setProperty("--team", TEAMS[entry.teamId]?.css ?? "#888888");
+      row.append(
+        element("span", "career-standing-pos", `P${entry.position}`),
+        element("i", "career-standing-dot"),
+        element("b", "career-standing-name", entry.name),
+        element("em", "career-standing-team", entry.team),
+        element("span", "career-standing-meta", `${entry.wins}W · ${entry.podiums}P`),
+        element("span", "career-standing-points", String(entry.points))
+      );
+      careerStandings.append(row);
+    }
+  }
+
+  if (careerRivalries) {
+    careerRivalries.innerHTML = "";
+    const rows = RIVAL_DRIVERS.map((driver) => ({
+      driver,
+      heat: Math.max(0, Math.min(100, Number(career.rivalries?.[driver.id]) || 0)),
+    }))
+      .sort((a, b) => b.heat - a.heat)
+      .slice(0, 6);
+    for (const { driver, heat } of rows) {
+      const row = element("div", "career-rivalry");
+      row.style.setProperty("--team", TEAMS[driver.teamId]?.css ?? "#888888");
+      const name = element("div", "career-rivalry-name");
+      name.append(element("b", "", driver.name), element("em", "", driver.team));
+      const track = element("span", "career-rivalry-track");
+      const fill = element("i");
+      fill.style.width = `${heat}%`;
+      track.append(fill);
+      row.append(name, track, element("strong", "", String(heat)));
+      careerRivalries.append(row);
+    }
+  }
+
+  if (careerCalendar) {
+    careerCalendar.innerHTML = "";
+    rounds.forEach((info, index) => {
+      const stateClass =
+        index < career.round
+          ? "done"
+          : index === career.round && !career.seasonComplete
+            ? "next"
+            : "upcoming";
+      const row = element("div", `career-round ${stateClass}`);
+      const history = career.history.find(
+        (entry) => entry.season === career.season && entry.round === index
+      );
+      let stateText = "--";
+      if (history) {
+        stateText = `${history.retired ? "DNF" : `P${history.position}`} · ${history.points}`;
+      } else if (stateClass === "next") {
+        stateText = "NEXT";
+      }
+      const copy = element("div", "career-round-copy");
+      copy.append(
+        element("b", "", info.gp),
+        element("em", "", `${weatherFor(info.weatherId).label} · ${tyreFor(info.tyreId).name}`)
+      );
+      row.append(
+        element("span", "career-round-no", String(index + 1).padStart(2, "0")),
+        copy,
+        element("span", "career-round-state", stateText)
+      );
+      careerCalendar.append(row);
+    });
+  }
+
+  if (careerStartLabel) {
+    let label = "START CAREER";
+    if (career.seasonComplete) {
+      label = "SEASON COMPLETE · CHOOSE A TEAM";
+    } else if (career.round > 0 && rounds[career.round]) {
+      label = `START ROUND ${career.round + 1} · ${rounds[career.round].gp}`;
+    } else if (career.season > 1 && rounds[0]) {
+      label = `START SEASON ${career.season} · ${rounds[0].gp}`;
+    }
+    careerStartLabel.textContent = label;
+  }
+  if (careerStart) careerStart.disabled = Boolean(career.seasonComplete);
+}
+
+function openCareer() {
+  if (gameMode === "career" && running && !raceFinished) return;
+  if (!career) career = createCareer(playerDriver);
+  if (career.driverName !== playerDriver.name) {
+    career = { ...career, driverName: playerDriver.name };
+  }
+  saveCareerState();
+  renderCareer();
+  if (careerModal) careerModal.hidden = false;
+}
+
+function startCareerRound(roundIndex = null) {
+  if (gameMode === "challenge") return false;
+  if (running && !raceFinished) return false;
+  if (!career) career = createCareer(playerDriver);
+  if (career.round >= CAREER_ROUND_COUNT || career.seasonComplete) {
+    openCareer();
+    return false;
+  }
+  const requested =
+    roundIndex === null || roundIndex === undefined ? career.round : Number(roundIndex);
+  const round = Math.max(
+    0,
+    Math.min(
+      CAREER_ROUND_COUNT - 1,
+      Number.isFinite(requested) ? Math.floor(requested) : career.round
+    )
+  );
+  careerReturn = {
+    carId: carModel.id,
+    layoutId: track.id,
+    weatherId,
+    tyreId,
+    raceTotalLaps,
+  };
+  career = { ...career, round, driverName: playerDriver.name };
+  saveCareerState();
+  gameMode = "career";
+  raceTotalLaps = CAREER_LAPS;
+  closeCareer();
+  const roundInfo = careerRounds(career.season)[round];
+  if (track.id !== roundInfo.layoutId) selectLayout(roundInfo.layoutId);
+  // Fixed event conditions, like a challenge: the player's garage weather and
+  // tyre preferences are restored when the career session ends.
+  applyWeather(roundInfo.weatherId, { persist: false });
+  applyTyre(roundInfo.tyreId, { persist: false, fresh: true });
+  refreshGhost();
+  updateModeUi();
+  syncDriverUi();
+  startEngine();
+  return true;
+}
+
+function returnFromCareer() {
+  if (gameMode !== "career") return;
+  const back = careerReturn;
+  careerReturn = null;
+  gameMode = garageMode;
+  if (back) {
+    raceTotalLaps = back.raceTotalLaps ?? 3;
+    if (track.id !== back.layoutId) selectLayout(back.layoutId);
+    if (carModel.id !== back.carId) selectCar(back.carId);
+    if (back.weatherId) applyWeather(back.weatherId, { persist: false });
+    if (back.tyreId) applyTyre(back.tyreId, { persist: false, fresh: true });
+  }
+  refreshGhost();
+  updateMedalHud();
+  updateModeUi();
+}
+
 // --------------------------------------------------------------- AI field
 
 function ensureRivals() {
   const diffId = activeDifficulty().id;
+  const identity = playerIdentityKey();
   if (
     rivalField &&
     (rivalField.trackId !== track.id ||
       rivalField.playerCarId !== carModel.id ||
       rivalField.difficulty !== diffId ||
-      rivalField.weather !== weatherId)
+      rivalField.weather !== weatherId ||
+      rivalIdentityKey !== identity)
   ) {
     rivalField.dispose();
     rivalField = null;
   }
   if (!rivalField) {
+    rivalIdentityKey = identity;
     rivalField = createRivalField({
       scene,
       track,
       pace: paceFor(track),
-      laps: 3,
+      laps: gameMode === "career" ? CAREER_LAPS : raceTotalLaps,
       playerCarId: carModel.id,
       difficulty: diffId,
       weather: weatherId,
+      player: rivalPlayerIdentity(),
     });
   }
   return rivalField;
@@ -1447,7 +2122,78 @@ function placeOnGrid() {
 
 function hideResults() {
   resultsEl.hidden = true;
+  if (resultsPodium) {
+    resultsPodium.hidden = true;
+    resultsPodium.innerHTML = "";
+  }
   lastResults = null;
+}
+
+function renderPodium(board) {
+  if (!resultsPodium) return;
+  resultsPodium.innerHTML = "";
+  const podium = (board ?? []).filter((entry) => !entry.retired).slice(0, 3);
+  if (!podium.length) {
+    resultsPodium.hidden = true;
+    return;
+  }
+  const leader = podium[0].time;
+  for (const entry of podium) {
+    const card = element(
+      "div",
+      `podium-card p${entry.position}${entry.player ? " player" : ""}`
+    );
+    card.style.setProperty(
+      "--team",
+      TEAMS[entry.teamId]?.css ?? hexToCss(entry.color ?? 0x888888)
+    );
+    const avatar = element("div", "podium-av");
+    avatar.innerHTML = helmetSvg(entry.helmet ?? DEFAULT_HELMET, {
+      size: 48,
+      decorative: true,
+    });
+    const copy = element("div", "podium-copy");
+    copy.append(
+      element("b", "", entry.player ? entry.name || "YOU" : entry.name),
+      element("em", "", entry.player ? entry.team || "TARMAC" : entry.team ?? "")
+    );
+    let time;
+    if (entry.position === 1) time = formatTime(entry.time);
+    else {
+      const gap = entry.time - leader;
+      time = gap < 60 ? `+${gap.toFixed(3)}` : `+${formatTime(gap)}`;
+    }
+    card.append(
+      element("span", "podium-pos", `P${entry.position}`),
+      avatar,
+      copy,
+      element("span", "podium-time", time)
+    );
+    resultsPodium.append(card);
+  }
+  resultsPodium.hidden = false;
+}
+
+function pushFinishRadio(retired, position) {
+  const board = lastResults?.board ?? [];
+  const winnerEntry = board.find((entry) => !entry.player && entry.position === 1);
+  const runnerUpEntry = board.find((entry) => !entry.player && entry.position === 2);
+  const rivalDriver = (entry) =>
+    entry?.driver ?? RIVAL_DRIVERS.find((driver) => driver.id === entry?.driverId) ?? null;
+  if (retired) {
+    engineerRadio("retire", { count: radioSeq + 1 }, 8);
+    const winner = rivalDriver(winnerEntry) ?? RIVAL_DRIVERS[0];
+    if (winner) rivalRadio("win", winner, { position: 1, count: radioSeq + 1 }, 5);
+    return;
+  }
+  engineerRadio("finish", { position, count: radioSeq + 1 }, 8);
+  if (!winnerEntry) {
+    const runnerUp = rivalDriver(runnerUpEntry);
+    if (runnerUp) rivalRadio("lose", runnerUp, { position: 2, count: radioSeq + 1 }, 5);
+  } else {
+    const winner = rivalDriver(winnerEntry);
+    if (winner) rivalRadio("win", winner, { position: 1, count: radioSeq + 1 }, 5);
+  }
 }
 
 function renderResultStats(rows) {
@@ -1471,20 +2217,26 @@ function renderResultList(board) {
     row.append(element("span", "result-pos", `P${entry.position}`));
     const dot = element("i", "result-dot");
     dot.style.background = `#${(entry.color ?? 0x888888).toString(16).padStart(6, "0")}`;
+    const avatar = element("i", "result-av");
+    avatar.innerHTML = helmetSvg(entry.helmet ?? DEFAULT_HELMET, {
+      size: 24,
+      decorative: true,
+    });
     const name = element("span", "result-name");
+    const teamText = entry.team || "TARMAC";
     name.append(
-      element("b", "", entry.player ? "YOU" : entry.name),
+      element("b", "", entry.player ? entry.name || "YOU" : entry.name),
       element(
         "em",
         "",
         entry.player
           ? entry.retired
-            ? "TARMAC · RETIRED"
-            : "TARMAC"
+            ? `${teamText} · RETIRED`
+            : teamText
           : entry.team
       )
     );
-    row.append(dot, name);
+    row.append(dot, avatar, name);
     let time;
     if (entry.retired) time = "DNF";
     else if (entry.position === 1) time = formatTime(entry.time);
@@ -1548,17 +2300,124 @@ function finishRace() {
     ["MEDAL", retired ? "—" : medal ? medal.toUpperCase() : "—"],
   ]);
   renderResultList(board);
-  const againLabel = resultsAgain.querySelector("span");
-  if (againLabel) againLabel.textContent = "RACE AGAIN";
+  renderPodium(board);
+  if (resultsAgainLabel) resultsAgainLabel.textContent = "RACE AGAIN";
+  if (resultsGarageLabel) resultsGarageLabel.textContent = "BACK TO GARAGE";
   resultsShareRow.hidden = false;
   shareLastResult();
   resultsEl.hidden = false;
   updateModeUi();
   if (!retired) audio.cheer(lastPosition === 1 ? 1 : 0.5);
+  pushFinishRadio(retired, lastPosition);
   remote.sendEvent("finish", {
     position: lastPosition,
     mode: "race",
     retired,
+  });
+}
+
+function finishCareer() {
+  if (raceFinished) return;
+  raceFinished = true;
+  paused = true;
+  countdown = 0;
+  goTimer = 0;
+  startLightsEl.classList.remove("active", "go");
+  for (const dot of startLightDots) dot.classList.remove("on", "go");
+  track.setStartLights(0);
+  ghostCar.group.visible = false;
+  pauseView.hidden = true;
+  menuView.hidden = true;
+  overlay.classList.remove("hidden");
+  document.body.classList.remove("racing", "photo", "replay");
+
+  if (!career) career = createCareer(playerDriver);
+  const diff = activeDifficulty();
+  const best = sessionBestLap ?? bestLap;
+  const targets = currentTargets();
+  const retired = playerRetired;
+  const board = rivalField
+    ? rivalField.results(raceClock, raceClock, CAREER_LAPS * track.length, {
+        retired,
+      })
+    : [];
+  const me = board.find((entry) => entry.player);
+  const position = me?.position ?? (retired ? RIVAL_COUNT + 1 : 1);
+  lastPosition = position;
+  const earnedPoints = retired ? 0 : pointsForPosition(position);
+  const rounds = careerRounds(career.season);
+  const roundNumber = Math.min(CAREER_ROUND_COUNT, career.round + 1);
+  const roundInfo = rounds[career.round] ?? null;
+  career = recordRound(career, {
+    position,
+    retired,
+    contacts: [...careerContactedSet],
+    cleanPasses: [...careerCleanPasses],
+    bestLap: best,
+    time: raceClock,
+    weatherId,
+    tyreId,
+  });
+  saveCareerState();
+  const seasonComplete = Boolean(career.seasonComplete);
+  const ranked = rankedStandings(career, playerDriver.name);
+  const playerRank =
+    ranked.find((entry) => entry.player)?.position ?? RIVAL_COUNT + 1;
+  lastResults = {
+    kind: "career",
+    board,
+    position,
+    best,
+    medal: retired ? null : best ? medalFor(best, targets) : null,
+    time: raceClock,
+    retired,
+    difficulty: diff.id,
+    points: earnedPoints,
+    season: career.season,
+    round: roundNumber,
+    roundInfo,
+    seasonComplete,
+    teamId: career.teamId,
+    weatherId,
+    tyreId,
+  };
+
+  const gp = roundInfo?.gp ?? `ROUND ${roundNumber}`;
+  resultsEyebrow.textContent = retired
+    ? `RETIRED · ROUND ${roundNumber} · ${gp}`
+    : seasonComplete
+      ? `SEASON ${career.season} COMPLETE · ${gp}`
+      : `ROUND ${roundNumber} · ${gp}`;
+  resultsTitle.textContent = retired ? "DNF" : `P${position}`;
+  resultsSubtitle.textContent = retired
+    ? `DAMAGE 100% · ${CAREER_LAPS} LAPS · ${diff.label} · ${track.label.toUpperCase()}`
+    : seasonComplete
+      ? `SEASON ${career.season} COMPLETE · ${gp}`
+      : `${CAREER_LAPS} LAPS · ${track.label.toUpperCase()} · ${gp}`;
+  resultsList.hidden = false;
+  renderResultStats([
+    ["YOUR TIME", retired ? "DNF" : formatTime(raceClock)],
+    ["BEST LAP", best ? formatTime(best) : "--:--.---"],
+    ["POINTS", `+${earnedPoints} PTS`],
+    ["SEASON", `${career.points} PTS · P${playerRank}`],
+  ]);
+  renderResultList(board);
+  renderPodium(board);
+  if (resultsAgainLabel) {
+    resultsAgainLabel.textContent = seasonComplete ? "CAREER HUB" : "NEXT ROUND";
+  }
+  if (resultsGarageLabel) resultsGarageLabel.textContent = "CAREER HUB";
+  resultsShareRow.hidden = false;
+  shareLastResult();
+  resultsEl.hidden = false;
+  updateModeUi();
+  if (!retired) audio.cheer(position === 1 ? 1 : position <= 3 ? 0.65 : 0.35);
+  pushFinishRadio(retired, position);
+  remote.sendEvent("finish", {
+    position,
+    mode: "career",
+    retired,
+    points: earnedPoints,
   });
 }
 
@@ -1599,14 +2458,18 @@ function finishChallenge() {
     activeChallenge ?? { carId: carModel.id }
   )}`;
   resultsList.hidden = true;
+  if (resultsPodium) {
+    resultsPodium.hidden = true;
+    resultsPodium.innerHTML = "";
+  }
   renderResultStats([
     ["BEST LAP", best ? formatTime(best) : "--:--.---"],
     ["MEDAL", medal ? medal.toUpperCase() : "NO MEDAL"],
     ["GOLD TARGET", targets ? formatTime(targets.gold) : "--:--.---"],
     ["GAP", best && targets ? formatDelta(best - targets.gold) : "—"],
   ]);
-  const againLabel = resultsAgain.querySelector("span");
-  if (againLabel) againLabel.textContent = "RUN AGAIN";
+  if (resultsAgainLabel) resultsAgainLabel.textContent = "RUN AGAIN";
+  if (resultsGarageLabel) resultsGarageLabel.textContent = "BACK TO GARAGE";
   resultsShareRow.hidden = false;
   shareLastResult();
   resultsEl.hidden = false;
@@ -1616,6 +2479,7 @@ function finishChallenge() {
 
 function finishSession() {
   if (gameMode === "challenge") finishChallenge();
+  else if (gameMode === "career") finishCareer();
   else if (gameMode === "race") finishRace();
 }
 
@@ -1625,18 +2489,49 @@ function resultCardData() {
   const targets = currentTargets();
   const best = lastResults?.best ?? sessionBestLap ?? bestLap;
   const medal = lastResults?.medal ?? (best ? medalFor(best, targets) : null);
+  const driver = `${playerDriver.name} · #${playerDriver.number}`;
+  const helmet = playerDriver.helmet;
   if (lastResults?.kind === "challenge") {
     const challenge = lastResults.challenge;
     return {
       eyebrow: `${challenge.title} · ${challenge.dateLabel}`,
       headline: best ? formatTime(best) : "--:--.---",
       subline: `${challengeLayoutName(challenge)} · ${challengeCarName(challenge)}`,
+      driver,
+      helmet,
       tune: challenge.tuneLabel,
       result: medal
         ? `${medal.toUpperCase()} · ${formatDelta(best - targets.gold)} TO GOLD`
         : "NO MEDAL",
       medal,
       footer: `TARMAC · BROWSER RACING · ${challenge.key}`,
+    };
+  }
+  if (lastResults?.kind === "career") {
+    const season = lastResults.season ?? 1;
+    const round = lastResults.round ?? 1;
+    const gp = lastResults.roundInfo?.gp ?? `ROUND ${round}`;
+    const retired = Boolean(lastResults.retired);
+    const team = TEAMS[lastResults.teamId] ?? careerTeam();
+    const raceWeather = weatherFor(lastResults.weatherId ?? weatherId);
+    const raceTyre = tyreFor(lastResults.tyreId ?? tyreId);
+    const totalPoints = career?.points ?? lastResults.points ?? 0;
+    return {
+      eyebrow: retired
+        ? `CAREER · RETIRED · ROUND ${round} ${gp}`
+        : lastResults.seasonComplete
+          ? `CAREER · SEASON ${season} COMPLETE`
+          : `CAREER · ROUND ${round} · ${gp}`,
+      headline: retired ? "DNF" : `P${lastResults.position ?? lastPosition}`,
+      subline: `${gp} · ${team.name}`,
+      driver,
+      helmet,
+      tune: `${raceWeather.label} · ${raceTyre.name}`,
+      result: retired
+        ? `RETIRED · SEASON ${totalPoints} PTS`
+        : `+${lastResults.points ?? 0} PTS · SEASON ${totalPoints} PTS`,
+      medal: retired ? null : lastResults.medal ?? medal,
+      footer: `TARMAC CAREER · SEASON ${season} · ROUND ${round}`,
     };
   }
   const retired = Boolean(lastResults?.retired);
@@ -1646,6 +2541,8 @@ function resultCardData() {
       : `RACE RESULT · ${raceTotalLaps} LAPS`,
     headline: retired ? "DNF" : `P${lastResults?.position ?? lastPosition}`,
     subline: `${track.label} · ${CARS[carModel.id]?.name ?? carModel.id}`,
+    driver,
+    helmet,
     tune: currentTargets() ? "GARAGE TUNE" : "GARAGE TUNE",
     result: retired
       ? `RETIRED · 100% DAMAGE · ${activeDifficulty().label}`
@@ -1684,13 +2581,19 @@ function cardFilename() {
   const scope =
     lastResults?.kind === "challenge" && lastResults.challenge
       ? lastResults.challenge.id
-      : "race";
+      : lastResults?.kind === "career"
+        ? `career-s${lastResults.season ?? 1}-r${lastResults.round ?? 1}`
+        : "race";
   return `tarmac-${scope}.png`.replace(/[^a-z0-9.-]+/gi, "-");
 }
 
 function cardShareText() {
   if (lastResults?.kind === "challenge" && lastResults.challenge) {
     return `TARMAC ${lastResults.challenge.title.toLowerCase()} · ${lastResults.challenge.dateLabel}`;
+  }
+  if (lastResults?.kind === "career") {
+    const gp = lastResults.roundInfo?.gp ?? `round ${lastResults.round ?? 1}`;
+    return `TARMAC career · season ${lastResults.season ?? 1} · round ${lastResults.round ?? 1} ${gp}`;
   }
   return "TARMAC race result";
 }
@@ -1722,7 +2625,9 @@ function seekReplay(value) {
 
 function openReplay() {
   if (!running || replay.empty) return;
-  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden) return;
+  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden || !careerModal.hidden) {
+    return;
+  }
   closePhoto();
   replayActive = true;
   replayPlaying = true;
@@ -1833,7 +2738,9 @@ function updatePhotoCamera(dt, snap = false) {
 
 function openPhoto() {
   if (!running) return;
-  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden) return;
+  if (!resultsEl.hidden || !challengeModal.hidden || !shareModal.hidden || !careerModal.hidden) {
+    return;
+  }
   closeReplay();
   photoActive = true;
   paused = true;
@@ -1941,9 +2848,11 @@ function quitToMenu() {
   closePhoto();
   ghostCar.group.visible = false;
   rivalField?.setVisible(false);
+  clearRadio();
   sessionBestLap = null;
   replay.reset();
   if (gameMode === "challenge") returnFromChallenge();
+  else if (gameMode === "career") returnFromCareer();
   menuStage.visible = true;
   resetCar();
   placeMenuCamera();
@@ -2106,6 +3015,7 @@ function updateMenuInfo() {
   syncCustomControls();
   updateStats();
   syncConditionControls();
+  syncDriverUi();
   updateLaunchState();
 }
 
@@ -2175,9 +3085,10 @@ function selectCar(id) {
   custom = loadCustom(id);
   liveryId = custom.preset ?? "custom";
   applyCustomToModel(carModel, custom);
+  carModel.setDriverHelmet(playerDriver.helmet);
   scene.add(carModel.group);
   audio.setVoice(CARS[id].audio ?? "v8");
-  if (garageMode === "race" || gameMode === "race") warmRivals();
+  if (garageMode === "race" || isRaceLike()) warmRivals();
 
   const selected = carModel;
   selected.ready.then(() => {
@@ -2367,6 +3278,7 @@ function resolveWallCollision() {
         const intensity = Math.min(1, vN / 30);
         impactShake = Math.max(impactShake, intensity * 0.32);
         audio.collide(intensity);
+        onWallHit(vN);
         remote.sendEvent("impact", { intensity: Number(intensity.toFixed(2)) });
       }
     }
@@ -2390,7 +3302,7 @@ function resolveWallCollision() {
 }
 
 function resolveRivalCollisions() {
-  if (gameMode !== "race" || !rivalField || !rivalField.visible) return false;
+  if (!isRaceLike() || !rivalField || !rivalField.visible) return false;
   const diff = DIFFICULTIES[rivalField.difficulty] ?? activeDifficulty();
   let touched = false;
 
@@ -2444,6 +3356,7 @@ function resolveRivalCollisions() {
         const severity = Math.max(0.08, Math.min(1, closing / 26));
         rival.hitCooldown = 0.35;
         rival.hitFlash = 1;
+        onRivalContact(rival);
         rival.damage = Math.min(
           1,
           rival.damage + (0.05 + closing * 0.0075) * diff.rivalDamageScale
@@ -2499,7 +3412,7 @@ function resolveRivalCollisions() {
 
 function simulate(input) {
   if (raceFinished) return;
-  if (gameMode === "race" && playerDamage >= 100 && !playerRetired) {
+  if (isRaceLike() && playerDamage >= 100 && !playerRetired) {
     markPlayerRetired();
   }
   // Retired cars ignore the driver and brake to a halt without reversing
@@ -2521,7 +3434,7 @@ function simulate(input) {
 
   stepCar(carState, driveInput, FIXED_STEP, surface, handling);
   resolveWallCollision();
-  if (gameMode === "race" && rivalField && rivalField.visible) {
+  if (isRaceLike() && rivalField && rivalField.visible) {
     rivalField.update(FIXED_STEP, raceClock);
     if (resolveRivalCollisions()) resolveWallCollision();
   }
@@ -2530,13 +3443,17 @@ function simulate(input) {
     playerRetired &&
     (carState.speed < RETIRE_STOP_SPEED || retireClock >= RETIRE_TIMEOUT)
   ) {
-    finishRace();
+    finishSession();
     return;
   }
 
   const hit = track.nearest(carState.x, carState.z);
   lastHit = hit;
+  const previousSurface = currentSurface;
   currentSurface = surfaceAt(hit);
+  if (previousSurface !== SURFACES.grass && currentSurface === SURFACES.grass) {
+    onGrassEntry();
+  }
 
   // Tyre wear accrues per metre travelled: faster in conditions a compound
   // is not designed for, and faster still on kerbs and grass. Handling is
@@ -2549,6 +3466,7 @@ function simulate(input) {
     tyreWear = Math.min(1, tyreWear + (moved / track.length) * wearPerLap * surfaceWear);
     if (Math.floor(tyreWear * 200) !== beforeStep) applyHandling();
   }
+  checkTyreRadio();
 
   let delta = track.cum[hit.index] - track.cum[lastIndex];
   if (delta > track.length / 2) delta -= track.length;
@@ -2575,7 +3493,7 @@ function simulate(input) {
     lastDelta = previousBest === null ? null : lapTime - previousBest;
     sessionBestLap =
       sessionBestLap === null ? lapTime : Math.min(sessionBestLap, lapTime);
-    if (gameMode !== "race") finishGhostLap(lapTime);
+    if (!isRaceLike()) finishGhostLap(lapTime);
     if (previousBest === null || lapTime < previousBest) {
       bestLap = lapTime;
       saveBest(bestLap);
@@ -2586,11 +3504,29 @@ function simulate(input) {
     lapStart = raceClock;
     progress -= track.length;
     remote.sendEvent("lap", { lap, time: Number(lapTime.toFixed(3)) });
+    if (isRaceLike()) {
+      if (lap === raceTotalLaps) {
+        engineerRadio("finalLap", {
+          lap: lap - 1,
+          total: raceTotalLaps,
+          time: formatTime(lapTime),
+          count: radioSeq + 1,
+        });
+      } else if (lap < raceTotalLaps) {
+        engineerRadio("lap", {
+          lap: lap - 1,
+          total: raceTotalLaps,
+          time: formatTime(lapTime),
+          count: radioSeq + 1,
+        });
+      }
+    }
     if (gameMode !== "hotlap" && lap > raceTotalLaps) {
       finishSession();
       return;
     }
   }
+  trackCleanPasses();
 }
 
 function updateCarVisual(dt) {
@@ -2768,10 +3704,23 @@ function updateHud(input) {
     deltaEl.className = deltaValue < 0 ? "good" : "bad";
   }
 
-  if (gameMode === "race" && positionEl) {
+  if (isRaceLike() && positionEl) {
     const position = rivalField
       ? rivalField.positionOf(playerRaceDistance(), null, playerRetired)
       : PLAYER_GRID_SLOT + 1;
+    if (
+      position < lastPositionRadio &&
+      !playerRetired &&
+      raceClock > 1 &&
+      countdown <= 0
+    ) {
+      engineerRadio("position", {
+        position,
+        gap: gapToAhead(),
+        count: radioSeq + 1,
+      });
+    }
+    lastPositionRadio = position;
     lastPosition = position;
     positionEl.textContent = playerRetired
       ? "RETIRED"
@@ -2791,6 +3740,19 @@ function startEngine() {
   closeShareCard();
   closeReplay();
   closePhoto();
+  clearRadio();
+  careerCleanPasses = [];
+  careerContactedSet = new Set();
+  careerAheadSet = new Set();
+  lastCleanPassAt = -99;
+  radioChatterClock = 0;
+  lastRadioContactAt = -99;
+  lastRadioWallAt = -99;
+  lastRadioOfftrackAt = -99;
+  lastRadioRivalAt = -99;
+  lastWearRadioBucket = 0;
+  lastPositionRadio = PLAYER_GRID_SLOT + 1;
+  countdownTauntDone = false;
   replay.reset();
   rivalField?.setVisible(false);
   baseStats = challengeTune
@@ -2798,11 +3760,18 @@ function startEngine() {
     : effectiveStats(carModel.id, custom);
   resetCar();
   refreshGhost();
-  if (gameMode === "race") {
+  if (isRaceLike()) {
     warmRivals();
     ensureRivals();
     rivalField.reset();
     placeOnGrid();
+    for (let index = 0; index < rivalField.rivals.length; index += 1) {
+      if (rivalField.rivals[index].distance > 0) careerAheadSet.add(index);
+    }
+    engineerRadio("lights", { lap: 1, total: raceTotalLaps });
+    if (weatherId !== "clear") {
+      engineerRadio("weather", { weather: weatherFor(weatherId).label });
+    }
   } else if (gameMode === "challenge") {
     raceTotalLaps = activeChallenge?.laps ?? 3;
   }
@@ -2834,6 +3803,12 @@ function updateCountdown(dt) {
       startLightDots[i].classList.toggle("on", i < on);
     }
     track.setStartLights(on);
+    if (isRaceLike() && on === 3 && !countdownTauntDone) {
+      countdownTauntDone = true;
+      rivalRadio("taunt", rivalField?.rivals[0]?.driver ?? RIVAL_DRIVERS[0], {
+        lap: 1,
+      });
+    }
   }
 
   if (countdown <= 0) {
@@ -2847,6 +3822,7 @@ function updateCountdown(dt) {
     raceClock = 0;
     // Grandstand reaction exactly as the lights go out.
     audio.cheer(1);
+    if (isRaceLike()) engineerRadio("go", { lap: 1, total: raceTotalLaps });
     remote.sendEvent("go");
   }
 }
@@ -2953,11 +3929,32 @@ function modalOpen() {
     !controlsUi.modal.hidden ||
     !creditsModal.hidden ||
     !challengeModal.hidden ||
+    !careerModal.hidden ||
     !shareModal.hidden ||
     !resultsEl.hidden ||
     replayActive ||
     photoActive
   );
+}
+
+function handleResultsAgain() {
+  if (lastResults?.kind === "career") {
+    const goHub = Boolean(lastResults.seasonComplete);
+    quitToMenu();
+    if (goHub) openCareer();
+    else startCareerRound();
+    return;
+  }
+  startEngine();
+}
+
+function handleResultsGarage() {
+  if (lastResults?.kind === "career") {
+    quitToMenu();
+    openCareer();
+    return;
+  }
+  quitToMenu();
 }
 
 function startOrResume() {
@@ -2971,12 +3968,16 @@ function startOrResume() {
     closeChallenges();
     return;
   }
+  if (!careerModal.hidden) {
+    if (careerStart && !careerStart.disabled) startCareerRound();
+    return;
+  }
   if (!shareModal.hidden) {
     closeShareCard();
     return;
   }
   if (!resultsEl.hidden) {
-    startEngine();
+    handleResultsAgain();
     return;
   }
   if (!running) {
@@ -3007,6 +4008,10 @@ function togglePause() {
     closeChallenges();
     return;
   }
+  if (!careerModal.hidden) {
+    closeCareer();
+    return;
+  }
   if (!controlsUi.modal.hidden || !creditsModal.hidden) return;
   if (!running || raceFinished) return;
   paused = !paused;
@@ -3032,7 +4037,10 @@ function handleRemoteCommand(command) {
   if (command === "start") startOrResume();
   else if (command === "pause") togglePause();
   else if (command === "camera") cycleCamera();
-  else if (command === "reset") startEngine();
+  else if (command === "reset") {
+    if (!resultsEl.hidden && lastResults?.kind === "career") handleResultsAgain();
+    else startEngine();
+  }
 }
 
 const inputApi = createInput({
@@ -3044,6 +4052,10 @@ const inputApi = createInput({
   },
   onReset() {
     if (modalOpen() && resultsEl.hidden) return;
+    if (!resultsEl.hidden && lastResults?.kind === "career") {
+      handleResultsAgain();
+      return;
+    }
     startEngine();
   },
   onCamera() {
@@ -3147,7 +4159,7 @@ function downloadShareCard() {
 if (modeToggle) {
   modeToggle.addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
-    if (!button || gameMode === "challenge") return;
+    if (!button || gameMode === "challenge" || gameMode === "career") return;
     garageMode = button.dataset.mode === "race" ? "race" : "hotlap";
     gameMode = garageMode;
     store("tarmac.mode", garageMode);
@@ -3193,8 +4205,93 @@ if (challengeGrid) {
   });
 }
 
-if (resultsAgain) resultsAgain.addEventListener("click", () => startEngine());
-if (resultsGarage) resultsGarage.addEventListener("click", quitToMenu);
+if (careerButton) careerButton.addEventListener("click", openCareer);
+if (careerClose) careerClose.addEventListener("click", closeCareer);
+if (careerModal) {
+  careerModal.addEventListener("click", (event) => {
+    if (event.target === careerModal) closeCareer();
+  });
+}
+if (careerStart) {
+  careerStart.addEventListener("click", () => {
+    if (!careerStart.disabled) startCareerRound();
+  });
+}
+if (careerOffers) {
+  careerOffers.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-career-offer]");
+    if (!button || button.disabled) return;
+    acceptCareerContract(button.dataset.careerOffer);
+  });
+}
+
+function applyHelmetChange(patch) {
+  playerDriver = normaliseDriver({
+    ...playerDriver,
+    helmet: { ...playerDriver.helmet, ...patch },
+  });
+  saveDriverState();
+  syncDriverUi();
+}
+
+if (helmetPatternPicker) {
+  helmetPatternPicker.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-helmet-pattern]");
+    if (!button) return;
+    applyHelmetChange({ pattern: button.dataset.helmetPattern });
+  });
+}
+if (helmetVisorPicker) {
+  helmetVisorPicker.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-helmet-visor]");
+    if (!button) return;
+    applyHelmetChange({ visor: button.dataset.helmetVisor });
+  });
+}
+for (const [input, key] of [
+  [helmetPrimary, "paint"],
+  [helmetSecondary, "secondary"],
+  [helmetAccent, "accent"],
+]) {
+  if (!input) continue;
+  input.addEventListener("input", () => {
+    applyHelmetChange({ [key]: cssToHex(input.value) });
+  });
+}
+
+const cleanDriverName = (value) =>
+  String(value ?? "")
+    .replace(/[^A-Za-z0-9 ._-]/g, "")
+    .slice(0, 14)
+    .toUpperCase();
+
+if (driverNameInput) {
+  driverNameInput.addEventListener("input", () => {
+    if (gameMode === "career" && running && !raceFinished) return;
+    const cleaned = cleanDriverName(driverNameInput.value);
+    if (driverNameInput.value !== cleaned) driverNameInput.value = cleaned;
+    playerDriver = normaliseDriver({ ...playerDriver, name: cleaned });
+    saveDriverState();
+    syncDriverUi({ skipName: true, skipNumber: true });
+  });
+  driverNameInput.addEventListener("change", () => syncDriverUi());
+}
+if (driverNumberInput) {
+  driverNumberInput.addEventListener("input", () => {
+    if (gameMode === "career" && running && !raceFinished) return;
+    const raw = driverNumberInput.value.replace(/[^0-9]/g, "").slice(0, 2);
+    if (driverNumberInput.value !== raw) driverNumberInput.value = raw;
+    if (raw === "") return;
+    const value = Math.max(1, Math.min(99, Number(raw)));
+    playerDriver = normaliseDriver({ ...playerDriver, number: value });
+    saveDriverState();
+    syncDriverUi({ skipName: true, skipNumber: true });
+  });
+  driverNumberInput.addEventListener("change", () => syncDriverUi());
+}
+
+if (resultsAgain) resultsAgain.addEventListener("click", handleResultsAgain);
+if (resultsGarage) resultsGarage.addEventListener("click", handleResultsGarage);
 if (resultsCardButton) resultsCardButton.addEventListener("click", openShareCard);
 if (resultsCopyButton) resultsCopyButton.addEventListener("click", copyResultLink);
 
@@ -3875,6 +4972,9 @@ window.addEventListener("keydown", (event) => {
   } else if (!creditsModal.hidden) {
     creditsModal.hidden = true;
     event.stopImmediatePropagation();
+  } else if (!careerModal.hidden) {
+    closeCareer();
+    event.stopImmediatePropagation();
   }
 });
 
@@ -3889,6 +4989,7 @@ buildLayouts();
 buildPresets();
 buildTyrePicker();
 buildWeatherPicker();
+buildHelmetPicker();
 buildCredits();
 buildControlsForm();
 refreshPadSelect();
@@ -4263,6 +5364,17 @@ if (import.meta.env.DEV) {
         tyre: tyreId,
         tyreWear,
         handling: { ...handling },
+        driver: { name: playerDriver.name, number: playerDriver.number },
+        helmet: { ...playerDriver.helmet },
+        career: career
+          ? {
+              season: career.season,
+              round: career.round,
+              points: career.points,
+              teamId: career.teamId,
+              seasonComplete: career.seasonComplete,
+            }
+          : null,
       };
     },
     get difficulty() {
@@ -4279,7 +5391,7 @@ if (import.meta.env.DEV) {
       const next = Number(value);
       if (!Number.isFinite(next)) return playerDamage;
       playerDamage = Math.max(0, Math.min(100, next));
-      if (playerDamage >= 100 && gameMode === "race" && running && !raceFinished) {
+      if (playerDamage >= 100 && isRaceLike() && running && !raceFinished) {
         markPlayerRetired();
       } else {
         applyHandling();
@@ -4293,13 +5405,63 @@ if (import.meta.env.DEV) {
       return garageMode;
     },
     setMode(mode) {
-      if (!["hotlap", "race"].includes(mode) || gameMode === "challenge") return;
+      if (!["hotlap", "race"].includes(mode) || gameMode === "challenge" || gameMode === "career") {
+        return;
+      }
       garageMode = mode;
       gameMode = mode;
       store("tarmac.mode", mode);
       if (mode === "race") warmRivals();
       updateModeUi();
     },
+    get driver() {
+      return {
+        name: playerDriver.name,
+        number: playerDriver.number,
+        helmet: { ...playerDriver.helmet },
+      };
+    },
+    get helmet() {
+      return { ...playerDriver.helmet };
+    },
+    get career() {
+      return career ? JSON.parse(JSON.stringify(career)) : null;
+    },
+    get careerRound() {
+      if (!career) return null;
+      const rounds = careerRounds(career.season);
+      return rounds[Math.min(career.round, CAREER_ROUND_COUNT - 1)] ?? null;
+    },
+    get radio() {
+      return radioMessages.map((msg) => ({
+        id: msg.id,
+        kind: msg.kind,
+        speaker: msg.speaker,
+        role: msg.role,
+        text: msg.text,
+      }));
+    },
+    setHelmet(helmet) {
+      applyHelmetChange(helmet && typeof helmet === "object" ? helmet : {});
+      return { ...playerDriver.helmet };
+    },
+    setDriver(next = {}) {
+      const source = next && typeof next === "object" ? next : {};
+      playerDriver = normaliseDriver({
+        ...playerDriver,
+        ...(source.name !== undefined ? { name: source.name } : {}),
+        ...(source.number !== undefined ? { number: source.number } : {}),
+      });
+      saveDriverState();
+      syncDriverUi();
+      return { name: playerDriver.name, number: playerDriver.number };
+    },
+    startCareerRound,
+    openCareer,
+    closeCareer,
+    acceptContract: acceptCareerContract,
+    finishCareer,
+    finishSession,
     get medals() {
       return { earned: readMedal(track.id), targets: currentTargets() };
     },
@@ -4387,6 +5549,7 @@ function frame(nowMs) {
       : { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
   if (running && !paused) {
+    updateRadio(dt);
     if (countdown > 0) {
       updateCountdown(dt);
     } else {
@@ -4438,7 +5601,7 @@ function frame(nowMs) {
           Math.min(1, 0.25 + (playerDamage - 32) / 80)
         );
       }
-      if (gameMode === "race" && rivalField && rivalField.visible) {
+      if (isRaceLike() && rivalField && rivalField.visible) {
         for (const rival of rivalField.rivals) {
           if (rival.damage <= 0.32) continue;
           const sin = Math.sin(rival.heading);

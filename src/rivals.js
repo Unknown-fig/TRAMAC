@@ -8,6 +8,12 @@ import {
 import { indexAtDistance, pointAt, wrapDistance } from "./track-math.js";
 import { rankStandings } from "./lap-data.js";
 import { WEATHERS } from "./weather.js";
+import {
+  DEFAULT_DRIVER,
+  DEFAULT_HELMET,
+  RIVAL_DRIVERS,
+  normaliseHelmet,
+} from "./characters.js";
 
 // Eleven AI rivals make a twelve-car grid. Every rival drives the official GLB
 // body of one of the other eleven garage cars, so the field is built from the
@@ -67,36 +73,17 @@ export const DIFFICULTIES = {
 
 export const DEFAULT_DIFFICULTY = "moderate";
 
-const NAMES = [
-  "V. KOVAC",
-  "R. TANAKA",
-  "M. DUVAL",
-  "A. SANTOS",
-  "L. FERRAND",
-  "E. NOVAK",
-  "K. OSEI",
-  "S. MARINO",
-  "D. LINDQVIST",
-  "T. ALVAREZ",
-  "J. PARK",
-];
-const TEAMS = [
-  "AURORA",
-  "KESTREL",
-  "MERIDIAN",
-  "VOLT",
-  "HALO",
-  "LYRA",
-  "APEX",
-  "TALON",
-  "ORBIT",
-  "VANTA",
-  "ARROW",
-];
-const COLORS = [
-  0x38bdf8, 0xf5c518, 0x39d98a, 0xff7a1a, 0xa78bfa, 0xef4444, 0x14b8a6,
-  0xf472b6, 0x84cc16, 0x6366f1, 0xfde047,
-];
+const NAMES = RIVAL_DRIVERS.map((driver) => driver.name);
+const TEAMS = RIVAL_DRIVERS.map((driver) => driver.team);
+const COLORS = RIVAL_DRIVERS.map((driver) => driver.teamColor);
+
+const DEFAULT_PLAYER_IDENTITY = {
+  name: DEFAULT_DRIVER.name,
+  team: "TARMAC",
+  color: 0xe10600,
+  number: DEFAULT_DRIVER.number,
+  helmet: normaliseHelmet(DEFAULT_HELMET),
+};
 
 // 12-slot grid, P1 at the front. The player starts P7 (slot index 6) on the
 // flat of the grid; lanes alternate left/right of the centreline.
@@ -144,8 +131,31 @@ export function createRivalField({
   playerCarId = null,
   difficulty = DEFAULT_DIFFICULTY,
   weather = "clear",
+  player = null,
 }) {
   const diff = DIFFICULTIES[difficulty] ?? DIFFICULTIES[DEFAULT_DIFFICULTY];
+  const playerSource = player && typeof player === "object" ? player : {};
+  const playerIdentity = {
+    name:
+      String(playerSource.name ?? DEFAULT_PLAYER_IDENTITY.name)
+        .trim()
+        .toUpperCase()
+        .slice(0, 14) || DEFAULT_PLAYER_IDENTITY.name,
+    team:
+      String(playerSource.team ?? DEFAULT_PLAYER_IDENTITY.team)
+        .trim()
+        .toUpperCase()
+        .slice(0, 14) || DEFAULT_PLAYER_IDENTITY.team,
+    color:
+      playerSource.color === undefined
+        ? DEFAULT_PLAYER_IDENTITY.color
+        : playerSource.color,
+    number:
+      Number.isFinite(Number(playerSource.number))
+        ? clamp(Math.round(Number(playerSource.number)), 1, 99)
+        : DEFAULT_PLAYER_IDENTITY.number,
+    helmet: normaliseHelmet(playerSource.helmet ?? DEFAULT_HELMET),
+  };
   // AI rivals slow down in poor conditions by the same kind of margin a
   // well-tyred player loses, so wet races stay competitive.
   const conditions = WEATHERS[weather] ?? WEATHERS.clear;
@@ -159,6 +169,7 @@ export function createRivalField({
   const rivals = AI_SLOTS.map((slot, index) => {
     const carId = carPool[index % carPool.length];
     const spec = CARS[carId] ?? CARS[CAR_ORDER[0]];
+    const driver = RIVAL_DRIVERS[index];
     const color = COLORS[index];
     const model = createCarModel(carId, { castShadows: false });
     if (!fixedLivery(spec)) {
@@ -168,6 +179,7 @@ export function createRivalField({
         accent: spec.colors.accent,
       });
     }
+    model.setDriverHelmet(driver.helmet);
     group.add(model.group);
 
     const totalDistance = laps * track.length + GRID_OFFSET[slot];
@@ -176,6 +188,13 @@ export function createRivalField({
       slot,
       name: NAMES[index],
       team: TEAMS[index],
+      driver,
+      driverId: driver.id,
+      number: driver.number,
+      country: driver.country,
+      personality: driver.personality,
+      helmet: driver.helmet,
+      teamId: driver.teamId,
       car: spec.name,
       carId,
       model,
@@ -329,10 +348,23 @@ export function createRivalField({
     }
   }
 
+  function identityOf(rival) {
+    return {
+      driver: rival.driver,
+      driverId: rival.driverId,
+      number: rival.number,
+      country: rival.country,
+      personality: rival.personality,
+      helmet: rival.helmet,
+      teamId: rival.teamId,
+    };
+  }
+
   function entries() {
     return rivals.map((rival) => ({
       name: rival.name,
       team: rival.team,
+      ...identityOf(rival),
       car: rival.car,
       carId: rival.carId,
       color: rival.color,
@@ -352,7 +384,7 @@ export function createRivalField({
 
   function positionOf(playerDistance, playerFinishTime = null, playerRetired = false) {
     const playerEntry = {
-      name: "YOU",
+      name: playerIdentity.name,
       player: true,
       distance: playerDistance,
       finishTime: playerRetired ? null : playerFinishTime,
@@ -381,6 +413,7 @@ export function createRivalField({
       return {
         name: rival.name,
         team: rival.team,
+        ...identityOf(rival),
         car: rival.car,
         carId: rival.carId,
         color: rival.color,
@@ -392,10 +425,16 @@ export function createRivalField({
       };
     });
     const playerEntry = {
-      name: "YOU",
-      team: "TARMAC",
+      name: playerIdentity.name,
+      team: playerIdentity.team,
+      driverId: "player",
+      number: playerIdentity.number,
+      country: "",
+      personality: "Player",
+      helmet: playerIdentity.helmet,
+      teamId: null,
       car: "",
-      color: 0xe10600,
+      color: playerIdentity.color,
       player: true,
       retired,
       distance: playerDistance,
@@ -437,6 +476,7 @@ export function createRivalField({
     playerCarId,
     difficulty: diff.id,
     weather: conditions.id,
+    player: playerIdentity,
     get visible() {
       return group.visible;
     },
