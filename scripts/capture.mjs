@@ -484,6 +484,174 @@ const startOk =
   startState.overlayHidden;
 const cameraOk = cockpitMode === "cockpit" && bumperMode === "bumper";
 
+// Character studio and career mode: customize the helmet and driver profile,
+// open the career hub, run a career round and capture the results screen.
+await page.click('.config-tabs [data-tab="driver"]');
+await page.waitForFunction(
+  () => document.querySelector('.tab-panel[data-panel="driver"]')?.hidden === false,
+  null,
+  { timeout: 10000 }
+);
+await page.click('#helmet-pattern-picker [data-helmet-pattern="chevron"]');
+await page.click('#helmet-visor-picker [data-helmet-visor="gold"]');
+await page.evaluate(() => {
+  for (const [id, value] of [
+    ["helmet-primary", "#00aaff"],
+    ["helmet-secondary", "#f4f3ef"],
+    ["helmet-accent", "#111317"],
+  ]) {
+    const input = document.getElementById(id);
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});
+await page.fill("#driver-name", "ACE TURBO");
+await page.dispatchEvent("#driver-name", "change");
+await page.fill("#driver-number", "99");
+await page.dispatchEvent("#driver-number", "change");
+await page.waitForTimeout(400);
+await page.screenshot({ path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-driver.png" });
+const characterState = await page.evaluate(() => ({
+  driver: window.__tarmac.driver,
+  helmet: window.__tarmac.helmet,
+  chipName: document.getElementById("driver-chip-name")?.textContent ?? "",
+  chipMeta: document.getElementById("driver-chip-meta")?.textContent ?? "",
+  previewName: document.getElementById("helmet-preview-name")?.textContent ?? "",
+  activePattern: document.querySelector("#helmet-pattern-picker .active")?.dataset.helmetPattern,
+  activeVisor: document.querySelector("#helmet-visor-picker .active")?.dataset.helmetVisor,
+  previewSvg: document.querySelector("#helmet-preview svg")?.outerHTML ?? "",
+}));
+const driverOk =
+  characterState.driver.name === "ACE TURBO" &&
+  characterState.driver.number === 99 &&
+  characterState.helmet.paint === 0x00aaff &&
+  characterState.helmet.secondary === 0xf4f3ef &&
+  characterState.helmet.accent === 0x111317 &&
+  characterState.helmet.pattern === "chevron" &&
+  characterState.helmet.visor === "gold" &&
+  characterState.chipName === "ACE TURBO" &&
+  characterState.chipMeta === "TARMAC · #99" &&
+  characterState.previewName === "ACE TURBO" &&
+  characterState.activePattern === "chevron" &&
+  characterState.activeVisor === "gold" &&
+  characterState.previewSvg.includes("<svg");
+
+await page.click("#career-button");
+await page.waitForFunction(
+  () => document.getElementById("career-modal")?.hidden === false,
+  null,
+  { timeout: 10000 }
+);
+await page.waitForTimeout(400);
+await page.screenshot({ path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-career.png" });
+const careerHub = await page.evaluate(() => ({
+  modalHidden: document.getElementById("career-modal")?.hidden,
+  rounds: document.querySelectorAll("#career-calendar .career-round").length,
+  profileName: document.querySelector("#career-profile .career-profile-copy b")?.textContent ?? "",
+  profileMeta: document.querySelector("#career-profile .career-profile-copy span")?.textContent ?? "",
+  startLabel: document.getElementById("career-start-label")?.textContent ?? "",
+  startDisabled: document.getElementById("career-start")?.disabled,
+  objective: document.querySelector("#career-objective .career-objective-head b")?.textContent ?? "",
+  firstRound: document.querySelector("#career-calendar .career-round-copy b")?.textContent ?? "",
+}));
+
+await page.click("#career-start");
+await page
+  .waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.running && snap.mode === "career";
+    },
+    null,
+    { timeout: 30000 }
+  )
+  .catch(() => {});
+await page.evaluate(() => window.__tarmac.skipCountdown());
+await page.keyboard.down("w");
+await page
+  .waitForFunction(() => window.__tarmac.snapshot().speed > 5, null, { timeout: 60000 })
+  .catch(() => {});
+await page.waitForTimeout(400);
+await page.keyboard.up("w");
+await page.screenshot({
+  path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-career-race.png",
+});
+const careerRace = await page.evaluate(() => {
+  const snap = window.__tarmac.snapshot();
+  return {
+    running: snap.running,
+    mode: snap.mode,
+    layout: snap.layout,
+    weather: snap.weather,
+    tyre: snap.tyre,
+    speed: snap.speed,
+    radio: window.__tarmac.radio.length,
+    chipMeta: document.getElementById("driver-chip-meta")?.textContent ?? "",
+    modeBadge: document.getElementById("mode-badge")?.textContent ?? "",
+    overlayHidden: document.getElementById("overlay")?.classList.contains("hidden"),
+  };
+});
+
+await page.evaluate(() => window.__tarmac.finishCareer());
+await page.waitForFunction(
+  () => document.getElementById("results")?.hidden === false,
+  null,
+  { timeout: 10000 }
+);
+await page.waitForTimeout(400);
+await page.screenshot({
+  path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-career-results.png",
+});
+const careerResults = await page.evaluate(() => ({
+  resultsHidden: document.getElementById("results")?.hidden,
+  eyebrow: document.getElementById("results-eyebrow")?.textContent ?? "",
+  title: document.getElementById("results-title")?.textContent ?? "",
+  subtitle: document.getElementById("results-subtitle")?.textContent ?? "",
+  stats: Array.from(document.querySelectorAll("#results-stats .result-stat")).map((node) => ({
+    label: node.querySelector("span")?.textContent ?? "",
+    value: node.querySelector("b")?.textContent ?? "",
+  })),
+  rows: document.querySelectorAll("#results-list .result-row").length,
+  podium: document.querySelectorAll("#results-podium .podium-card").length,
+  againLabel: document.getElementById("results-again-label")?.textContent ?? "",
+  garageLabel: document.getElementById("results-garage-label")?.textContent ?? "",
+  career: window.__tarmac.career,
+}));
+const firstStat = (label) =>
+  careerResults.stats.find((stat) => stat.label === label)?.value ?? "";
+const careerOk =
+  careerHub.modalHidden === false &&
+  careerHub.rounds === 24 &&
+  careerHub.profileName === "ACE TURBO" &&
+  careerHub.profileMeta === "SEASON 1 · ARROW · #99" &&
+  careerHub.startLabel === "START CAREER" &&
+  careerHub.startDisabled === false &&
+  careerHub.objective === "ARROW · TIER 3" &&
+  careerHub.firstRound === "ITALIAN GP" &&
+  careerRace.running === true &&
+  careerRace.mode === "career" &&
+  careerRace.layout === "monza" &&
+  careerRace.weather === "clear" &&
+  careerRace.tyre === "medium" &&
+  careerRace.speed > 5 &&
+  careerRace.radio >= 1 &&
+  careerRace.chipMeta === "ARROW · #99" &&
+  careerRace.overlayHidden === true &&
+  careerResults.resultsHidden === false &&
+  careerResults.eyebrow === "ROUND 1 · ITALIAN GP" &&
+  careerResults.title !== "DNF" &&
+  /^P\d+$/.test(careerResults.title) &&
+  careerResults.subtitle === "3 LAPS · MONZA · ROAD · ITALIAN GP" &&
+  firstStat("POINTS").endsWith(" PTS") &&
+  careerResults.rows === 12 &&
+  careerResults.podium === 3 &&
+  careerResults.againLabel === "NEXT ROUND" &&
+  careerResults.garageLabel === "CAREER HUB" &&
+  careerResults.career.season === 1 &&
+  careerResults.career.round === 1 &&
+  careerResults.career.teamId === "arrow" &&
+  careerResults.career.history.length === 1;
+
 const ok =
   errors.length === 0 &&
   audioDefaultOk &&
@@ -500,7 +668,9 @@ const ok =
   carsOk &&
   customizeOk &&
   persistOk &&
-  resetCustomOk;
+  resetCustomOk &&
+  driverOk &&
+  careerOk;
 console.log(
   JSON.stringify(
     {
@@ -520,6 +690,12 @@ console.log(
       customizeOk,
       persistOk,
       resetCustomOk,
+      driverOk,
+      careerOk,
+      characterState,
+      careerHub,
+      careerRace,
+      careerResults,
       layoutButtons,
       circuitStates,
       livery,

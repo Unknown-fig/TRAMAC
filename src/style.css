@@ -3777,6 +3777,11 @@ body.replay .radio-feed {
 }
 
 /* Career hub modal. */
+.career-modal {
+  z-index: 12;
+  padding: 16px;
+}
+
 .career-card {
   width: min(1040px, 96vw);
   max-height: 90vh;

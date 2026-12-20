@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { existsSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
   challengeFor,
   challengeFromSearch,
@@ -80,6 +81,778 @@ import {
   recordRound,
   teamObjective,
 } from "../src/career.js";
+
+// ------------------------------------------------- character/career helpers
+// The runtime assertions below compare whole DOM/state snapshots against the
+// same pure functions the app renders from. These helpers rebuild the expected
+// shapes (radio lines, results tables, career hub, helmet pickers) so any drift
+// between the UI and the model is reported as a concrete mismatch.
+
+const FINAL_HELMET = {
+  paint: 0x00aaff,
+  secondary: 0xf4f3ef,
+  accent: 0x111317,
+  pattern: "chevron",
+  visor: "gold",
+};
+const FINAL_DRIVER = { name: "ACE TURBO", number: 99, helmet: FINAL_HELMET };
+const HELMET_EDITED_DRIVER = { name: "YOU", number: 7, helmet: FINAL_HELMET };
+const RIVAL_OFFSETS = [24, 20, 16, 12, 8, 4, -4, -8, -12, -16, -20];
+
+// Helmet SVGs are string-built in characters.js with self-closing tags, while
+// DOM innerHTML serialises empty SVG elements with explicit closing tags.
+// Normalise expected markup to the browser form before deep comparisons.
+function domMarkup(markup) {
+  return String(markup).replace(
+    /<([a-zA-Z][\w:-]*)([^<>]*?)\/>/g,
+    "<$1$2></$1>"
+  );
+}
+
+function fmtTime(seconds) {
+  const safe = Math.max(0, seconds);
+  const m = Math.floor(safe / 60);
+  const s = safe - m * 60;
+  return `${m}:${s.toFixed(3).padStart(6, "0")}`;
+}
+
+function rgbCss(color) {
+  return `rgb(${(color >> 16) & 255}, ${(color >> 8) & 255}, ${color & 255})`;
+}
+
+function gapText(time, leader) {
+  const gap = time - leader;
+  return gap < 60 ? `+${gap.toFixed(3)}` : `+${fmtTime(gap)}`;
+}
+
+function deepMismatches(expected, actual, path = "$", out = []) {
+  if (out.length >= 8) return out;
+  if (expected === null || expected === undefined || actual === null || actual === undefined) {
+    if (!Object.is(expected, actual)) {
+      out.push(`${path}: expected ${JSON.stringify(expected)} got ${JSON.stringify(actual)}`);
+    }
+    return out;
+  }
+  if (typeof expected === "number" && typeof actual === "number") {
+    const tolerance = 1e-9 * Math.max(1, Math.abs(expected), Math.abs(actual));
+    if (
+      !Number.isFinite(expected) ||
+      !Number.isFinite(actual) ||
+      (expected !== actual && Math.abs(expected - actual) > tolerance)
+    ) {
+      out.push(`${path}: expected ${expected} got ${actual}`);
+    }
+    return out;
+  }
+  if (typeof expected !== "object" || typeof actual !== "object") {
+    if (!Object.is(expected, actual)) {
+      out.push(`${path}: expected ${JSON.stringify(expected)} got ${JSON.stringify(actual)}`);
+    }
+    return out;
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) {
+      out.push(`${path}: expected array got ${typeof actual}`);
+      return out;
+    }
+    if (expected.length !== actual.length) {
+      out.push(`${path}.length: expected ${expected.length} got ${actual.length}`);
+    }
+    for (let i = 0; i < Math.min(expected.length, actual.length) && out.length < 8; i += 1) {
+      deepMismatches(expected[i], actual[i], `${path}[${i}]`, out);
+    }
+    return out;
+  }
+  if (Array.isArray(actual)) {
+    out.push(`${path}: expected object got array`);
+    return out;
+  }
+  for (const key of Object.keys(expected)) {
+    if (out.length >= 8) break;
+    if (!(key in actual)) {
+      out.push(`${path}.${key}: missing`);
+      continue;
+    }
+    deepMismatches(expected[key], actual[key], `${path}.${key}`, out);
+  }
+  return out;
+}
+
+function checkDeep(name, expected, actual) {
+  let ok = false;
+  try {
+    ok = isDeepStrictEqual(expected, actual);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    const mismatches = deepMismatches(expected, actual);
+    ok = mismatches.length === 0;
+    results[name] = ok;
+    if (!ok) failures.push(`${name}: ${mismatches.join(" | ")}`);
+  } else {
+    results[name] = true;
+  }
+  return ok;
+}
+
+function engineerEntry(id, event, ctx = {}) {
+  return {
+    id,
+    kind: "engineer",
+    speaker: `${ENGINEER.short} · ${ENGINEER.role}`,
+    role: "TEAM",
+    text: engineerLine(event, { name: "ACE TURBO", ...ctx }),
+  };
+}
+
+function rivalEntry(id, event, driver, ctx = {}) {
+  return {
+    id,
+    kind: "rival",
+    speaker: `${driver.name} · ${driver.team}`,
+    role: "RIVAL",
+    text: rivalLine(event, driver, { player: "ACE TURBO", lap: 1, ...ctx }),
+    teamCss: TEAMS[driver.teamId]?.css ?? null,
+  };
+}
+
+function publicRadio(entries) {
+  return entries.map((entry) => ({
+    id: entry.id,
+    kind: entry.kind,
+    speaker: entry.speaker,
+    role: entry.role,
+    text: entry.text,
+  }));
+}
+
+function expectedFeed(entries) {
+  return entries.slice(-3).map((entry) => ({
+    cls: `radio-msg ${entry.kind}`,
+    style: entry.kind === "rival" && entry.teamCss ? `--team: ${entry.teamCss};` : null,
+    head: [entry.speaker, entry.role],
+    text: entry.text,
+  }));
+}
+
+function playerIdentityFor(teamId) {
+  if (!teamId) {
+    return {
+      name: "ACE TURBO",
+      team: "TARMAC",
+      number: 99,
+      color: 0xe10600,
+      helmet: FINAL_HELMET,
+    };
+  }
+  const team = TEAMS[teamId] ?? TEAMS.arrow;
+  return {
+    name: "ACE TURBO",
+    team: team.name,
+    number: 99,
+    color: team.color,
+    helmet: FINAL_HELMET,
+  };
+}
+
+function boardFrom(entries, { elapsed, retired = false, laps, length, player }) {
+  const rivals = RIVAL_DRIVERS.map((driver, index) => {
+    const entry = entries[index];
+    return {
+      name: driver.name,
+      team: driver.team,
+      driverId: driver.id,
+      number: driver.number,
+      helmet: driver.helmet,
+      teamId: driver.teamId,
+      color: entry.color,
+      player: false,
+      retired: false,
+      time: entry.finished
+        ? entry.finishTime
+        : elapsed +
+          Math.max(0, laps * length + RIVAL_OFFSETS[index] - entry.distance) /
+            Math.max(entry.speed, 20),
+      finished: entry.finished,
+    };
+  });
+  const playerEntry = {
+    name: player.name,
+    team: player.team,
+    driverId: "player",
+    number: player.number,
+    helmet: player.helmet,
+    color: player.color,
+    player: true,
+    retired,
+    time: retired ? Number.POSITIVE_INFINITY : elapsed,
+    finished: !retired,
+  };
+  const list = retired
+    ? [...rivals.sort((a, b) => a.time - b.time), playerEntry]
+    : [...rivals, playerEntry].sort((a, b) => a.time - b.time);
+  return list.map((entry, index) => ({ ...entry, position: index + 1 }));
+}
+
+function expectedRows(board) {
+  return board.map((entry) => {
+    const player = Boolean(entry.player);
+    const retired = Boolean(entry.retired);
+    return {
+      cls: `result-row${player ? " player" : ""}${retired ? " retired" : ""}`,
+      pos: `P${entry.position}`,
+      dot: rgbCss(entry.color ?? 0x888888),
+      av: domMarkup(helmetSvg(entry.helmet ?? DEFAULT_HELMET, { size: 24, decorative: true })),
+      name: player ? entry.name || "YOU" : entry.name,
+      team: player
+        ? retired
+          ? `${entry.team || "TARMAC"} · RETIRED`
+          : entry.team || "TARMAC"
+        : entry.team,
+      time: retired
+        ? "DNF"
+        : entry.position === 1
+          ? fmtTime(entry.time)
+          : gapText(entry.time, board[0]?.time ?? 0),
+    };
+  });
+}
+
+function expectedPodium(board) {
+  const podium = (board ?? []).filter((entry) => !entry.retired).slice(0, 3);
+  return podium.map((entry) => {
+    const player = Boolean(entry.player);
+    return {
+      cls: `podium-card p${entry.position}${player ? " player" : ""}`,
+      style: `--team: ${TEAMS[entry.teamId]?.css ?? hexToCss(entry.color ?? 0x888888)};`,
+      pos: `P${entry.position}`,
+      av: domMarkup(helmetSvg(entry.helmet ?? DEFAULT_HELMET, { size: 48, decorative: true })),
+      name: player ? entry.name || "YOU" : entry.name,
+      teamName: player ? entry.team || "TARMAC" : entry.team ?? "",
+      time:
+        entry.position === 1
+          ? fmtTime(entry.time)
+          : gapText(entry.time, podium[0].time),
+    };
+  });
+}
+
+function expectedResults({ eyebrow, title, subtitle, stats, board, againLabel, garageLabel }) {
+  const podium = expectedPodium(board);
+  return {
+    eyebrow,
+    title,
+    subtitle,
+    stats,
+    rows: expectedRows(board),
+    podium,
+    podiumHidden: podium.length === 0,
+    againLabel,
+    garageLabel,
+    resultsVisible: true,
+    resultsHidden: false,
+    shareHidden: false,
+  };
+}
+
+function expectedDriverPanel(driver, storage = {}) {
+  const helmet = driver.helmet;
+  const meta = `TARMAC · #${driver.number}`;
+  return {
+    driver,
+    chip: {
+      helmet: domMarkup(helmetSvg(helmet, { size: 25, decorative: true })),
+      name: driver.name,
+      meta,
+    },
+    stage: {
+      helmet: domMarkup(helmetSvg(helmet, { size: 40, decorative: true })),
+      name: driver.name,
+      meta,
+    },
+    preview: {
+      helmet: domMarkup(helmetSvg(helmet, { size: 78, decorative: true })),
+      name: driver.name,
+      meta,
+    },
+    patterns: HELMET_PATTERN_ORDER.map((id) => {
+      const active = id === helmet.pattern;
+      const pattern = HELMET_PATTERNS[id];
+      return {
+        id,
+        text: pattern.label,
+        title: pattern.blurb,
+        cls: `helmet-pattern${active ? " active" : ""}`,
+        pressed: String(active),
+        inner: `${domMarkup(helmetSvg({ ...helmet, pattern: id }, { size: 26, decorative: true }))}<span>${pattern.label}</span>`,
+      };
+    }),
+    visors: HELMET_VISOR_ORDER.map((id) => {
+      const active = id === helmet.visor;
+      const visor = HELMET_VISORS[id];
+      return {
+        id,
+        text: visor.label,
+        title: visor.blurb,
+        cls: `helmet-visor${active ? " active" : ""}`,
+        pressed: String(active),
+        swatch: `--visor: ${visor.css};`,
+      };
+    }),
+    inputs: {
+      primary: hexToCss(helmet.paint),
+      secondary: hexToCss(helmet.secondary),
+      accent: hexToCss(helmet.accent),
+      hexPrimary: hexToCss(helmet.paint).toUpperCase(),
+      hexSecondary: hexToCss(helmet.secondary).toUpperCase(),
+      hexAccent: hexToCss(helmet.accent).toUpperCase(),
+      name: driver.name,
+      number: String(driver.number),
+    },
+    storage: {
+      driver: storage.driver ?? null,
+      helmet: storage.helmet ?? null,
+      career: storage.career ?? null,
+    },
+  };
+}
+
+function expectedHub(state, { mode = "TARMAC" } = {}) {
+  const team = TEAMS[state.teamId] ?? TEAMS.arrow;
+  const objective = teamObjective(state);
+  const ranked = rankedStandings(state, "ACE TURBO");
+  const me = ranked.find((entry) => entry.player);
+  const position = me?.position ?? 12;
+  const pct = Math.min(
+    100,
+    Math.round((objective.points / Math.max(1, objective.target)) * 100)
+  );
+  const rounds = careerRounds(state.season);
+  const offers = contractOffers(state);
+  const summary = state.lastSeasonSummary;
+  return {
+    modalHidden: false,
+    profile: {
+      span: `SEASON ${state.season} · ${team.name} · #99`,
+      name: "ACE TURBO",
+      helmet: domMarkup(helmetSvg(FINAL_HELMET, { size: 72, decorative: true })),
+    },
+    chips: [
+      { cls: "career-chip team", text: team.name, team: `--team: ${team.css};` },
+      { cls: "career-chip", text: `${state.points} PTS`, team: null },
+      { cls: "career-chip", text: `P${position} IN CHAMPIONSHIP`, team: null },
+      { cls: "career-chip", text: `${state.wins} WINS`, team: null },
+      { cls: "career-chip", text: `${state.podiums} PODIUMS`, team: null },
+      { cls: "career-chip", text: `${state.championships} TITLES`, team: null },
+    ],
+    objective: {
+      team: `--team: ${team.css};`,
+      head: `${team.name} · TIER ${team.tier}`,
+      label: objective.label,
+      status: objective.met ? "OBJECTIVE MET" : `${objective.points} / ${objective.target} PTS`,
+      met: objective.met,
+      width: `${pct}%`,
+      note: summary
+        ? `Season ${summary.season}: P${summary.position} · ${summary.points} pts · ${summary.wins} wins · ${summary.podiums} podiums.`
+        : team.blurb,
+    },
+    offers: offers.length
+      ? {
+          buttons: offers.map((id) => {
+            const offerTeam = TEAMS[id];
+            return {
+              id,
+              cls: `career-offer${id === state.teamId ? " current" : ""}`,
+              team: `--team: ${offerTeam.css};`,
+              name: offerTeam.name,
+              tier: `TIER ${offerTeam.tier}`,
+              blurb: offerTeam.blurb,
+              label: offerTeam.objective.label,
+              action: id === state.teamId ? "CURRENT TEAM" : "SIGN CONTRACT",
+              disabled: false,
+            };
+          }),
+          note: null,
+        }
+      : {
+          buttons: [],
+          note: `Complete all ${CAREER_ROUND_COUNT} rounds to open contract talks. ${team.blurb}`,
+        },
+    standings: ranked.map((entry) => ({
+      cls: `career-standing${entry.player ? " player" : ""}`,
+      team: `--team: ${TEAMS[entry.teamId]?.css ?? "#888888"};`,
+      pos: `P${entry.position}`,
+      dot: rgbCss(TEAMS[entry.teamId]?.color ?? 0x888888),
+      name: entry.name,
+      teamName: entry.team,
+      meta: `${entry.wins}W · ${entry.podiums}P`,
+      points: String(entry.points),
+    })),
+    rivalries: RIVAL_DRIVERS.map((driver) => ({
+      driver,
+      heat: Math.max(0, Math.min(100, Number(state.rivalries?.[driver.id]) || 0)),
+    }))
+      .sort((a, b) => b.heat - a.heat)
+      .slice(0, 6)
+      .map(({ driver, heat }) => ({
+        cls: "career-rivalry",
+        team: `--team: ${TEAMS[driver.teamId]?.css ?? "#888888"};`,
+        name: driver.name,
+        teamName: driver.team,
+        heat: String(heat),
+        width: `${heat}%`,
+      })),
+    calendar: rounds.map((info, index) => {
+      const stateClass =
+        index < state.round
+          ? "done"
+          : index === state.round && !state.seasonComplete
+            ? "next"
+            : "upcoming";
+      const history = state.history.find(
+        (entry) => entry.season === state.season && entry.round === index
+      );
+      return {
+        cls: `career-round ${stateClass}`,
+        no: String(index + 1).padStart(2, "0"),
+        gp: info.gp,
+        cond: `${weatherFor(info.weatherId).label} · ${tyreFor(info.tyreId).name}`,
+        state: history
+          ? `${history.retired ? "DNF" : `P${history.position}`} · ${history.points}`
+          : stateClass === "next"
+            ? "NEXT"
+            : "--",
+      };
+    }),
+    startLabel: state.seasonComplete
+      ? "SEASON COMPLETE · CHOOSE A TEAM"
+      : state.round > 0 && rounds[state.round]
+        ? `START ROUND ${state.round + 1} · ${rounds[state.round].gp}`
+        : state.season > 1 && rounds[0]
+          ? `START SEASON ${state.season} · ${rounds[0].gp}`
+          : "START CAREER",
+    startDisabled: Boolean(state.seasonComplete),
+    chipMeta: `${mode} · #99`,
+  };
+}
+
+// Browser-side readers. Each is passed straight to page.evaluate, so it must
+// stay self-contained (no closures over Node variables).
+
+function readDriverPanel() {
+  const t = window.__tarmac;
+  const text = (id) => document.getElementById(id)?.textContent ?? "";
+  const html = (id) => document.getElementById(id)?.innerHTML ?? "";
+  const input = (id) => document.getElementById(id);
+  return {
+    driver: t.driver,
+    chip: {
+      helmet: html("driver-chip-helmet"),
+      name: text("driver-chip-name"),
+      meta: text("driver-chip-meta"),
+    },
+    stage: {
+      helmet: html("stage-driver-helmet"),
+      name: text("stage-driver-name"),
+      meta: text("stage-driver-meta"),
+    },
+    preview: {
+      helmet: html("helmet-preview"),
+      name: text("helmet-preview-name"),
+      meta: text("helmet-preview-meta"),
+    },
+    patterns: Array.from(
+      document.querySelectorAll("#helmet-pattern-picker [data-helmet-pattern]")
+    ).map((button) => ({
+      id: button.dataset.helmetPattern,
+      text: button.textContent,
+      title: button.title,
+      cls: button.className,
+      pressed: button.getAttribute("aria-pressed"),
+      inner: button.innerHTML,
+    })),
+    visors: Array.from(
+      document.querySelectorAll("#helmet-visor-picker [data-helmet-visor]")
+    ).map((button) => ({
+      id: button.dataset.helmetVisor,
+      text: button.textContent,
+      title: button.title,
+      cls: button.className,
+      pressed: button.getAttribute("aria-pressed"),
+      swatch: button.querySelector("i")?.getAttribute("style") ?? null,
+    })),
+    inputs: {
+      primary: input("helmet-primary")?.value ?? "",
+      secondary: input("helmet-secondary")?.value ?? "",
+      accent: input("helmet-accent")?.value ?? "",
+      hexPrimary: text("hex-helmet-primary"),
+      hexSecondary: text("hex-helmet-secondary"),
+      hexAccent: text("hex-helmet-accent"),
+      name: input("driver-name")?.value ?? "",
+      number: input("driver-number")?.value ?? "",
+    },
+    storage: {
+      driver: localStorage.getItem("tarmac.driver"),
+      helmet: localStorage.getItem("tarmac.helmet"),
+      career: localStorage.getItem("tarmac.career"),
+    },
+  };
+}
+
+function readChrome() {
+  const text = (id) => document.getElementById(id)?.textContent ?? "";
+  const html = (id) => document.getElementById(id)?.innerHTML ?? "";
+  const feed = document.getElementById("radio-feed");
+  return {
+    chipHelmet: html("driver-chip-helmet"),
+    chipName: text("driver-chip-name"),
+    chipMeta: text("driver-chip-meta"),
+    stageHelmet: html("stage-driver-helmet"),
+    stageName: text("stage-driver-name"),
+    stageMeta: text("stage-driver-meta"),
+    modeBadge: text("mode-badge"),
+    modeBadgeCls: document.getElementById("mode-badge")?.className ?? "",
+    lapTotalHidden: Boolean(document.getElementById("lap-total")?.hidden),
+    lapTotal: text("lap-total"),
+    positionHidden: Boolean(document.getElementById("position")?.hidden),
+    position: text("position"),
+    difficultyHidden: Boolean(document.getElementById("difficulty-badge")?.hidden),
+    difficulty: text("difficulty-badge"),
+    startLabel: text("start-label"),
+    startDisabled: Boolean(document.getElementById("start-button")?.disabled),
+    feedHidden: feed ? feed.hidden : true,
+    feed: feed
+      ? Array.from(feed.querySelectorAll(".radio-msg")).map((node) => ({
+          cls: node.className,
+          style: node.getAttribute("style"),
+          head: [
+            node.querySelector(".radio-head span")?.textContent ?? "",
+            node.querySelector(".radio-head em")?.textContent ?? "",
+          ],
+          text: node.querySelector(".radio-text")?.textContent ?? "",
+        }))
+      : [],
+    resultsVisible: !document.getElementById("results").hidden,
+    modalHidden: Boolean(document.getElementById("career-modal")?.hidden),
+  };
+}
+
+function readCareerHub() {
+  const text = (el) => el?.textContent ?? "";
+  const qa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const profileRoot = document.getElementById("career-profile");
+  const copy = profileRoot?.querySelector(".career-profile-copy") ?? null;
+  const copyKids = copy ? Array.from(copy.children) : [];
+  const objectiveRoot = document.getElementById("career-objective");
+  const objHead = objectiveRoot?.querySelector(".career-objective-head") ?? null;
+  const objEm = objectiveRoot?.querySelector(".career-objective-head em") ?? null;
+  const objNote = objectiveRoot?.querySelector(".career-objective-note") ?? null;
+  const offersRoot = document.getElementById("career-offers");
+  const hubStart = document.getElementById("career-start");
+  return {
+    modalHidden: Boolean(document.getElementById("career-modal")?.hidden),
+    profile: {
+      span: text(copyKids[0]),
+      name: text(copyKids[1]),
+      helmet: profileRoot?.querySelector(".career-profile-helmet")?.innerHTML ?? "",
+    },
+    chips: qa(".career-chip", profileRoot ?? document).map((chip) => ({
+      cls: chip.className,
+      text: text(chip),
+      team: chip.getAttribute("style"),
+    })),
+    objective: {
+      team:
+        objectiveRoot?.querySelector(".career-objective-card")?.getAttribute("style") ?? null,
+      head: text(objHead?.querySelector("b")),
+      label: text(objHead?.querySelector("span")),
+      status: text(objEm),
+      met: Boolean(objEm?.classList.contains("met")),
+      width: objectiveRoot?.querySelector(".career-objective-track b")?.style.width ?? "",
+      note: text(objNote),
+    },
+    offers: {
+      buttons: qa(".career-offer", offersRoot ?? document).map((button) => ({
+        id: button.dataset.careerOffer,
+        cls: button.className,
+        team: button.getAttribute("style"),
+        name: text(button.querySelector(".career-offer-head b")),
+        tier: text(button.querySelector(".career-offer-head em")),
+        blurb: text(button.querySelector("p")),
+        label: text(button.querySelector(".career-offer-foot span")),
+        action: text(button.querySelector(".career-offer-foot strong")),
+        disabled: Boolean(button.disabled),
+      })),
+      note:
+        offersRoot?.querySelector(".career-objective-note")?.textContent ?? null,
+    },
+    standings: qa(".career-standing", document).map((row) => ({
+      cls: row.className,
+      team: row.getAttribute("style"),
+      pos: text(row.querySelector(".career-standing-pos")),
+      dot: getComputedStyle(row.querySelector(".career-standing-dot")).backgroundColor,
+      name: text(row.querySelector(".career-standing-name")),
+      teamName: text(row.querySelector(".career-standing-team")),
+      meta: text(row.querySelector(".career-standing-meta")),
+      points: text(row.querySelector(".career-standing-points")),
+    })),
+    rivalries: qa(".career-rivalry", document).map((row) => ({
+      cls: row.className,
+      team: row.getAttribute("style"),
+      name: text(row.querySelector(".career-rivalry-name b")),
+      teamName: text(row.querySelector(".career-rivalry-name em")),
+      heat: text(row.querySelector("strong")),
+      width: row.querySelector(".career-rivalry-track i")?.style.width ?? "",
+    })),
+    calendar: qa(".career-round", document).map((row) => ({
+      cls: row.className,
+      no: text(row.querySelector(".career-round-no")),
+      gp: text(row.querySelector(".career-round-copy b")),
+      cond: text(row.querySelector(".career-round-copy em")),
+      state: text(row.querySelector(".career-round-state")),
+    })),
+    startLabel: text(document.getElementById("career-start-label")),
+    startDisabled: Boolean(hubStart?.disabled),
+    chipMeta: text(document.getElementById("driver-chip-meta")),
+  };
+}
+
+function readResults() {
+  const text = (id) => document.getElementById(id)?.textContent ?? "";
+  const results = document.getElementById("results");
+  return {
+    eyebrow: text("results-eyebrow"),
+    title: text("results-title"),
+    subtitle: text("results-subtitle"),
+    stats: Array.from(document.querySelectorAll("#results-stats .result-stat")).map(
+      (stat) => Array.from(stat.children).map((child) => child.textContent)
+    ),
+    rows: Array.from(document.querySelectorAll("#results-list .result-row")).map((row) => ({
+      cls: row.className,
+      pos: row.querySelector(".result-pos")?.textContent ?? "",
+      dot: getComputedStyle(row.querySelector(".result-dot")).backgroundColor,
+      av: row.querySelector(".result-av")?.innerHTML ?? "",
+      name: row.querySelector(".result-name b")?.textContent ?? "",
+      team: row.querySelector(".result-name em")?.textContent ?? "",
+      time: row.querySelector(".result-time")?.textContent ?? "",
+    })),
+    podium: Array.from(document.querySelectorAll("#results-podium .podium-card")).map(
+      (card) => ({
+        cls: card.className,
+        style: card.getAttribute("style"),
+        pos: card.querySelector(".podium-pos")?.textContent ?? "",
+        av: card.querySelector(".podium-av")?.innerHTML ?? "",
+        name: card.querySelector(".podium-copy b")?.textContent ?? "",
+        teamName: card.querySelector(".podium-copy em")?.textContent ?? "",
+        time: card.querySelector(".podium-time")?.textContent ?? "",
+      })
+    ),
+    podiumHidden: Boolean(document.getElementById("results-podium")?.hidden),
+    againLabel: text("results-again-label"),
+    garageLabel: text("results-garage-label"),
+    resultsVisible: !results.hidden,
+    resultsHidden: results.hidden,
+    shareHidden: Boolean(document.getElementById("results-share-row")?.hidden),
+  };
+}
+
+function readShareCard() {
+  const canvas = document.getElementById("share-canvas");
+  const g = canvas.getContext("2d");
+  const sample = (x0, y0, x1, y1, pred) => {
+    let count = 0;
+    const data = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    for (let y = 0; y < y1 - y0; y += 1) {
+      for (let x = 0; x < x1 - x0; x += 1) {
+        const i = (y * (x1 - x0) + x) * 4;
+        if (pred(data[i], data[i + 1], data[i + 2])) count += 1;
+      }
+    }
+    return count;
+  };
+  return {
+    modalHidden: Boolean(document.getElementById("share-modal")?.hidden),
+    width: canvas.width,
+    height: canvas.height,
+    driverBand: sample(170, 400, 520, 442, (r, gg, b) => r > 170 && gg > 170 && b > 170),
+    helmetCyan: sample(900, 62, 1036, 196, (r, gg, b) => b > 190 && gg > 120 && r < 90),
+    visorGold: sample(900, 100, 1040, 160, (r, gg, b) => r > 170 && gg > 110 && b < 90),
+    redPanel: sample(1180, 590, 1190, 610, (r, gg, b) => r > 90 && gg < 60 && b < 60),
+    note: document.getElementById("share-note").textContent,
+    dataLength: canvas.toDataURL("image/png").length,
+  };
+}
+
+async function reloadPage() {
+  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
+  await page
+    .waitForFunction(
+      () => {
+        const status = window.__tarmac?.modelStatus;
+        return status && status !== "loading";
+      },
+      null,
+      { timeout: 60000 }
+    )
+    .catch(() => {});
+  await page.waitForTimeout(700);
+}
+
+// Drives the full share-card flow for the visible results screen: opens the
+// modal, checks the rendered canvas (driver band, cyan helmet, gold visor, red
+// panel), downloads the PNG and verifies the filename + status note, then
+// closes the modal so the underlying results remain interactive.
+async function runShareCheck(name, expectedFilename) {
+  await page.click("#results-card-button");
+  await page.waitForSelector("#share-modal:not([hidden])");
+  await page.waitForTimeout(150);
+  const card = await page.evaluate(readShareCard);
+  check(
+    `${name}Card`,
+    card.modalHidden === false &&
+      card.width === 1200 &&
+      card.height === 630 &&
+      card.driverBand > 300 &&
+      card.helmetCyan > 1000 &&
+      card.visorGold > 300 &&
+      card.redPanel >= 100 &&
+      card.note === "" &&
+      card.dataLength > 5000,
+    JSON.stringify(card)
+  );
+  await page.waitForTimeout(150);
+  const downloadPromise = page
+    .waitForEvent("download", { timeout: 15000 })
+    .catch(() => null);
+  await page.click("#share-download");
+  const download = await downloadPromise;
+  await page.waitForTimeout(150);
+  const after = await page.evaluate(() => ({
+    note: document.getElementById("share-note").textContent,
+    modalHidden: document.getElementById("share-modal").hidden,
+  }));
+  check(
+    `${name}Download`,
+    Boolean(download) &&
+      download.suggestedFilename() === expectedFilename &&
+      after.note === "PNG DOWNLOADED" &&
+      after.modalHidden === false,
+    JSON.stringify({
+      download: Boolean(download),
+      suggested: download ? download.suggestedFilename() : null,
+      expectedFilename,
+      after,
+    })
+  );
+  await page.click("#share-close");
+  await page.waitForFunction(
+    () => document.getElementById("share-modal").hidden === true,
+    null,
+    { timeout: 5000 }
+  );
+}
 
 const failures = [];
 const results = {};
@@ -1185,7 +1958,7 @@ check(
       engineerLine("lights", { name: "ACE TURBO", lap: 1, total: 3 }) &&
     engineerLine("nonsense", { name: "ACE" }) === engineerLine("lap", { name: "ACE" }) &&
     cleanLine(engineerLine("lap", { lap: 2, total: 3, time: "1:02.345", count: 2 })) &&
-    engineerLine("lap", { lap: 2, total: 3, time: "1:02.345", count: 2 }).includes(
+    engineerLine("lap", { lap: 2, total: 3, time: "1:02.345", count: 0 }).includes(
       "Lap 2 of 3"
     ) &&
     RIVAL_DRIVERS.every((driver) =>
@@ -4009,6 +4782,1775 @@ try {
       reloaded.tyreNote === "HARD · MATCHED · Most durable · longer stints" &&
       reloaded.tyreTone === "matched",
     `wxPersist: ${JSON.stringify(reloaded)}`
+  );
+
+  // ------------------------------------------- characters, radio and career
+  // The browser checks below drive the driver studio, the engineer/rival
+  // radio feed, race results and the full contract-driven career ladder. Each
+  // DOM snapshot is compared against the same pure functions the page renders
+  // from, and stored state is verified across reloads.
+  const careerChromeExpected = (meta) => ({
+    chipHelmet: finalHelmetSvg25,
+    chipName: "ACE TURBO",
+    chipMeta: meta,
+    stageHelmet: finalHelmetSvg40,
+    stageName: "ACE TURBO",
+    stageMeta: meta,
+    modeBadge: "CAREER",
+    modeBadgeCls: "badge career",
+    lapTotalHidden: false,
+    lapTotal: "/ 3",
+    positionHidden: false,
+    difficultyHidden: false,
+    difficulty: "MODERATE",
+    startLabel: "START CAREER",
+    startDisabled: false,
+    feedHidden: false,
+    resultsVisible: false,
+    modalHidden: true,
+  });
+  const hotlapChromeExpected = () => ({
+    chipHelmet: finalHelmetSvg25,
+    chipName: "ACE TURBO",
+    chipMeta: "TARMAC · #99",
+    stageHelmet: finalHelmetSvg40,
+    stageName: "ACE TURBO",
+    stageMeta: "TARMAC · #99",
+    modeBadge: "PRACTICE",
+    modeBadgeCls: "badge hotlap",
+    lapTotalHidden: true,
+    positionHidden: true,
+    difficultyHidden: true,
+    startLabel: "START ENGINE",
+    startDisabled: false,
+    feedHidden: true,
+    resultsVisible: false,
+  });
+
+  const startState = await page.evaluate(() => ({
+    snapshot: window.__tarmac.snapshot(),
+    driver: window.__tarmac.driver,
+    helmet: window.__tarmac.helmet,
+    career: window.__tarmac.career,
+    radio: window.__tarmac.radio,
+    resultsVisible: !document.getElementById("results").hidden,
+    stored: {
+      weather: window.localStorage.getItem("tarmac.weather"),
+      tyre: window.localStorage.getItem("tarmac.tyre"),
+      driver: window.localStorage.getItem("tarmac.driver"),
+      helmet: window.localStorage.getItem("tarmac.helmet"),
+      career: window.localStorage.getItem("tarmac.career"),
+    },
+  }));
+  const startLayout = startState.snapshot.layout;
+  const startLayoutLabel = LAYOUTS[startLayout]?.label.toUpperCase() ?? "";
+  const startBest = startState.snapshot.bestLap;
+  const playerCar = startState.snapshot.car;
+  const finalHelmetSvg25 = domMarkup(helmetSvg(FINAL_HELMET, { size: 25, decorative: true }));
+  const finalHelmetSvg40 = domMarkup(helmetSvg(FINAL_HELMET, { size: 40, decorative: true }));
+  checkDeep(
+    "charStart",
+    {
+      snapshot: {
+        mode: "hotlap",
+        running: false,
+        layout: startLayout,
+        car: playerCar,
+        weather: "overcast",
+        tyre: "hard",
+        tyreWear: 0,
+        difficulty: "moderate",
+        career: null,
+        driver: { name: "YOU", number: 7 },
+        helmet: DEFAULT_HELMET,
+      },
+      driver: DEFAULT_DRIVER,
+      helmet: DEFAULT_HELMET,
+      career: null,
+      radio: [],
+      resultsVisible: false,
+      stored: {
+        weather: "overcast",
+        tyre: "hard",
+        driver: null,
+        helmet: null,
+        career: null,
+      },
+    },
+    startState
+  );
+
+  // Driver studio: default livery -> pattern/visor/paint edit -> name/number
+  // edit -> reload persistence.
+  await page.click('.config-tab[data-tab="driver"]');
+  await page.waitForTimeout(150);
+  checkDeep(
+    "charDriverDefault",
+    expectedDriverPanel(DEFAULT_DRIVER),
+    await page.evaluate(readDriverPanel)
+  );
+
+  await page.click('#helmet-pattern-picker [data-helmet-pattern="chevron"]');
+  await page.click('#helmet-visor-picker [data-helmet-visor="gold"]');
+  await page.evaluate(() => {
+    const input = document.getElementById("helmet-primary");
+    input.value = "#00aaff";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  checkDeep(
+    "charHelmetEdit",
+    expectedDriverPanel(HELMET_EDITED_DRIVER, {
+      driver: JSON.stringify(HELMET_EDITED_DRIVER),
+      helmet: JSON.stringify(FINAL_HELMET),
+      career: null,
+    }),
+    await page.evaluate(readDriverPanel)
+  );
+
+  await page.fill("#driver-name", "ace turbo");
+  await page.evaluate(() => {
+    document
+      .getElementById("driver-name")
+      .dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.fill("#driver-number", "99");
+  await page.evaluate(() => {
+    document
+      .getElementById("driver-number")
+      .dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.waitForTimeout(80);
+  checkDeep(
+    "charDriverFinal",
+    expectedDriverPanel(FINAL_DRIVER, {
+      driver: JSON.stringify(FINAL_DRIVER),
+      helmet: JSON.stringify(FINAL_HELMET),
+      career: null,
+    }),
+    await page.evaluate(readDriverPanel)
+  );
+
+  await reloadPage();
+  await page.click('.config-tab[data-tab="driver"]');
+  await page.waitForTimeout(150);
+  checkDeep(
+    "charDriverPersist",
+    expectedDriverPanel(FINAL_DRIVER, {
+      driver: JSON.stringify(FINAL_DRIVER),
+      helmet: JSON.stringify(FINAL_HELMET),
+      career: null,
+    }),
+    await page.evaluate(readDriverPanel)
+  );
+
+  // Race mode: the garage chrome carries the custom driver and helmet, the
+  // fixed overcast/hard setup stays editable and the 12-car grid carries the
+  // named rival drivers.
+  await page.click('#mode-toggle [data-mode="race"]');
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.mode === "race" && !snap.running;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await page.waitForTimeout(200);
+  const raceMenu = await page.evaluate(readConditions);
+  check(
+    "charRaceMenuConditions",
+    raceMenu.mode === "race" &&
+      raceMenu.running === false &&
+      raceMenu.layout === startLayout &&
+      raceMenu.car === playerCar &&
+      raceMenu.weather === "overcast" &&
+      raceMenu.tyre === "hard" &&
+      raceMenu.tyreWear === 0 &&
+      raceMenu.storedWeather === "overcast" &&
+      raceMenu.storedTyre === "hard" &&
+      raceMenu.enabledConditions === true &&
+      raceMenu.weatherLabel === "OVERCAST" &&
+      matchesFactors(raceMenu, "overcast", "hard", 0) &&
+      matchesConditionUi(raceMenu, "overcast", "hard", 0) &&
+      matchesScene(raceMenu, "overcast") &&
+      matchesWeatherBody(raceMenu, "overcast") &&
+      matchesTyreBody(raceMenu, "hard", 0),
+    `charRaceMenuConditions: ${JSON.stringify(raceMenu)}`
+  );
+  checkDeep(
+    "charRaceMenuChrome",
+    {
+      chipHelmet: finalHelmetSvg25,
+      chipName: "ACE TURBO",
+      chipMeta: "TARMAC · #99",
+      stageHelmet: finalHelmetSvg40,
+      stageName: "ACE TURBO",
+      stageMeta: "TARMAC · #99",
+      modeBadge: "RACE",
+      modeBadgeCls: "badge race",
+      lapTotalHidden: false,
+      lapTotal: "/ 3",
+      positionHidden: false,
+      difficultyHidden: false,
+      difficulty: "MODERATE",
+      startLabel: "START RACE",
+      startDisabled: false,
+      feedHidden: true,
+      resultsVisible: false,
+      modalHidden: true,
+    },
+    await page.evaluate(readChrome)
+  );
+
+  await page.click("#start-button");
+  const grid = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const snap = t.snapshot();
+        const radio = t.radio;
+        if (
+          !(
+            snap.running &&
+            snap.mode === "race" &&
+            snap.countdown <= 0 &&
+            radio.length >= 4
+          )
+        ) {
+          return false;
+        }
+        const feed = document.getElementById("radio-feed");
+        return {
+          snap,
+          entries: t.rivalEntries,
+          radio,
+          rivalWeather: t.rivalWeather,
+          feedHidden: feed.hidden,
+          feed: Array.from(feed.querySelectorAll(".radio-msg")).map((node) => ({
+            cls: node.className,
+            style: node.getAttribute("style"),
+            head: [
+              node.querySelector(".radio-head span")?.textContent ?? "",
+              node.querySelector(".radio-head em")?.textContent ?? "",
+            ],
+            text: node.querySelector(".radio-text")?.textContent ?? "",
+          })),
+        };
+      },
+      null,
+      { timeout: 180000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charRaceGridSnapshot",
+    {
+      running: true,
+      mode: "race",
+      layout: startLayout,
+      car: playerCar,
+      weather: "overcast",
+      tyre: "hard",
+      tyreWear: 0,
+      difficulty: "moderate",
+      raceFinished: false,
+      retired: false,
+      paused: false,
+      countdown: 0,
+      driver: { name: "ACE TURBO", number: 99 },
+      helmet: FINAL_HELMET,
+      career: null,
+    },
+    grid.snap
+  );
+  const otherCarIds = CAR_IDS.filter((id) => id !== playerCar);
+  check(
+    "charRaceGrid",
+    grid.rivalWeather === "overcast" &&
+      grid.entries.length === 11 &&
+      new Set(grid.entries.map((entry) => entry.carId)).size === 11 &&
+      grid.entries.every(
+        (entry) => entry.carId !== playerCar && CAR_IDS.includes(entry.carId)
+      ) &&
+      grid.entries
+        .map((entry) => entry.carId)
+        .sort()
+        .join(",") === otherCarIds.slice().sort().join(","),
+    JSON.stringify({
+      rivalWeather: grid.rivalWeather,
+      entries: grid.entries.map((entry) => ({
+        carId: entry.carId,
+        driverId: entry.driverId,
+        name: entry.name,
+        team: entry.team,
+        number: entry.number,
+        color: entry.color,
+        teamId: entry.teamId,
+        difficulty: entry.difficulty,
+      })),
+    })
+  );
+  const gridEntriesExpected = RIVAL_DRIVERS.map((driver) => ({
+    name: driver.name,
+    team: driver.team,
+    driverId: driver.id,
+    number: driver.number,
+    color: driver.teamColor,
+    teamId: driver.teamId,
+    helmet: driver.helmet,
+    driver,
+    difficulty: "moderate",
+  }));
+  checkDeep("charRaceGridEntries", gridEntriesExpected, grid.entries);
+  const raceRadioExpected = [
+    engineerEntry(1, "lights", { lap: 1, total: 3 }),
+    engineerEntry(2, "weather", { weather: "OVERCAST" }),
+    rivalEntry(3, "taunt", RIVAL_DRIVERS[0], { lap: 1 }),
+    engineerEntry(4, "go", { lap: 1, total: 3 }),
+  ];
+  checkDeep("charRaceRadio", publicRadio(raceRadioExpected), grid.radio);
+  checkDeep("charRaceFeed", expectedFeed(raceRadioExpected), grid.feed);
+  check("charRaceFeedShown", grid.feedHidden === false);
+
+  // Race finish: engineer finish call + runner-up losing radio, results with
+  // driver helmet/team identity, and the share card.
+  const raceDone = await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.quitToMenu();
+    t.startEngine();
+    t.skipCountdown();
+    const before = {
+      snap: t.snapshot(),
+      entries: t.rivalEntries,
+      radio: t.radio,
+    };
+    t.finishRace();
+    return { before, radio: t.radio, snap: t.snapshot() };
+  });
+  checkDeep(
+    "charRaceStartSnapshot",
+    {
+      running: true,
+      mode: "race",
+      layout: startLayout,
+      car: playerCar,
+      weather: "overcast",
+      tyre: "hard",
+      raceFinished: false,
+      retired: false,
+      countdown: 0,
+      raceClock: 0,
+      driver: { name: "ACE TURBO", number: 99 },
+      helmet: FINAL_HELMET,
+      career: null,
+    },
+    raceDone.before.snap
+  );
+  checkDeep(
+    "charRaceStartRadio",
+    publicRadio([
+      engineerEntry(5, "lights", { lap: 1, total: 3 }),
+      engineerEntry(6, "weather", { weather: "OVERCAST" }),
+    ]),
+    raceDone.before.radio
+  );
+  checkDeep(
+    "charRaceFinishSnapshot",
+    {
+      running: true,
+      mode: "race",
+      raceFinished: true,
+      retired: false,
+      countdown: 0,
+      raceClock: 0,
+      position: 1,
+      damage: 0,
+      driver: { name: "ACE TURBO", number: 99 },
+      helmet: FINAL_HELMET,
+      career: null,
+    },
+    raceDone.snap
+  );
+  checkDeep(
+    "charRaceFinishRadio",
+    publicRadio([
+      engineerEntry(5, "lights", { lap: 1, total: 3 }),
+      engineerEntry(6, "weather", { weather: "OVERCAST" }),
+      engineerEntry(7, "finish", { position: 1, count: 7 }),
+      rivalEntry(8, "lose", RIVAL_DRIVERS[0], { position: 2, count: 8 }),
+    ]),
+    raceDone.radio
+  );
+  const raceBoard = boardFrom(raceDone.before.entries, {
+    elapsed: raceDone.before.snap.raceClock,
+    retired: false,
+    laps: 3,
+    length: LAYOUTS[startLayout].length,
+    player: playerIdentityFor(null),
+  });
+  const raceTargets = await page.evaluate(() => window.__tarmac.medals.targets);
+  const raceBest = raceDone.before.snap.bestLap;
+  const raceMedal = raceBest ? medalFor(raceBest, raceTargets) : null;
+  checkDeep(
+    "charRaceResults",
+    expectedResults({
+      eyebrow: "RACE COMPLETE",
+      title: "P1",
+      subtitle: `3 LAPS · ${startLayoutLabel}`,
+      stats: [
+        ["YOUR TIME", fmtTime(raceDone.before.snap.raceClock)],
+        ["BEST LAP", raceBest ? fmtTime(raceBest) : "--:--.---"],
+        ["FIELD", "12 CARS · MODERATE"],
+        ["MEDAL", raceMedal ? raceMedal.toUpperCase() : "—"],
+      ],
+      board: raceBoard,
+      againLabel: "RACE AGAIN",
+      garageLabel: "BACK TO GARAGE",
+    }),
+    await page.evaluate(readResults)
+  );
+  await runShareCheck("charRaceShare", "tarmac-race.png");
+
+  await page.click("#results-garage");
+  await page.waitForFunction(
+    () => {
+      const t = window.__tarmac;
+      const snap = t.snapshot();
+      return !snap.running && snap.mode === "race" && !t.resultsVisible;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await page.waitForTimeout(200);
+  checkDeep(
+    "charRaceGarageChrome",
+    {
+      modeBadge: "RACE",
+      modeBadgeCls: "badge race",
+      startLabel: "START RACE",
+      startDisabled: false,
+      chipMeta: "TARMAC · #99",
+      stageMeta: "TARMAC · #99",
+      feedHidden: true,
+      resultsVisible: false,
+      modalHidden: true,
+    },
+    await page.evaluate(readChrome)
+  );
+  const racePodiumAfter = await page.evaluate(() => {
+    const podium = document.getElementById("results-podium");
+    return { hidden: podium.hidden, children: podium.children.length };
+  });
+  check(
+    "charRacePodiumCleared",
+    racePodiumAfter.hidden === true && racePodiumAfter.children === 0,
+    JSON.stringify(racePodiumAfter)
+  );
+
+  // Career: fresh hub on hotlap, then round 1 (Monza, clear/medium, Arrow).
+  await page.click('#mode-toggle [data-mode="hotlap"]');
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac.snapshot();
+      return snap.mode === "hotlap" && !snap.running;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await page.click("#career-button");
+  await page.waitForSelector("#career-modal:not([hidden])");
+  await page.waitForTimeout(150);
+  const c0 = createCareer(FINAL_DRIVER);
+  const hubFresh = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+      snap: t.snapshot(),
+    };
+  });
+  checkDeep("charCareerFreshState", c0, hubFresh.career);
+  checkDeep("charCareerFreshStored", c0, JSON.parse(hubFresh.stored));
+  checkDeep(
+    "charCareerFreshSnapshot",
+    {
+      mode: "hotlap",
+      running: false,
+      career: { season: 1, round: 0, points: 0, teamId: "arrow", seasonComplete: false },
+    },
+    hubFresh.snap
+  );
+  checkDeep("charCareerHubFresh", expectedHub(c0), await page.evaluate(readCareerHub));
+
+  await page.click("#career-start");
+  const careerStart1 = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const snap = t.snapshot();
+        const radio = t.radio;
+        if (
+          !(
+            snap.running &&
+            snap.mode === "career" &&
+            snap.layout === "monza" &&
+            t.career?.season === 1 &&
+            t.career?.round === 0 &&
+            radio.length >= 1
+          )
+        ) {
+          return false;
+        }
+        return { snap, radio, career: t.career };
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charCareerStartRadio",
+    publicRadio([engineerEntry(9, "lights", { lap: 1, total: 3 })]),
+    careerStart1.radio
+  );
+  checkDeep(
+    "charCareerStartSnapshot",
+    {
+      running: true,
+      mode: "career",
+      layout: "monza",
+      car: playerCar,
+      weather: "clear",
+      tyre: "medium",
+      tyreWear: 0,
+      raceFinished: false,
+      retired: false,
+      driver: { name: "ACE TURBO", number: 99 },
+      helmet: FINAL_HELMET,
+      career: { season: 1, round: 0, points: 0, teamId: "arrow", seasonComplete: false },
+    },
+    careerStart1.snap
+  );
+  checkDeep("charCareerStartState", c0, careerStart1.career);
+  const startCond1 = await page.evaluate(readConditions);
+  check(
+    "charCareerStartConditions",
+    startCond1.mode === "career" &&
+      startCond1.running === true &&
+      startCond1.layout === "monza" &&
+      startCond1.car === playerCar &&
+      startCond1.weather === "clear" &&
+      startCond1.tyre === "medium" &&
+      startCond1.tyreWear === 0 &&
+      startCond1.storedWeather === "overcast" &&
+      startCond1.storedTyre === "hard" &&
+      startCond1.enabledConditions === false &&
+      startCond1.disabledConditions === 9 &&
+      matchesFactors(startCond1, "clear", "medium", 0) &&
+      matchesConditionUi(startCond1, "clear", "medium", 0) &&
+      matchesScene(startCond1, "clear") &&
+      matchesWeatherBody(startCond1, "clear") &&
+      matchesTyreBody(startCond1, "medium", 0),
+    `charCareerStartConditions: ${JSON.stringify(startCond1)}`
+  );
+  checkDeep(
+    "charCareerStartChrome",
+    careerChromeExpected("ARROW · #99"),
+    await page.evaluate(readChrome)
+  );
+
+  // Round 1: clean pass (radio), offtrack + wall contact (rate-limited radio),
+  // tyre wear call, then finish with a P1 classification.
+  await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.skipCountdown();
+    t.parkAt(188);
+    const tan = t.track.tangents[188];
+    const heading = Math.atan2(tan.x, tan.z) + Math.PI / 2;
+    const speed = 60;
+    t.carState.heading = heading;
+    t.carState.vx = Math.sin(heading) * speed;
+    t.carState.vz = Math.cos(heading) * speed;
+    t.carState.speed = speed;
+    t.carState.vF = speed;
+    t.carState.vR = 0;
+    t.carState.steer = 0;
+  });
+  const parkRadio = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const radio = t.radio;
+        if (!radio.some((msg) => msg.id === 12)) return false;
+        return { radio, snap: t.snapshot() };
+      },
+      null,
+      { timeout: 120000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  const careerRadioAfterPark = [
+    engineerEntry(9, "lights", { lap: 1, total: 3 }),
+    rivalEntry(10, "pass", RIVAL_DRIVERS[0], { count: 10 }),
+    engineerEntry(11, "offtrack", { count: 11 }),
+    engineerEntry(12, "wall", { count: 12 }),
+  ];
+  checkDeep("charCareerParkRadio", publicRadio(careerRadioAfterPark), parkRadio.radio);
+  checkDeep(
+    "charCareerParkSnapshot",
+    {
+      running: true,
+      mode: "career",
+      layout: "monza",
+      weather: "clear",
+      tyre: "medium",
+      retired: false,
+      raceFinished: false,
+      career: { season: 1, round: 0, points: 0, teamId: "arrow", seasonComplete: false },
+    },
+    parkRadio.snap
+  );
+  check(
+    "charCareerParkClock",
+    parkRadio.snap.raceClock > 0 && parkRadio.snap.lap === 1,
+    JSON.stringify({
+      raceClock: parkRadio.snap.raceClock,
+      lap: parkRadio.snap.lap,
+      progress: parkRadio.snap.progress,
+    })
+  );
+
+  await page.evaluate(() => {
+    window.__tarmac.setTyreWear(0.75);
+  });
+  const wearRadio = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const radio = t.radio;
+        if (!radio.some((msg) => msg.id === 13)) return false;
+        return { radio, snap: t.snapshot(), wear: t.tyreWear };
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charCareerWearRadio",
+    publicRadio([
+      ...careerRadioAfterPark,
+      engineerEntry(13, "wear", { wear: "25%", count: 13 }),
+    ]),
+    wearRadio.radio
+  );
+  check(
+    "charCareerWear",
+    Math.abs(wearRadio.wear - 0.75) <= 1e-3 &&
+      Math.abs(wearRadio.snap.tyreWear - wearRadio.wear) < 1e-9 &&
+      wearRadio.snap.tyre === "medium",
+    JSON.stringify({ wear: wearRadio.wear, snapWear: wearRadio.snap.tyreWear })
+  );
+  const career1Done = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const before = {
+      snap: t.snapshot(),
+      entries: t.rivalEntries,
+      radio: t.radio,
+    };
+    t.finishCareer();
+    return {
+      before,
+      radio: t.radio,
+      snap: t.snapshot(),
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+    };
+  });
+  checkDeep(
+    "charCareer1BeforeRadio",
+    publicRadio([
+      ...careerRadioAfterPark,
+      engineerEntry(13, "wear", { wear: "25%", count: 13 }),
+    ]),
+    career1Done.before.radio
+  );
+  checkDeep(
+    "charCareer1FinishRadio",
+    publicRadio([
+      ...careerRadioAfterPark,
+      engineerEntry(13, "wear", { wear: "25%", count: 13 }),
+      engineerEntry(14, "finish", { position: 1, count: 14 }),
+      rivalEntry(15, "lose", RIVAL_DRIVERS[0], { position: 2, count: 15 }),
+    ]),
+    career1Done.radio
+  );
+  checkDeep(
+    "charCareer1Snapshot",
+    {
+      running: true,
+      mode: "career",
+      raceFinished: true,
+      retired: false,
+      career: { season: 1, round: 1, points: 25, teamId: "arrow", seasonComplete: false },
+    },
+    career1Done.snap
+  );
+  const career1Board = boardFrom(career1Done.before.entries, {
+    elapsed: career1Done.before.snap.raceClock,
+    retired: false,
+    laps: 3,
+    length: LAYOUTS.monza.length,
+    player: playerIdentityFor("arrow"),
+  });
+  const c1 = recordRound(c0, {
+    position: career1Board.find((entry) => entry.player).position,
+    retired: false,
+    contacts: [],
+    cleanPasses: [0],
+    bestLap: career1Done.before.snap.bestLap,
+    time: career1Done.before.snap.raceClock,
+    weatherId: "clear",
+    tyreId: "medium",
+  });
+  checkDeep("charCareer1State", c1, career1Done.career);
+  checkDeep("charCareer1Stored", c1, JSON.parse(career1Done.stored));
+  const c1Rank = rankedStandings(c1, "ACE TURBO").find((entry) => entry.player).position;
+  checkDeep(
+    "charCareer1Results",
+    expectedResults({
+      eyebrow: "ROUND 1 · ITALIAN GP",
+      title: "P1",
+      subtitle: "3 LAPS · AUTODROMO NAZIONALE MONZA · ITALIAN GP",
+      stats: [
+        ["YOUR TIME", fmtTime(career1Done.before.snap.raceClock)],
+        [
+          "BEST LAP",
+          career1Done.before.snap.bestLap
+            ? fmtTime(career1Done.before.snap.bestLap)
+            : "--:--.---",
+        ],
+        ["POINTS", "+25 PTS"],
+        ["SEASON", `${c1.points} PTS · P${c1Rank}`],
+      ],
+      board: career1Board,
+      againLabel: "NEXT ROUND",
+      garageLabel: "CAREER HUB",
+    }),
+    await page.evaluate(readResults)
+  );
+  await runShareCheck("charCareerShare", "tarmac-career-s1-r1.png");
+
+  // Round 2 (Monaco, overcast/medium): the fixed event conditions replace the
+  // garage setup without overwriting the stored preferences.
+  await page.click("#results-again");
+  const round2 = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const snap = t.snapshot();
+        const radio = t.radio;
+        if (
+          !(
+            snap.running &&
+            snap.mode === "career" &&
+            snap.layout === "monaco" &&
+            t.career?.round === 1 &&
+            radio.length >= 2
+          )
+        ) {
+          return false;
+        }
+        return {
+          snap,
+          radio,
+          career: t.career,
+          storedLayout: window.localStorage.getItem("tarmac.layout"),
+          storedWeather: window.localStorage.getItem("tarmac.weather"),
+          storedTyre: window.localStorage.getItem("tarmac.tyre"),
+        };
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charCareer2StartRadio",
+    publicRadio([
+      engineerEntry(16, "lights", { lap: 1, total: 3 }),
+      engineerEntry(17, "weather", { weather: "OVERCAST" }),
+    ]),
+    round2.radio
+  );
+  checkDeep(
+    "charCareer2StartSnapshot",
+    {
+      running: true,
+      mode: "career",
+      layout: "monaco",
+      car: playerCar,
+      weather: "overcast",
+      tyre: "medium",
+      tyreWear: 0,
+      raceFinished: false,
+      retired: false,
+      damage: 0,
+      career: { season: 1, round: 1, points: 25, teamId: "arrow", seasonComplete: false },
+    },
+    round2.snap
+  );
+  checkDeep("charCareer2StartState", c1, round2.career);
+  check(
+    "charCareer2StartStorage",
+    round2.storedLayout === "monaco" &&
+      round2.storedWeather === "overcast" &&
+      round2.storedTyre === "hard",
+    JSON.stringify({
+      layout: round2.storedLayout,
+      weather: round2.storedWeather,
+      tyre: round2.storedTyre,
+    })
+  );
+  checkDeep(
+    "charCareer2StartChrome",
+    careerChromeExpected("ARROW · #99"),
+    await page.evaluate(readChrome)
+  );
+
+  // Retirement: 100% damage retires the car, the engineer calls retirement and
+  // the rival winner takes the radio, then the DNF results render.
+  const career2Done = await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.skipCountdown();
+    const before = {
+      snap: t.snapshot(),
+      entries: t.rivalEntries,
+      radio: t.radio,
+    };
+    t.setDamage(100);
+    t.finishCareer();
+    return {
+      before,
+      radio: t.radio,
+      snap: t.snapshot(),
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+    };
+  });
+  const round2StartRadio = [
+    engineerEntry(16, "lights", { lap: 1, total: 3 }),
+    engineerEntry(17, "weather", { weather: "OVERCAST" }),
+  ];
+  checkDeep("charCareer2BeforeRadio", publicRadio(round2StartRadio), career2Done.before.radio);
+  checkDeep(
+    "charCareer2FinishRadio",
+    publicRadio([
+      ...round2StartRadio,
+      engineerEntry(18, "retire", { count: 18 }),
+      rivalEntry(19, "win", RIVAL_DRIVERS[0], { position: 1, count: 19 }),
+    ]),
+    career2Done.radio
+  );
+  checkDeep(
+    "charCareer2Snapshot",
+    {
+      running: true,
+      mode: "career",
+      raceFinished: true,
+      retired: true,
+      damage: 100,
+      raceClock: 0,
+      career: { season: 1, round: 2, points: 25, teamId: "arrow", seasonComplete: false },
+    },
+    career2Done.snap
+  );
+  const careerRetireBoard = boardFrom(career2Done.before.entries, {
+    elapsed: career2Done.before.snap.raceClock,
+    retired: true,
+    laps: 3,
+    length: LAYOUTS.monaco.length,
+    player: playerIdentityFor("arrow"),
+  });
+  const c2 = recordRound(c1, {
+    position: careerRetireBoard.find((entry) => entry.player).position,
+    retired: true,
+    contacts: [],
+    cleanPasses: [],
+    bestLap: career2Done.before.snap.bestLap,
+    time: career2Done.before.snap.raceClock,
+    weatherId: "overcast",
+    tyreId: "medium",
+  });
+  checkDeep("charCareer2State", c2, career2Done.career);
+  checkDeep("charCareer2Stored", c2, JSON.parse(career2Done.stored));
+  const c2Rank = rankedStandings(c2, "ACE TURBO").find((entry) => entry.player).position;
+  checkDeep(
+    "charCareer2Results",
+    expectedResults({
+      eyebrow: "RETIRED · ROUND 2 · MONACO GP",
+      title: "DNF",
+      subtitle: "DAMAGE 100% · 3 LAPS · MODERATE · CIRCUIT DE MONACO",
+      stats: [
+        ["YOUR TIME", "DNF"],
+        [
+          "BEST LAP",
+          career2Done.before.snap.bestLap
+            ? fmtTime(career2Done.before.snap.bestLap)
+            : "--:--.---",
+        ],
+        ["POINTS", "+0 PTS"],
+        ["SEASON", `${c2.points} PTS · P${c2Rank}`],
+      ],
+      board: careerRetireBoard,
+      againLabel: "NEXT ROUND",
+      garageLabel: "CAREER HUB",
+    }),
+    await page.evaluate(readResults)
+  );
+
+  // Returning to the garage from career results restores the stored garage
+  // setup (Monza, overcast, hard) and opens the career hub over it.
+  await page.click("#results-garage");
+  await page.waitForFunction(
+    (layout) => {
+      const t = window.__tarmac;
+      const snap = t.snapshot();
+      return (
+        snap.mode === "hotlap" &&
+        !snap.running &&
+        snap.layout === layout &&
+        t.career?.round === 2 &&
+        document.getElementById("career-modal").hidden === false
+      );
+    },
+    startLayout,
+    { timeout: 30000, polling: 50 }
+  );
+  await page.waitForTimeout(200);
+  const hubAfterRetire = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const podium = document.getElementById("results-podium");
+    return {
+      snap: t.snapshot(),
+      radio: t.radio,
+      career: t.career,
+      stored: {
+        weather: window.localStorage.getItem("tarmac.weather"),
+        tyre: window.localStorage.getItem("tarmac.tyre"),
+        layout: window.localStorage.getItem("tarmac.layout"),
+        career: window.localStorage.getItem("tarmac.career"),
+      },
+      podium: { hidden: podium.hidden, children: podium.children.length },
+    };
+  });
+  checkDeep(
+    "charCareerHubAfterRetireSnapshot",
+    {
+      mode: "hotlap",
+      layout: startLayout,
+      weather: "overcast",
+      tyre: "hard",
+      tyreWear: 0,
+      running: false,
+      raceFinished: false,
+      retired: false,
+      damage: 0,
+      raceClock: 0,
+      lap: 1,
+      progress: 0,
+      speed: 0,
+      paused: false,
+      countdown: 0,
+      bestLap: startBest,
+      car: playerCar,
+      career: { season: 1, round: 2, points: 25, teamId: "arrow", seasonComplete: false },
+    },
+    hubAfterRetire.snap
+  );
+  checkDeep("charCareerHubAfterRetireState", c2, hubAfterRetire.career);
+  checkDeep("charCareerHubAfterRetireStored", c2, JSON.parse(hubAfterRetire.stored.career));
+  checkDeep("charCareerHubAfterRetireRadio", [], hubAfterRetire.radio);
+  check(
+    "charCareerHubAfterRetireGarage",
+    hubAfterRetire.stored.weather === "overcast" &&
+      hubAfterRetire.stored.tyre === "hard" &&
+      hubAfterRetire.stored.layout === startLayout &&
+      hubAfterRetire.podium.hidden === true &&
+      hubAfterRetire.podium.children === 0,
+    JSON.stringify({ stored: hubAfterRetire.stored, podium: hubAfterRetire.podium })
+  );
+  checkDeep(
+    "charCareerHubAfterRetireChrome",
+    { ...hotlapChromeExpected(), modalHidden: false },
+    await page.evaluate(readChrome)
+  );
+  checkDeep(
+    "charCareerHubAfterRetire",
+    expectedHub(c2),
+    await page.evaluate(readCareerHub)
+  );
+
+  // Late-season state: seed a 23-round season into storage and reload. The
+  // page must decode it, keep the driver profile and land on the final round.
+  const roundList = careerRounds(1);
+  let state23 = createCareer(FINAL_DRIVER);
+  for (let index = 0; index < 23; index += 1) {
+    state23 = recordRound(state23, {
+      position: 1,
+      retired: false,
+      contacts: [],
+      cleanPasses: [],
+      bestLap: null,
+      time: 60 + index,
+      weatherId: roundList[index].weatherId,
+      tyreId: roundList[index].tyreId,
+    });
+  }
+  await page.evaluate((state) => {
+    window.localStorage.setItem("tarmac.career", JSON.stringify(state));
+  }, state23);
+  await reloadPage();
+  const reloadHub = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const feed = document.getElementById("radio-feed");
+    return {
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+      snap: t.snapshot(),
+      radio: t.radio,
+      feedHidden: feed.hidden,
+      feedChildren: feed.children.length,
+      storedDriver: window.localStorage.getItem("tarmac.driver"),
+      storedHelmet: window.localStorage.getItem("tarmac.helmet"),
+    };
+  });
+  checkDeep("charReloadCareerState", state23, reloadHub.career);
+  checkDeep("charReloadCareerStored", state23, JSON.parse(reloadHub.stored));
+  checkDeep(
+    "charReloadSnapshot",
+    {
+      mode: "hotlap",
+      layout: startLayout,
+      weather: "overcast",
+      tyre: "hard",
+      tyreWear: 0,
+      running: false,
+      car: playerCar,
+      career: { season: 1, round: 23, points: 575, teamId: "arrow", seasonComplete: false },
+    },
+    reloadHub.snap
+  );
+  checkDeep("charReloadRadio", [], reloadHub.radio);
+  check(
+    "charReloadProfile",
+    reloadHub.feedHidden === true &&
+      reloadHub.feedChildren === 0 &&
+      reloadHub.storedDriver === JSON.stringify(FINAL_DRIVER) &&
+      reloadHub.storedHelmet === JSON.stringify(FINAL_HELMET),
+    JSON.stringify({
+      feedHidden: reloadHub.feedHidden,
+      feedChildren: reloadHub.feedChildren,
+      storedDriver: reloadHub.storedDriver,
+      storedHelmet: reloadHub.storedHelmet,
+    })
+  );
+  checkDeep(
+    "charReloadChrome",
+    { ...hotlapChromeExpected(), modalHidden: true },
+    await page.evaluate(readChrome)
+  );
+
+  await page.click("#career-button");
+  await page.waitForSelector("#career-modal:not([hidden])");
+  await page.waitForTimeout(150);
+  checkDeep(
+    "charCareerHubState23",
+    expectedHub(state23),
+    await page.evaluate(readCareerHub)
+  );
+
+  // Round 24 on Abu Dhabi decides the title, unlocks all contract offers and
+  // moves the career into the season-complete hub.
+  await page.click("#career-start");
+  const round24 = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const snap = t.snapshot();
+        const radio = t.radio;
+        if (
+          !(
+            snap.running &&
+            snap.mode === "career" &&
+            snap.layout === "abudhabi" &&
+            t.career?.round === 23 &&
+            radio.length >= 1
+          )
+        ) {
+          return false;
+        }
+        return {
+          snap,
+          radio,
+          career: t.career,
+          storedLayout: window.localStorage.getItem("tarmac.layout"),
+          storedWeather: window.localStorage.getItem("tarmac.weather"),
+          storedTyre: window.localStorage.getItem("tarmac.tyre"),
+        };
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charRound24StartRadio",
+    publicRadio([engineerEntry(1, "lights", { lap: 1, total: 3 })]),
+    round24.radio
+  );
+  checkDeep(
+    "charRound24StartSnapshot",
+    {
+      running: true,
+      mode: "career",
+      layout: "abudhabi",
+      car: playerCar,
+      weather: "clear",
+      tyre: "medium",
+      tyreWear: 0,
+      raceFinished: false,
+      retired: false,
+      career: { season: 1, round: 23, points: 575, teamId: "arrow", seasonComplete: false },
+    },
+    round24.snap
+  );
+  checkDeep("charRound24StartState", state23, round24.career);
+  check(
+    "charRound24StartStorage",
+    round24.storedLayout === "abudhabi" &&
+      round24.storedWeather === "overcast" &&
+      round24.storedTyre === "hard",
+    JSON.stringify({
+      layout: round24.storedLayout,
+      weather: round24.storedWeather,
+      tyre: round24.storedTyre,
+    })
+  );
+  const startCond24 = await page.evaluate(readConditions);
+  check(
+    "charRound24Conditions",
+    startCond24.mode === "career" &&
+      startCond24.running === true &&
+      startCond24.layout === "abudhabi" &&
+      startCond24.car === playerCar &&
+      startCond24.weather === "clear" &&
+      startCond24.tyre === "medium" &&
+      startCond24.tyreWear === 0 &&
+      startCond24.storedWeather === "overcast" &&
+      startCond24.storedTyre === "hard" &&
+      startCond24.enabledConditions === false &&
+      startCond24.disabledConditions === 9 &&
+      matchesFactors(startCond24, "clear", "medium", 0) &&
+      matchesConditionUi(startCond24, "clear", "medium", 0) &&
+      matchesScene(startCond24, "clear") &&
+      matchesWeatherBody(startCond24, "clear") &&
+      matchesTyreBody(startCond24, "medium", 0),
+    `charRound24Conditions: ${JSON.stringify(startCond24)}`
+  );
+  checkDeep(
+    "charRound24Chrome",
+    careerChromeExpected("ARROW · #99"),
+    await page.evaluate(readChrome)
+  );
+
+  const season1Done = await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.skipCountdown();
+    const before = {
+      snap: t.snapshot(),
+      entries: t.rivalEntries,
+      radio: t.radio,
+    };
+    t.finishCareer();
+    return {
+      before,
+      radio: t.radio,
+      snap: t.snapshot(),
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+    };
+  });
+  const round24StartRadio = [engineerEntry(1, "lights", { lap: 1, total: 3 })];
+  checkDeep("charSeasonBeforeRadio", publicRadio(round24StartRadio), season1Done.before.radio);
+  checkDeep(
+    "charSeasonFinishRadio",
+    publicRadio([
+      ...round24StartRadio,
+      engineerEntry(2, "finish", { position: 1, count: 2 }),
+      rivalEntry(3, "lose", RIVAL_DRIVERS[0], { position: 2, count: 3 }),
+    ]),
+    season1Done.radio
+  );
+  checkDeep(
+    "charSeasonSnapshot",
+    {
+      running: true,
+      mode: "career",
+      raceFinished: true,
+      retired: false,
+      raceClock: 0,
+      career: { season: 1, round: 24, points: 600, teamId: "arrow", seasonComplete: true },
+    },
+    season1Done.snap
+  );
+  const seasonBoard = boardFrom(season1Done.before.entries, {
+    elapsed: season1Done.before.snap.raceClock,
+    retired: false,
+    laps: 3,
+    length: LAYOUTS.abudhabi.length,
+    player: playerIdentityFor("arrow"),
+  });
+  const c24 = recordRound(state23, {
+    position: seasonBoard.find((entry) => entry.player).position,
+    retired: false,
+    contacts: [],
+    cleanPasses: [],
+    bestLap: season1Done.before.snap.bestLap,
+    time: season1Done.before.snap.raceClock,
+    weatherId: "clear",
+    tyreId: "medium",
+  });
+  checkDeep("charSeasonState", c24, season1Done.career);
+  checkDeep("charSeasonStored", c24, JSON.parse(season1Done.stored));
+  check(
+    "charSeason24Summary",
+    c24.seasonComplete === true &&
+      c24.round === 24 &&
+      c24.points === 600 &&
+      c24.wins === 24 &&
+      c24.podiums === 24 &&
+      c24.championships === 1 &&
+      c24.seasons.length === 1 &&
+      c24.lastSeasonSummary?.championship === true &&
+      c24.lastSeasonSummary?.champion === "player" &&
+      c24.lastSeasonSummary?.championName === "ACE TURBO" &&
+      c24.lastSeasonSummary?.objectiveMet === true &&
+      c24.lastSeasonSummary?.position === 1 &&
+      c24.offers.length === 11 &&
+      isDeepStrictEqual(c24.offers, TEAM_ORDER),
+    JSON.stringify({
+      round: c24.round,
+      points: c24.points,
+      wins: c24.wins,
+      podiums: c24.podiums,
+      championships: c24.championships,
+      seasons: c24.seasons.length,
+      summary: c24.lastSeasonSummary,
+      offers: c24.offers,
+    })
+  );
+  const c24Rank = rankedStandings(c24, "ACE TURBO").find((entry) => entry.player).position;
+  checkDeep(
+    "charSeasonResults",
+    expectedResults({
+      eyebrow: "SEASON 1 COMPLETE · ABU DHABI GP",
+      title: "P1",
+      subtitle: "SEASON 1 COMPLETE · ABU DHABI GP",
+      stats: [
+        ["YOUR TIME", fmtTime(season1Done.before.snap.raceClock)],
+        [
+          "BEST LAP",
+          season1Done.before.snap.bestLap
+            ? fmtTime(season1Done.before.snap.bestLap)
+            : "--:--.---",
+        ],
+        ["POINTS", "+25 PTS"],
+        ["SEASON", `${c24.points} PTS · P${c24Rank}`],
+      ],
+      board: seasonBoard,
+      againLabel: "CAREER HUB",
+      garageLabel: "CAREER HUB",
+    }),
+    await page.evaluate(readResults)
+  );
+  await runShareCheck("charCareerCompleteShare", "tarmac-career-s1-r24.png");
+
+  // Season complete: results-again opens the hub with all offers unlocked and
+  // the start button disabled until a contract is signed.
+  await page.click("#results-again");
+  await page.waitForFunction(
+    (layout) => {
+      const t = window.__tarmac;
+      const snap = t.snapshot();
+      return (
+        snap.mode === "hotlap" &&
+        !snap.running &&
+        snap.layout === layout &&
+        t.career?.seasonComplete === true &&
+        document.getElementById("career-modal").hidden === false
+      );
+    },
+    startLayout,
+    { timeout: 30000, polling: 50 }
+  );
+  await page.waitForTimeout(200);
+  const hubComplete = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const podium = document.getElementById("results-podium");
+    return {
+      snap: t.snapshot(),
+      radio: t.radio,
+      career: t.career,
+      stored: {
+        weather: window.localStorage.getItem("tarmac.weather"),
+        tyre: window.localStorage.getItem("tarmac.tyre"),
+        layout: window.localStorage.getItem("tarmac.layout"),
+        career: window.localStorage.getItem("tarmac.career"),
+      },
+      podium: { hidden: podium.hidden, children: podium.children.length },
+    };
+  });
+  checkDeep(
+    "charHubCompleteSnapshot",
+    {
+      mode: "hotlap",
+      layout: startLayout,
+      weather: "overcast",
+      tyre: "hard",
+      tyreWear: 0,
+      running: false,
+      raceFinished: false,
+      retired: false,
+      damage: 0,
+      raceClock: 0,
+      lap: 1,
+      progress: 0,
+      speed: 0,
+      paused: false,
+      countdown: 0,
+      bestLap: startBest,
+      car: playerCar,
+      career: { season: 1, round: 24, points: 600, teamId: "arrow", seasonComplete: true },
+    },
+    hubComplete.snap
+  );
+  checkDeep("charHubCompleteState", c24, hubComplete.career);
+  checkDeep("charHubCompleteStored", c24, JSON.parse(hubComplete.stored.career));
+  checkDeep("charHubCompleteRadio", [], hubComplete.radio);
+  check(
+    "charHubCompleteGarage",
+    hubComplete.stored.weather === "overcast" &&
+      hubComplete.stored.tyre === "hard" &&
+      hubComplete.stored.layout === startLayout &&
+      hubComplete.podium.hidden === true &&
+      hubComplete.podium.children === 0,
+    JSON.stringify({ stored: hubComplete.stored, podium: hubComplete.podium })
+  );
+  checkDeep(
+    "charHubCompleteChrome",
+    { ...hotlapChromeExpected(), modalHidden: false },
+    await page.evaluate(readChrome)
+  );
+  const hubCompleteUi = await page.evaluate(readCareerHub);
+  checkDeep("charCareerHubComplete", expectedHub(c24), hubCompleteUi);
+  const offerButtons = hubCompleteUi.offers.buttons;
+  check(
+    "charCareerHubCompleteOffers",
+    offerButtons.length === 11 &&
+      hubCompleteUi.offers.note === null &&
+      offerButtons[0].id === "aurora" &&
+      offerButtons[0].cls === "career-offer" &&
+      offerButtons[0].action === "SIGN CONTRACT" &&
+      offerButtons[offerButtons.length - 1].id === "arrow" &&
+      offerButtons[offerButtons.length - 1].cls === "career-offer current" &&
+      offerButtons[offerButtons.length - 1].action === "CURRENT TEAM" &&
+      hubCompleteUi.startDisabled === true &&
+      hubCompleteUi.startLabel === "SEASON COMPLETE · CHOOSE A TEAM" &&
+      hubCompleteUi.objective.met === true &&
+      hubCompleteUi.objective.status === "OBJECTIVE MET" &&
+      hubCompleteUi.objective.width === "100%" &&
+      hubCompleteUi.calendar.length === 24 &&
+      hubCompleteUi.calendar.every(
+        (row) => row.cls === "career-round done" && row.state === "P1 · 25"
+      ) &&
+      isDeepStrictEqual(
+        offerButtons.map((button) => button.id),
+        TEAM_ORDER
+      ),
+    JSON.stringify({
+      buttons: offerButtons.map((button) => [button.id, button.cls, button.action]),
+      note: hubCompleteUi.offers.note,
+      startDisabled: hubCompleteUi.startDisabled,
+      startLabel: hubCompleteUi.startLabel,
+      objective: hubCompleteUi.objective,
+      calendar: hubCompleteUi.calendar.map((row) => [row.cls, row.state]),
+    })
+  );
+
+  // Accepting a rival team's contract starts season 2 with a fresh standings
+  // table while keeping the championships, history and garage setup.
+  await page.click('#career-offers [data-career-offer="aurora"]');
+  await page.waitForFunction(
+    () => {
+      const c = window.__tarmac.career;
+      return c?.season === 2 && c?.round === 0 && c?.teamId === "aurora";
+    },
+    null,
+    { timeout: 15000 }
+  );
+  const acceptedState = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+      snap: t.snapshot(),
+      radio: t.radio,
+      storedWeather: window.localStorage.getItem("tarmac.weather"),
+      storedTyre: window.localStorage.getItem("tarmac.tyre"),
+      storedLayout: window.localStorage.getItem("tarmac.layout"),
+      chipMeta: document.getElementById("driver-chip-meta").textContent,
+      modalHidden: document.getElementById("career-modal").hidden,
+    };
+  });
+  const accepted = acceptContract(c24, "aurora");
+  checkDeep("charAcceptedState", accepted, acceptedState.career);
+  checkDeep("charAcceptedStored", accepted, JSON.parse(acceptedState.stored));
+  checkDeep(
+    "charAcceptedSnapshot",
+    {
+      mode: "hotlap",
+      running: false,
+      career: { season: 2, round: 0, points: 0, teamId: "aurora", seasonComplete: false },
+    },
+    acceptedState.snap
+  );
+  check(
+    "charAcceptedPreservesGarage",
+    acceptedState.modalHidden === false &&
+      acceptedState.radio.length === 0 &&
+      acceptedState.storedWeather === "overcast" &&
+      acceptedState.storedTyre === "hard" &&
+      acceptedState.storedLayout === startLayout &&
+      acceptedState.chipMeta === "TARMAC · #99" &&
+      accepted.championships === 1 &&
+      accepted.history.length === 24 &&
+      accepted.seasons.length === 1 &&
+      accepted.lastSeasonSummary === null &&
+      accepted.offers.length === 0 &&
+      accepted.teamId === "aurora" &&
+      accepted.season === 2,
+    JSON.stringify({
+      modalHidden: acceptedState.modalHidden,
+      radio: acceptedState.radio.length,
+      storedWeather: acceptedState.storedWeather,
+      storedTyre: acceptedState.storedTyre,
+      storedLayout: acceptedState.storedLayout,
+      chipMeta: acceptedState.chipMeta,
+      championships: accepted.championships,
+      history: accepted.history.length,
+      seasons: accepted.seasons.length,
+      lastSeasonSummary: accepted.lastSeasonSummary,
+      offers: accepted.offers,
+      teamId: accepted.teamId,
+      season: accepted.season,
+    })
+  );
+  checkDeep(
+    "charCareerHubAccepted",
+    expectedHub(accepted),
+    await page.evaluate(readCareerHub)
+  );
+
+  // Season 2 round 1 at Monza on softs: fixed event conditions, Aurora team
+  // identity on the HUD, then the first points of the new campaign.
+  await page.click("#career-start");
+  const season2Start = await page
+    .waitForFunction(
+      () => {
+        const t = window.__tarmac;
+        const snap = t.snapshot();
+        const radio = t.radio;
+        if (
+          !(
+            snap.running &&
+            snap.mode === "career" &&
+            t.career?.season === 2 &&
+            t.career?.round === 0 &&
+            snap.layout === "monza" &&
+            radio.length >= 1
+          )
+        ) {
+          return false;
+        }
+        return {
+          snap,
+          radio,
+          career: t.career,
+          storedLayout: window.localStorage.getItem("tarmac.layout"),
+          storedWeather: window.localStorage.getItem("tarmac.weather"),
+          storedTyre: window.localStorage.getItem("tarmac.tyre"),
+        };
+      },
+      null,
+      { timeout: 30000, polling: 50 }
+    )
+    .then((handle) => handle.jsonValue());
+  checkDeep(
+    "charSeason2StartRadio",
+    publicRadio([engineerEntry(4, "lights", { lap: 1, total: 3 })]),
+    season2Start.radio
+  );
+  checkDeep(
+    "charSeason2StartSnapshot",
+    {
+      running: true,
+      mode: "career",
+      layout: "monza",
+      car: playerCar,
+      weather: "clear",
+      tyre: "soft",
+      tyreWear: 0,
+      raceFinished: false,
+      retired: false,
+      career: { season: 2, round: 0, points: 0, teamId: "aurora", seasonComplete: false },
+    },
+    season2Start.snap
+  );
+  checkDeep("charSeason2StartState", accepted, season2Start.career);
+  check(
+    "charSeason2StartStorage",
+    season2Start.storedLayout === "monza" &&
+      season2Start.storedWeather === "overcast" &&
+      season2Start.storedTyre === "hard",
+    JSON.stringify({
+      layout: season2Start.storedLayout,
+      weather: season2Start.storedWeather,
+      tyre: season2Start.storedTyre,
+    })
+  );
+  const season2Cond = await page.evaluate(readConditions);
+  check(
+    "charSeason2StartConditions",
+    season2Cond.mode === "career" &&
+      season2Cond.running === true &&
+      season2Cond.layout === "monza" &&
+      season2Cond.car === playerCar &&
+      season2Cond.weather === "clear" &&
+      season2Cond.tyre === "soft" &&
+      season2Cond.tyreWear === 0 &&
+      season2Cond.storedWeather === "overcast" &&
+      season2Cond.storedTyre === "hard" &&
+      season2Cond.enabledConditions === false &&
+      season2Cond.disabledConditions === 9 &&
+      matchesFactors(season2Cond, "clear", "soft", 0) &&
+      matchesConditionUi(season2Cond, "clear", "soft", 0) &&
+      matchesScene(season2Cond, "clear") &&
+      matchesWeatherBody(season2Cond, "clear") &&
+      matchesTyreBody(season2Cond, "soft", 0),
+    `charSeason2StartConditions: ${JSON.stringify(season2Cond)}`
+  );
+  checkDeep(
+    "charSeason2StartChrome",
+    careerChromeExpected("AURORA · #99"),
+    await page.evaluate(readChrome)
+  );
+
+  const season2Done = await page.evaluate(() => {
+    const t = window.__tarmac;
+    t.skipCountdown();
+    const before = {
+      snap: t.snapshot(),
+      entries: t.rivalEntries,
+      radio: t.radio,
+    };
+    t.finishCareer();
+    return {
+      before,
+      radio: t.radio,
+      snap: t.snapshot(),
+      career: t.career,
+      stored: window.localStorage.getItem("tarmac.career"),
+    };
+  });
+  const season2StartRadio = [engineerEntry(4, "lights", { lap: 1, total: 3 })];
+  checkDeep("charSeason2BeforeRadio", publicRadio(season2StartRadio), season2Done.before.radio);
+  checkDeep(
+    "charSeason2FinishRadio",
+    publicRadio([
+      ...season2StartRadio,
+      engineerEntry(5, "finish", { position: 1, count: 5 }),
+      rivalEntry(6, "lose", RIVAL_DRIVERS[0], { position: 2, count: 6 }),
+    ]),
+    season2Done.radio
+  );
+  checkDeep(
+    "charSeason2Snapshot",
+    {
+      running: true,
+      mode: "career",
+      raceFinished: true,
+      retired: false,
+      raceClock: 0,
+      career: { season: 2, round: 1, points: 25, teamId: "aurora", seasonComplete: false },
+    },
+    season2Done.snap
+  );
+  const season2Board = boardFrom(season2Done.before.entries, {
+    elapsed: season2Done.before.snap.raceClock,
+    retired: false,
+    laps: 3,
+    length: LAYOUTS.monza.length,
+    player: playerIdentityFor("aurora"),
+  });
+  const c25 = recordRound(accepted, {
+    position: season2Board.find((entry) => entry.player).position,
+    retired: false,
+    contacts: [],
+    cleanPasses: [],
+    bestLap: season2Done.before.snap.bestLap,
+    time: season2Done.before.snap.raceClock,
+    weatherId: "clear",
+    tyreId: "soft",
+  });
+  checkDeep("charSeason2Round1State", c25, season2Done.career);
+  checkDeep("charSeason2Round1Stored", c25, JSON.parse(season2Done.stored));
+  const c25Rank = rankedStandings(c25, "ACE TURBO").find((entry) => entry.player).position;
+  checkDeep(
+    "charSeason2Round1Results",
+    expectedResults({
+      eyebrow: "ROUND 1 · ITALIAN GP",
+      title: "P1",
+      subtitle: "3 LAPS · AUTODROMO NAZIONALE MONZA · ITALIAN GP",
+      stats: [
+        ["YOUR TIME", fmtTime(season2Done.before.snap.raceClock)],
+        [
+          "BEST LAP",
+          season2Done.before.snap.bestLap
+            ? fmtTime(season2Done.before.snap.bestLap)
+            : "--:--.---",
+        ],
+        ["POINTS", "+25 PTS"],
+        ["SEASON", `${c25.points} PTS · P${c25Rank}`],
+      ],
+      board: season2Board,
+      againLabel: "NEXT ROUND",
+      garageLabel: "CAREER HUB",
+    }),
+    await page.evaluate(readResults)
+  );
+
+  // Season 2 hub: the Aurora objective, 25 points logged and the next round
+  // (Monaco) highlighted; closing the modal returns to the hotlap garage.
+  await page.click("#results-garage");
+  await page.waitForFunction(
+    (layout) => {
+      const t = window.__tarmac;
+      const snap = t.snapshot();
+      return (
+        snap.mode === "hotlap" &&
+        !snap.running &&
+        snap.layout === layout &&
+        t.career?.season === 2 &&
+        t.career?.round === 1 &&
+        document.getElementById("career-modal").hidden === false
+      );
+    },
+    startLayout,
+    { timeout: 30000, polling: 50 }
+  );
+  await page.waitForTimeout(200);
+  const season2Hub = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const podium = document.getElementById("results-podium");
+    return {
+      snap: t.snapshot(),
+      radio: t.radio,
+      career: t.career,
+      stored: {
+        weather: window.localStorage.getItem("tarmac.weather"),
+        tyre: window.localStorage.getItem("tarmac.tyre"),
+        layout: window.localStorage.getItem("tarmac.layout"),
+        career: window.localStorage.getItem("tarmac.career"),
+      },
+      podium: { hidden: podium.hidden, children: podium.children.length },
+    };
+  });
+  checkDeep(
+    "charCareerHubSeason2Snapshot",
+    {
+      mode: "hotlap",
+      layout: startLayout,
+      weather: "overcast",
+      tyre: "hard",
+      tyreWear: 0,
+      running: false,
+      raceFinished: false,
+      retired: false,
+      damage: 0,
+      raceClock: 0,
+      lap: 1,
+      progress: 0,
+      speed: 0,
+      paused: false,
+      countdown: 0,
+      bestLap: startBest,
+      car: playerCar,
+      career: { season: 2, round: 1, points: 25, teamId: "aurora", seasonComplete: false },
+    },
+    season2Hub.snap
+  );
+  checkDeep("charCareerHubSeason2State", c25, season2Hub.career);
+  checkDeep("charCareerHubSeason2Stored", c25, JSON.parse(season2Hub.stored.career));
+  checkDeep("charCareerHubSeason2Radio", [], season2Hub.radio);
+  check(
+    "charCareerHubSeason2Garage",
+    season2Hub.stored.weather === "overcast" &&
+      season2Hub.stored.tyre === "hard" &&
+      season2Hub.stored.layout === startLayout &&
+      season2Hub.podium.hidden === true &&
+      season2Hub.podium.children === 0,
+    JSON.stringify({ stored: season2Hub.stored, podium: season2Hub.podium })
+  );
+  checkDeep(
+    "charCareerHubSeason2Chrome",
+    { ...hotlapChromeExpected(), modalHidden: false },
+    await page.evaluate(readChrome)
+  );
+  const hubSeason2Ui = await page.evaluate(readCareerHub);
+  checkDeep("charCareerHubSeason2", expectedHub(c25), hubSeason2Ui);
+  check(
+    "charCareerHubSeason2Objective",
+    hubSeason2Ui.objective.head === "AURORA · TIER 1" &&
+      hubSeason2Ui.objective.label === "Score 165 points" &&
+      hubSeason2Ui.objective.status === "25 / 165 PTS" &&
+      hubSeason2Ui.objective.met === false &&
+      hubSeason2Ui.objective.width === "15%" &&
+      hubSeason2Ui.objective.note === TEAMS.aurora.blurb &&
+      hubSeason2Ui.profile.span === "SEASON 2 · AURORA · #99" &&
+      hubSeason2Ui.startLabel === "START ROUND 2 · MONACO GP" &&
+      hubSeason2Ui.calendar[0]?.cls === "career-round done" &&
+      hubSeason2Ui.calendar[0]?.state === "P1 · 25" &&
+      hubSeason2Ui.calendar[1]?.cls === "career-round next" &&
+      hubSeason2Ui.calendar[1]?.state === "NEXT" &&
+      hubSeason2Ui.offers.buttons.length === 0 &&
+      hubSeason2Ui.offers.note ===
+        `Complete all 24 rounds to open contract talks. ${TEAMS.aurora.blurb}` &&
+      hubSeason2Ui.chipMeta === "TARMAC · #99",
+    JSON.stringify({
+      objective: hubSeason2Ui.objective,
+      profile: hubSeason2Ui.profile.span,
+      startLabel: hubSeason2Ui.startLabel,
+      calendar0: hubSeason2Ui.calendar[0],
+      calendar1: hubSeason2Ui.calendar[1],
+      offers: hubSeason2Ui.offers,
+      chipMeta: hubSeason2Ui.chipMeta,
+    })
+  );
+  await page.click("#career-close");
+  await page.waitForFunction(
+    () => document.getElementById("career-modal").hidden === true,
+    null,
+    { timeout: 5000 }
+  );
+  checkDeep(
+    "charCareerModalClosed",
+    { ...hotlapChromeExpected(), modalHidden: true },
+    await page.evaluate(readChrome)
   );
 } catch (error) {
   failures.push(`script: ${error.stack ?? error.message}`);

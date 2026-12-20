@@ -68,6 +68,8 @@ const summary = {
   browser: null,
   boot: null,
   menuPixels: null,
+  characters: null,
+  characterPixels: null,
   cars: [],
   basis: { js: null, wasm: null },
   hotlap: null,
@@ -314,7 +316,7 @@ async function main() {
       boot.tyreOptions.join(",") === "soft,medium,hard,intermediate,wet" &&
       boot.tyreBadges.join("") === "SMHIW" &&
       boot.weatherOptions.join(",") === "clear,overcast,light_rain,heavy_rain" &&
-      boot.configTabs.join(",") === "paint,wheels,tune,tyres",
+      boot.configTabs.join(",") === "paint,wheels,tune,tyres,driver",
     `weather=${boot.weatherChip}/${boot.weatherLabel}/${boot.weatherGrip} tyre=${boot.tyreRow}/${boot.tyreDot}/${boot.tyreName}/${boot.tyreLife} note="${boot.tyreNote}" tone=${boot.tyreTone} options=${JSON.stringify(boot.tyreOptions)}/${JSON.stringify(boot.weatherOptions)} badges=${JSON.stringify(boot.tyreBadges)} tabs=${JSON.stringify(boot.configTabs)}`
   );
   check(
@@ -393,6 +395,80 @@ async function main() {
     JSON.stringify(summary.basis.wasm)
   );
 
+  // Character studio and career hub work in the production bundle without the
+  // dev hook: the DRIVER tab edits the helmet/profile, the career sheet opens
+  // with a full 24-round calendar, and both survive a reload.
+  const characterRun = await inspectCharacters(page);
+  summary.characters = characterRun.state;
+  summary.characterPixels = characterRun.pixels;
+
+  // Reload for a clean garage and exercise the race-mode grid too.
+  await page.reload({ waitUntil: "load", timeout: 30000 });
+  await page.waitForSelector("#app canvas", { timeout: 15000 });
+  await page.waitForTimeout(600);
+  const restored = await page.evaluate(() => {
+    const parse = (key) => {
+      try {
+        return JSON.parse(window.localStorage.getItem(key) ?? "null");
+      } catch {
+        return null;
+      }
+    };
+    return {
+      chipName: document.getElementById("driver-chip-name")?.textContent ?? null,
+      chipMeta: document.getElementById("driver-chip-meta")?.textContent ?? null,
+      stageName: document.getElementById("stage-driver-name")?.textContent ?? null,
+      stageMeta: document.getElementById("stage-driver-meta")?.textContent ?? null,
+      driver: parse("tarmac.driver"),
+      helmet: parse("tarmac.helmet"),
+      career: parse("tarmac.career"),
+    };
+  });
+  await page.click('.config-tabs [data-tab="driver"]');
+  await page.waitForFunction(
+    () => document.querySelector('.tab-panel[data-panel="driver"]')?.hidden === false,
+    null,
+    { timeout: 5000 }
+  );
+  const restoredTab = await page.evaluate(() => ({
+    name: document.getElementById("driver-name")?.value ?? null,
+    number: document.getElementById("driver-number")?.value ?? null,
+    pattern: document.querySelector("#helmet-pattern-picker .active")?.dataset.helmetPattern ?? null,
+    visor: document.querySelector("#helmet-visor-picker .active")?.dataset.helmetVisor ?? null,
+    primaryHex: document.getElementById("hex-helmet-primary")?.textContent ?? null,
+    previewName: document.getElementById("helmet-preview-name")?.textContent ?? null,
+    previewMeta: document.getElementById("helmet-preview-meta")?.textContent ?? null,
+  }));
+  summary.characters.restored = { ...restored, tab: restoredTab };
+  check(
+    "characters persist across reload",
+    restored.chipName === "ACE TURBO" &&
+      restored.chipMeta === "TARMAC · #99" &&
+      restored.stageName === "ACE TURBO" &&
+      restored.stageMeta === "TARMAC · #99" &&
+      restored.driver?.name === "ACE TURBO" &&
+      restored.driver?.number === 99 &&
+      restored.helmet?.pattern === "chevron" &&
+      restored.helmet?.visor === "gold" &&
+      restored.helmet?.paint === 0x00aaff &&
+      restored.career?.teamId === "arrow" &&
+      restoredTab.name === "ACE TURBO" &&
+      restoredTab.number === "99" &&
+      restoredTab.pattern === "chevron" &&
+      restoredTab.visor === "gold" &&
+      restoredTab.primaryHex === "#00AAFF" &&
+      restoredTab.previewName === "ACE TURBO" &&
+      restoredTab.previewMeta === "TARMAC · #99",
+    JSON.stringify({ restored, restoredTab })
+  );
+  // Return the garage to its default tab before the gameplay checks.
+  await page.click('.config-tabs [data-tab="paint"]');
+  await page.waitForFunction(
+    () => document.querySelector('.tab-panel[data-panel="paint"]')?.hidden === false,
+    null,
+    { timeout: 5000 }
+  );
+
   // Default hotlap flow first: the production failure was reported when
   // starting from the garage, before the race-mode toggle is touched.
   const hotlapRun = await runRaceCheck(page, "hotlap");
@@ -422,6 +498,245 @@ async function main() {
     await saveShot("race-driving.png", raceRun.driveShot);
   }
   checkRaceRun("race", "RACE", summary.race, summary.racePixels);
+}
+
+async function inspectCharacters(page) {
+  await page.click('.config-tabs [data-tab="driver"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.tab-panel[data-panel="driver"]')?.hidden === false &&
+      document.querySelector('.config-tabs [data-tab="driver"]')?.classList.contains("active"),
+    null,
+    { timeout: 5000 }
+  );
+  const tab = await page.evaluate(() => ({
+    tabActive:
+      document.querySelector('.config-tabs [data-tab="driver"]')?.classList.contains("active") ??
+      false,
+    tabSelected:
+      document.querySelector('.config-tabs [data-tab="driver"]')?.getAttribute("aria-selected") ??
+      null,
+    panelHidden: document.querySelector('.tab-panel[data-panel="driver"]')?.hidden ?? null,
+    paintHidden: document.querySelector('.tab-panel[data-panel="paint"]')?.hidden ?? null,
+    patterns: Array.from(
+      document.querySelectorAll("#helmet-pattern-picker [data-helmet-pattern]")
+    ).map((button) => button.dataset.helmetPattern),
+    visors: Array.from(
+      document.querySelectorAll("#helmet-visor-picker [data-helmet-visor]")
+    ).map((button) => button.dataset.helmetVisor),
+    name: document.getElementById("driver-name")?.value ?? null,
+    number: document.getElementById("driver-number")?.value ?? null,
+    chipName: document.getElementById("driver-chip-name")?.textContent ?? null,
+    chipMeta: document.getElementById("driver-chip-meta")?.textContent ?? null,
+    previewName: document.getElementById("helmet-preview-name")?.textContent ?? null,
+    previewSvg: Boolean(document.querySelector("#helmet-preview svg")),
+  }));
+  check(
+    "characters driver tab",
+    tab.tabActive === true &&
+      tab.tabSelected === "true" &&
+      tab.panelHidden === false &&
+      tab.paintHidden === true &&
+      tab.patterns.join(",") === "stripes,split,chevron,band,solid" &&
+      tab.visors.join(",") === "smoke,gold,mirror,blue,red" &&
+      tab.name === "YOU" &&
+      tab.number === "7" &&
+      tab.chipName === "YOU" &&
+      tab.chipMeta === "TARMAC · #7" &&
+      tab.previewName === "YOU" &&
+      tab.previewSvg === true,
+    JSON.stringify(tab)
+  );
+
+  await page.click('#helmet-pattern-picker [data-helmet-pattern="chevron"]');
+  await page.click('#helmet-visor-picker [data-helmet-visor="gold"]');
+  await page.evaluate(() => {
+    for (const [id, value] of [
+      ["helmet-primary", "#00aaff"],
+      ["helmet-secondary", "#f4f3ef"],
+      ["helmet-accent", "#111317"],
+    ]) {
+      const input = document.getElementById(id);
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await page.fill("#driver-name", "ACE TURBO");
+  await page.dispatchEvent("#driver-name", "change");
+  await page.fill("#driver-number", "99");
+  await page.dispatchEvent("#driver-number", "change");
+  await page.waitForTimeout(150);
+  const edit = await page.evaluate(() => {
+    const parse = (key) => {
+      try {
+        return JSON.parse(window.localStorage.getItem(key) ?? "null");
+      } catch {
+        return null;
+      }
+    };
+    return {
+      driver: parse("tarmac.driver"),
+      helmet: parse("tarmac.helmet"),
+      chipName: document.getElementById("driver-chip-name")?.textContent ?? null,
+      chipMeta: document.getElementById("driver-chip-meta")?.textContent ?? null,
+      stageName: document.getElementById("stage-driver-name")?.textContent ?? null,
+      stageMeta: document.getElementById("stage-driver-meta")?.textContent ?? null,
+      previewName: document.getElementById("helmet-preview-name")?.textContent ?? null,
+      previewMeta: document.getElementById("helmet-preview-meta")?.textContent ?? null,
+      nameInput: document.getElementById("driver-name")?.value ?? null,
+      numberInput: document.getElementById("driver-number")?.value ?? null,
+      primaryHex: document.getElementById("hex-helmet-primary")?.textContent ?? null,
+      activePattern:
+        document.querySelector("#helmet-pattern-picker .active")?.dataset.helmetPattern ?? null,
+      activeVisor:
+        document.querySelector("#helmet-visor-picker .active")?.dataset.helmetVisor ?? null,
+      patternPressed:
+        document
+          .querySelector('#helmet-pattern-picker [data-helmet-pattern="chevron"]')
+          ?.getAttribute("aria-pressed") ?? null,
+      visorPressed:
+        document
+          .querySelector('#helmet-visor-picker [data-helmet-visor="gold"]')
+          ?.getAttribute("aria-pressed") ?? null,
+    };
+  });
+  check(
+    "characters helmet and driver",
+    edit.driver?.name === "ACE TURBO" &&
+      edit.driver?.number === 99 &&
+      edit.helmet?.paint === 0x00aaff &&
+      edit.helmet?.secondary === 0xf4f3ef &&
+      edit.helmet?.accent === 0x111317 &&
+      edit.helmet?.pattern === "chevron" &&
+      edit.helmet?.visor === "gold" &&
+      edit.chipName === "ACE TURBO" &&
+      edit.chipMeta === "TARMAC · #99" &&
+      edit.stageName === "ACE TURBO" &&
+      edit.stageMeta === "TARMAC · #99" &&
+      edit.previewName === "ACE TURBO" &&
+      edit.previewMeta === "TARMAC · #99" &&
+      edit.nameInput === "ACE TURBO" &&
+      edit.numberInput === "99" &&
+      edit.primaryHex === "#00AAFF" &&
+      edit.activePattern === "chevron" &&
+      edit.activeVisor === "gold" &&
+      edit.patternPressed === "true" &&
+      edit.visorPressed === "true",
+    JSON.stringify(edit)
+  );
+  const driverShot = await page.screenshot({ type: "png" });
+  if (shotsDir) await saveShot("characters-driver.png", driverShot);
+
+  await page.click("#career-button");
+  await page.waitForFunction(
+    () => document.getElementById("career-modal")?.hidden === false,
+    null,
+    { timeout: 5000 }
+  );
+  await page.waitForTimeout(150);
+  const career = await page.evaluate(() => {
+    const text = (el) => el?.textContent ?? "";
+    const rounds = Array.from(document.querySelectorAll("#career-calendar .career-round"));
+    const readRound = (row) =>
+      row
+        ? {
+            no: text(row.querySelector(".career-round-no")),
+            gp: text(row.querySelector(".career-round-copy b")),
+            cond: text(row.querySelector(".career-round-copy em")),
+            state: text(row.querySelector(".career-round-state")),
+            cls: row.className,
+          }
+        : null;
+    let stored = null;
+    try {
+      const raw = window.localStorage.getItem("tarmac.career");
+      stored = raw ? JSON.parse(raw) : null;
+    } catch {
+      stored = null;
+    }
+    return {
+      modalHidden: document.getElementById("career-modal")?.hidden ?? null,
+      profileName: text(document.querySelector("#career-profile .career-profile-copy b")),
+      profileMeta: text(document.querySelector("#career-profile .career-profile-copy span")),
+      profileSvg: Boolean(document.querySelector("#career-profile .career-profile-helmet svg")),
+      team: text(document.querySelector("#career-profile .career-chip.team")),
+      chips: Array.from(document.querySelectorAll("#career-profile .career-chip")).map(text),
+      objectiveHead: text(document.querySelector("#career-objective .career-objective-head b")),
+      objectiveStatus: text(document.querySelector("#career-objective .career-objective-head em")),
+      offerButtons: document.querySelectorAll("#career-offers .career-offer").length,
+      offerNote: text(document.querySelector("#career-offers .career-objective-note")),
+      standings: document.querySelectorAll("#career-standings .career-standing").length,
+      rivalries: document.querySelectorAll("#career-rivalries .career-rivalry").length,
+      roundCount: rounds.length,
+      first: readRound(rounds[0]),
+      last: readRound(rounds[rounds.length - 1]),
+      startLabel: text(document.getElementById("career-start-label")),
+      startDisabled: document.getElementById("career-start")?.disabled ?? null,
+      stored,
+    };
+  });
+  check(
+    "career hub fresh season",
+    career.modalHidden === false &&
+      career.profileName === "ACE TURBO" &&
+      career.profileMeta === "SEASON 1 · ARROW · #99" &&
+      career.profileSvg === true &&
+      career.team === "ARROW" &&
+      career.chips.join("|") === "ARROW|0 PTS|P12 IN CHAMPIONSHIP|0 WINS|0 PODIUMS|0 TITLES" &&
+      career.objectiveHead === "ARROW · TIER 3" &&
+      career.objectiveStatus === "0 / 18 PTS" &&
+      career.offerButtons === 0 &&
+      career.offerNote.startsWith("Complete all 24 rounds to open contract talks.") &&
+      career.standings === 12 &&
+      career.rivalries === 6 &&
+      career.roundCount === 24 &&
+      career.first?.no === "01" &&
+      career.first?.gp === "ITALIAN GP" &&
+      career.first?.cond === "CLEAR · MEDIUM" &&
+      career.first?.state === "NEXT" &&
+      /career-round next/.test(career.first?.cls ?? "") &&
+      career.last?.no === "24" &&
+      career.last?.gp === "ABU DHABI GP" &&
+      career.last?.cond === "CLEAR · MEDIUM" &&
+      career.last?.state === "--" &&
+      career.startLabel === "START CAREER" &&
+      career.startDisabled === false &&
+      career.stored?.driverName === "ACE TURBO" &&
+      career.stored?.teamId === "arrow" &&
+      career.stored?.season === 1 &&
+      career.stored?.round === 0 &&
+      career.stored?.seasonComplete === false,
+    JSON.stringify(career)
+  );
+  const careerShot = await page.screenshot({ type: "png" });
+  if (shotsDir) await saveShot("characters-career.png", careerShot);
+  const pixels = {
+    driver: await analyzePixels(page, driverShot),
+    career: await analyzePixels(page, careerShot),
+  };
+  check(
+    "characters panels render non-black",
+    isRendered(pixels.driver, { mean: 8, std: 5, nonBlack: 0.25, colors: 20 }) &&
+      isRendered(pixels.career, { mean: 8, std: 5, nonBlack: 0.25, colors: 20 }),
+    `driver=${pixelDetail(pixels.driver)} career=${pixelDetail(pixels.career)}`
+  );
+
+  await page.click("#career-close");
+  await page.waitForFunction(
+    () => document.getElementById("career-modal")?.hidden === true,
+    null,
+    { timeout: 5000 }
+  );
+  const closed = await page.evaluate(() => ({
+    modalHidden: document.getElementById("career-modal")?.hidden ?? null,
+    offerNote: document.querySelector("#career-offers .career-objective-note")?.textContent ?? null,
+  }));
+  check(
+    "career hub closes",
+    closed.modalHidden === true,
+    JSON.stringify(closed)
+  );
+  return { state: { tab, edit, career, closed }, pixels };
 }
 
 function checkRaceRun(label, expectedBadge, state, pixels) {
