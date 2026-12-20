@@ -1160,6 +1160,14 @@
         const GYRO_DEADZONE = 0.04;
         const GYRO_MIN_SENS = 0.5;
         const GYRO_MAX_SENS = 2;
+        // Orientation is a fused gravity reading and trails the wrist; the
+        // raw rotation rate from DeviceMotion lets the controller aim the
+        // steering a few frames ahead while the phone is actually turning.
+        // Steady poses add nothing, so calibrated angles stay exact.
+        const GYRO_LEAD_TIME = 0.06; // seconds of roll predicted from the gyro
+        const GYRO_RATE_LIMIT = (720 * Math.PI) / 180; // rad/s, clamps flick spikes
+        const GYRO_RATE_FLOOR = (2 * Math.PI) / 180; // rad/s, ignores sensor bias
+        const GYRO_MOTION_STALE = 140; // ms without motion data drops the lead
         const LAYOUT_KEY = "tarmac.phone.layout";
         const LAYOUT_DEFAULT = "landscape";
         // An input send is skipped while the socket already has a backlog this
@@ -1184,6 +1192,14 @@
           gyroNeutral: null,
           gyroRaw: null,
           gyroSensitivity: 1,
+          gyroRate: 0, // predicted roll rate (rad/s), positive turns right
+          gyroAlpha: 0, // latest raw rotationRate.alpha (rad/s)
+          gyroSign: -1, // device z rotation -> roll direction (self-checked)
+          gyroSignScore: 0,
+          gyroSignLocked: false,
+          gyroMotionAt: -Infinity,
+          gyroSampleRoll: null,
+          gyroSampleAt: 0,
           gyroLabel: "",
           layout: LAYOUT_DEFAULT,
           pointerId: null,
@@ -1294,6 +1310,7 @@
           if (state.gyro) {
             state.gyroNeutral = null;
             state.gyroRaw = null;
+            clearGyroMotion();
           }
           setSteer(0);
           state.throttle = 0;
@@ -1468,12 +1485,23 @@
           return Math.atan2(-right, up);
         }
 
-        function applyGyroReading(angle) {
+        function clearGyroMotion() {
+          state.gyroRate = 0;
+          state.gyroAlpha = 0;
+          state.gyroMotionAt = -Infinity;
+          state.gyroSampleRoll = null;
+          state.gyroSampleAt = 0;
+        }
+
+        function applyGyroReading(angle, now = performance.now()) {
           if (!state.gyro || angle === null) return;
           state.gyroRaw = angle;
           if (state.gyroNeutral === null) state.gyroNeutral = angle;
           const diff = angle - state.gyroNeutral;
-          const delta = Math.atan2(Math.sin(diff), Math.cos(diff));
+          let delta = Math.atan2(Math.sin(diff), Math.cos(diff));
+          if (now - state.gyroMotionAt <= GYRO_MOTION_STALE) {
+            delta += state.gyroRate * GYRO_LEAD_TIME;
+          }
           let steer = clamp((delta / GYRO_LOCK) * state.gyroSensitivity, -1, 1);
           if (Math.abs(steer) < GYRO_DEADZONE) steer = 0;
           else steer = Math.sign(steer) * ((Math.abs(steer) - GYRO_DEADZONE) / (1 - GYRO_DEADZONE));
@@ -1496,6 +1524,7 @@
           state.gyroLabel = "";
           state.gyroNeutral = null;
           state.gyroRaw = null;
+          clearGyroMotion();
           if (on) state.pointerId = null;
           setSteer(0);
           renderGyroUi();
@@ -1522,10 +1551,22 @@
             steerHint.textContent = "MOTION ACCESS BLOCKED · ALLOW IT IN BROWSER SETTINGS";
           };
           const Orientation = window.DeviceOrientationEvent;
-          if (Orientation && typeof Orientation.requestPermission === "function") {
-            Orientation.requestPermission()
-              .then((permission) => (permission === "granted" ? allowed() : blocked()))
-              .catch(blocked);
+          const Motion = window.DeviceMotionEvent;
+          const request = (Ctor) =>
+            Ctor && typeof Ctor.requestPermission === "function"
+              ? Promise.resolve()
+                  .then(() => Ctor.requestPermission())
+                  .catch(() => "denied")
+              : Promise.resolve("granted");
+          if (
+            (Orientation && typeof Orientation.requestPermission === "function") ||
+            (Motion && typeof Motion.requestPermission === "function")
+          ) {
+            // Ask for both in the same gesture: orientation gives the angle,
+            // motion gives the raw rotation rate that leads it.
+            Promise.all([request(Orientation), request(Motion)]).then(([orientation]) =>
+              orientation === "granted" ? allowed() : blocked()
+            );
           } else {
             allowed();
           }
@@ -1536,6 +1577,7 @@
         // enable gyro while already holding the phone comfortably.
         gyroZeroBtn.addEventListener("click", () => {
           if (!state.gyro) return;
+          clearGyroMotion();
           state.gyroNeutral = state.gyroRaw;
           setSteer(0);
           buzz(14);
@@ -1560,10 +1602,72 @@
           const beta = Number.isFinite(event.beta) ? event.beta : 0;
           const gamma = Number.isFinite(event.gamma) ? event.gamma : 0;
           const roll = gyroRoll(beta, gamma);
+          const now = performance.now();
           // A phone lying flat has no roll signal; centre instead of holding
           // the last steering angle.
-          if (roll === null) setSteer(0);
-          else applyGyroReading(roll);
+          if (roll === null) {
+            clearGyroMotion();
+            setSteer(0);
+            return;
+          }
+          if (state.gyroSampleRoll !== null) {
+            const dt = (now - state.gyroSampleAt) / 1000;
+            if (
+              dt >= 0.004 &&
+              dt <= 0.12 &&
+              now - state.gyroMotionAt <= GYRO_MOTION_STALE
+            ) {
+              // Check once which way the device z-axis rate maps onto our
+              // screen-plane roll, so the lead cannot turn the wrong way on a
+              // browser with an inverted rotationRate convention.
+              if (!state.gyroSignLocked) {
+                const turned = Math.atan2(
+                  Math.sin(roll - state.gyroSampleRoll),
+                  Math.cos(roll - state.gyroSampleRoll)
+                );
+                const observed = turned / dt;
+                if (Math.abs(observed) > 0.8 && Math.abs(state.gyroAlpha) > 0.8) {
+                  const measured = Math.sign(observed * state.gyroAlpha);
+                  state.gyroSignScore += measured === state.gyroSign ? 1 : -1;
+                  if (state.gyroSignScore >= 2) {
+                    state.gyroSignLocked = true;
+                  } else if (state.gyroSignScore <= -2) {
+                    state.gyroSign = measured;
+                    state.gyroSignScore = 0;
+                    state.gyroSignLocked = true;
+                  }
+                }
+              }
+            }
+          }
+          state.gyroSampleRoll = roll;
+          state.gyroSampleAt = now;
+          if (now - state.gyroMotionAt > GYRO_MOTION_STALE) {
+            state.gyroAlpha = 0;
+            state.gyroRate = 0;
+          } else {
+            state.gyroRate = state.gyroSign * state.gyroAlpha;
+          }
+          applyGyroReading(roll, now);
+        });
+
+        // Hardware rotation rate arrives faster and before the orientation
+        // fusion settles. Re-applying the last angle with a short lead turns
+        // phone movement into steering in the same event instead of waiting
+        // for the next fused orientation sample and network/frame round trip.
+        window.addEventListener("devicemotion", (event) => {
+          if (!state.gyro) return;
+          const alphaDeg = Number(event.rotationRate?.alpha);
+          if (!Number.isFinite(alphaDeg)) return;
+          const now = performance.now();
+          const raw = (alphaDeg * Math.PI) / 180;
+          state.gyroAlpha =
+            Math.abs(raw) < GYRO_RATE_FLOOR
+              ? 0
+              : clamp(raw, -GYRO_RATE_LIMIT, GYRO_RATE_LIMIT);
+          state.gyroRate = state.gyroSign * state.gyroAlpha;
+          state.gyroMotionAt = now;
+          if (state.gyroRaw !== null) applyGyroReading(state.gyroRaw, now);
         });
 
         // Rotating the phone to the other orientation changes the screen axes,
@@ -1574,6 +1678,7 @@
           if (!state.gyro) return;
           state.gyroNeutral = null;
           state.gyroRaw = null;
+          clearGyroMotion();
           setSteer(0);
         }
         function handleOrientationChange() {

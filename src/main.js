@@ -5550,6 +5550,19 @@ const rafSamples = [];
 let lastRafMs = performance.now();
 let renderDivider = 1;
 let renderPhase = 0;
+// What the last drawn frame showed. A steering/pedal change forces an early
+// redraw instead of waiting for the render divider, so input never sits out a
+// skipped tick on a high-refresh display.
+const lastRenderedInput = { steer: 0, throttle: 0, brake: 0, handbrake: false };
+
+function inputNeedsFrame(input) {
+  return (
+    input.steer !== lastRenderedInput.steer ||
+    input.throttle !== lastRenderedInput.throttle ||
+    input.brake !== lastRenderedInput.brake ||
+    input.handbrake !== lastRenderedInput.handbrake
+  );
+}
 
 function targetRenderFps() {
   if (photoActive || (replayActive && replayPlaying)) return 60;
@@ -5602,14 +5615,15 @@ function frame(nowMs) {
     renderDivider = divider;
     renderPhase = 0;
   }
-  const shouldRender = renderPhase === 0;
+  let shouldRender = renderPhase === 0;
   renderPhase = renderPhase + 1 >= renderDivider ? 0 : renderPhase + 1;
 
   const input = inputApi.poll();
-  const activeInput =
-    running && !paused && countdown <= 0
-      ? input
-      : { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  const liveInput = running && !paused && countdown <= 0;
+  const activeInput = liveInput
+    ? input
+    : { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  let stepped = false;
 
   if (running && !paused) {
     updateRadio(dt);
@@ -5623,6 +5637,7 @@ function frame(nowMs) {
         simulate(activeInput);
         accumulator -= FIXED_STEP;
         steps += 1;
+        stepped = true;
       }
       if (steps === 10) accumulator = 0;
 
@@ -5704,6 +5719,19 @@ function frame(nowMs) {
     }
   }
   updateGhostVisual(now);
+
+  // Only count a frame as showing the new input once a physics step has
+  // actually applied it; on a high-refresh display some animation frames fall
+  // between two 120 Hz steps and must leave the redraw pending for the next.
+  if (liveInput && stepped) {
+    if (inputNeedsFrame(activeInput)) shouldRender = true;
+    if (shouldRender) {
+      lastRenderedInput.steer = activeInput.steer;
+      lastRenderedInput.throttle = activeInput.throttle;
+      lastRenderedInput.brake = activeInput.brake;
+      lastRenderedInput.handbrake = activeInput.handbrake;
+    }
+  }
 
   // HUD text and the minimap are DOM/canvas work that does not need to run at
   // the full render rate. Capping them leaves the main thread free for physics,

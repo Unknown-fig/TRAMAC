@@ -1459,6 +1459,54 @@ try {
     JSON.stringify(axisChecks)
   );
 
+  // DeviceMotion rotation rate leads the fused orientation: while the phone is
+  // turning, the predicted angle is sent ahead of the measured pose; when the
+  // rotation stops, the lead must vanish and the steady mapping stay exact.
+  await gyroAngle(90);
+  await gyroFire(90, -90);
+  await phonePage.click("#gyro-zero");
+  const gyroLead = await phonePage.evaluate(async () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const turn = (gamma) => {
+      const event = new Event("deviceorientation");
+      Object.defineProperty(event, "beta", { value: 90 });
+      Object.defineProperty(event, "gamma", { value: gamma });
+      window.dispatchEvent(event);
+    };
+    const spin = (alpha) => {
+      const event = new Event("devicemotion");
+      Object.defineProperty(event, "rotationRate", {
+        value: { alpha, beta: 0, gamma: 0 },
+      });
+      window.dispatchEvent(event);
+    };
+    const steer = () => parseFloat(document.getElementById("steer-value").textContent);
+    turn(-90);
+    spin(-90); // 90 deg/s to the right: alpha is negative on the device z axis
+    await wait(24);
+    // The fused pose advanced 90 deg/s * 24 ms = 2.16 deg.
+    turn(-87.84);
+    const predicted = steer();
+    spin(-90);
+    const reapplied = steer();
+    spin(0);
+    const stopped = steer();
+    await wait(30);
+    turn(-87.84);
+    spin(0);
+    const settled = steer();
+    return { predicted, reapplied, stopped, settled };
+  });
+  check(
+    "device motion leads the gyro roll while turning and settles when still",
+    gyroLead.predicted > 0.15 &&
+      gyroLead.predicted < 0.3 &&
+      Math.abs(gyroLead.reapplied - gyroLead.predicted) < 0.001 &&
+      Math.abs(gyroLead.stopped - 0.033) < 0.02 &&
+      Math.abs(gyroLead.settled - 0.033) < 0.02,
+    JSON.stringify(gyroLead)
+  );
+
   await gyroAngle(0);
   const resetSteer = await gyroValue();
   const newNeutral = await gyroFire(90, 30);
