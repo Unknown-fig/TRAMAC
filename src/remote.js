@@ -361,8 +361,9 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   }
 
   function sendStatus(payload) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
     const now = performance.now();
-    if (now - statusSentAt < 100) return;
+    if (now - statusSentAt < 100) return false;
     statusSentAt = now;
     send({
       type: "status",
@@ -396,6 +397,9 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     newRoom: regenerate,
     sendStatus,
     sendEvent,
+    get connected() {
+      return socket?.readyState === WebSocket.OPEN;
+    },
     get state() {
       return { ...state };
     },

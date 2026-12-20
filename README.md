@@ -24,7 +24,7 @@
 | --- | --- |
 | **What** | Single-page 3D racing game, desktop-first, keyboard, wheel/gamepad and phone controller |
 | **Stack** | Three.js, Vite, vanilla JS (no framework), Web Audio, Canvas HUD |
-| **Sim** | Fixed 120 Hz physics loop with an accumulator, render at display rate |
+| **Sim** | Fixed 120 Hz physics loop with an accumulator; WebGL scene paced to the state and locked to display-refresh ticks (60 fps driving/replay/photo, 30 fps garage, 15 fps paused/results) |
 | **Content** | 12 GLB car bodies, 24 hand-authored GP circuit layouts, 11 named rival drivers across 11 teams, 100% procedural scenery |
 | **Persistence** | `localStorage` only: per-car setup, layout, weather, tyre compound, volume, driver profile, helmet, career save, best laps, ghosts, medals, challenge records, mode, difficulty, phone pairing |
 | **Tests** | Node physics suite + headless Playwright flows + feature checks + production build check |
@@ -182,7 +182,7 @@ The phone link is local-network only: the game must be on the same machine as th
 - HUD with lap and tower timing, rev LEDs, speed, gear, throttle/brake bars and surface state.
 - Pause card with Resume and Quit to Garage; quitting resets the race and returns to the studio without reloading.
 - Four-oscillator layered engine (V12, V10, V8, flat-six, kei and EV voices) with exhaust noise, low-pass filter and compressor, plus wind, tyre-scrub, gearshift and impact layers. A filtered crowd bed swells into a synthesized cheer and scattered claps when the lights go out, and hard cornering triggers trackside claps. Volume and mute live in the garage top bar. **No audio files.**
-- Render cost is kept down with an adaptive pixel ratio, a capped device ratio, a smaller shadow map, no shadow casting from distant instanced scenery, and HUD/minimap updates throttled below the render rate.
+- Render cost is kept down on three fronts. The WebGL scene is paced to what the current state can show and locked to integer display ticks (60 fps while driving, replaying or in photo mode; 30 fps for the garage turntable; 15 fps for paused/results backdrops, while DOM menus stay at native refresh), so a 120-240 Hz display no longer renders idle frames several times faster than a 60 Hz one. Scenery animation and rain step only on rendered frames, HUD/minimap DOM work runs at 30 Hz/20 Hz and only during a live unpaused session, audio parameters update at 30 Hz (the Web Audio graph does its own smoothing), and phone telemetry is only built and sent while a phone is actually connected. On top of that, the device pixel ratio is capped at 1.5, the adaptive render scale moves between 0.72 and 1.0 when the average frame misses 60 fps, antialiasing is requested only when the device can afford it, the shadow map is 1536 px, and distant instanced scenery does not cast shadows.
 
 ### Ghosts, medals, challenges, races and replays
 
@@ -196,7 +196,7 @@ The phone link is local-network only: the game must be on the same machine as th
 
 The interesting problems were not rendering the cars. They were making twelve unrelated GLB exports behave as one system, and keeping a browser game frame-rate independent without a full rigid-body sim.
 
-- **Fixed timestep, variable render.** 120 Hz accumulator, render at display rate. Frame-rate independent without the cost of 2 kHz substeps.
+- **Fixed timestep, state-paced render.** 120 Hz accumulator on every tick; the WebGL scene is redrawn only every N display ticks for the current state (60 fps driving/replay/photo, 30 fps garage, 15 fps paused/results), never skipping when the page is already slow. Frame-rate independent on the physics side and no idle CPU burn on high-refresh displays.
 - **Lap validation.** Progress accumulates signed centreline distance, wrapped to the shorter side and clamped per step, so cutting across the infield cannot complete a lap.
 - **Cheap correctness.** A global nearest-point scan over the active layout's 560-760 segments at 120 Hz is ~67k-91k checks per second. That is affordable, and unlike windowed lookups it stays correct through spins and reversing.
 - **Out-of-bounds is explicit.** Each step tests the four car corners against the outer barrier and the closer inner pit wall, pushes the body back inside, cancels outward velocity, scrubs speed on a hard hit, and triggers shake plus a generated impact sound. Two passes settle a corner pinched between walls.

@@ -5533,14 +5533,77 @@ let mapClock = 0;
 let clapClock = 0;
 let controlsClock = 0;
 let telemetryClock = 0;
+let audioClock = 0;
 let frameAvg = 16.7;
 let qualityClock = 0;
+let renderDt = 0;
+
+// ------------------------------------------------------------ render pacing
+// requestAnimationFrame fires at the display refresh rate, which is 120-240 Hz
+// on many laptops and phones. The simulation still steps on every tick, but the
+// WebGL scene only needs redrawing at the pace the current state can show:
+// 60 fps while driving, replaying or framing a photo, 30 fps for the garage
+// turntable, and 15 fps for paused/results backdrops while the DOM menus above
+// them stay at native refresh. Locking to an integer number of display ticks
+// avoids the uneven cadence a plain time-based cap produces.
+const rafSamples = [];
+let lastRafMs = performance.now();
+let renderDivider = 1;
+let renderPhase = 0;
+
+function targetRenderFps() {
+  if (photoActive || (replayActive && replayPlaying)) return 60;
+  if (running && !paused) return 60;
+  if (!running) return 30;
+  return 15;
+}
+
+function sampleRafCadence(nowMs) {
+  const gap = nowMs - lastRafMs;
+  lastRafMs = nowMs;
+  // Ignore hidden-tab gaps and sub-frame timer noise.
+  if (!(gap > 2 && gap < 50)) return;
+  rafSamples.push(gap);
+  if (rafSamples.length > 40) rafSamples.shift();
+}
+
+function nextRenderDivider(targetFps) {
+  if (rafSamples.length < 6) return 1;
+  // The 20th percentile ignores occasional slow frames but tracks the display
+  // cadence. On software-rendered/test ticks that are already slow it yields 1,
+  // so nothing is ever skipped when the page is barely keeping up.
+  const sorted = rafSamples.slice().sort((a, b) => a - b);
+  const tickMs = sorted[Math.floor(sorted.length * 0.2)];
+  if (tickMs * targetFps >= 750) return 1;
+  const nativeFps = 1000 / tickMs;
+  let divider = Math.max(1, Math.round(nativeFps / targetFps));
+  if (nativeFps / divider < targetFps * 0.9) divider = Math.max(1, divider - 1);
+  return divider;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  // Returning to the tab: drop the stale gap and restart the frame clock.
+  last = performance.now() / 1000;
+  lastRafMs = performance.now();
+  rafSamples.length = 0;
+});
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
   const now = nowMs / 1000;
   const dt = Math.min(now - last, 0.1);
   last = now;
+  renderDt += dt;
+  sampleRafCadence(nowMs);
+
+  const divider = nextRenderDivider(targetRenderFps());
+  if (divider !== renderDivider) {
+    renderDivider = divider;
+    renderPhase = 0;
+  }
+  const shouldRender = renderPhase === 0;
+  renderPhase = renderPhase + 1 >= renderDivider ? 0 : renderPhase + 1;
 
   const input = inputApi.poll();
   const activeInput =
@@ -5621,7 +5684,6 @@ function frame(nowMs) {
   impactFx.update(dt);
   updateGoFlash(dt);
   sceneryClock += dt;
-  track.animate(dt, sceneryClock);
 
   if (replayActive) {
     updateReplay(dt);
@@ -5644,15 +5706,17 @@ function frame(nowMs) {
   updateGhostVisual(now);
 
   // HUD text and the minimap are DOM/canvas work that does not need to run at
-  // the full render rate. Capping them leaves the main thread free for physics.
+  // the full render rate. Capping them leaves the main thread free for physics,
+  // and they only exist during a live, unpaused track session anyway.
+  const hudLive = running && !paused;
   hudClock += dt;
   if (hudClock >= 1 / 30) {
-    updateHud(input);
+    if (hudLive) updateHud(input);
     hudClock = 0;
   }
   mapClock += dt;
   if (mapClock >= 1 / 20) {
-    drawMinimap();
+    if (hudLive) drawMinimap();
     mapClock = 0;
   }
 
@@ -5666,17 +5730,20 @@ function frame(nowMs) {
   telemetryClock += dt;
   if (telemetryClock >= 1 / 10) {
     telemetryClock = 0;
-    const kmh = Math.round(carState.speed * 3.6);
-    remote.sendStatus({
-      speed: kmh,
-      gear: kmh < 1 ? 0 : gearInfo(kmh).gear,
-      lap,
-      lapTime: lapStart === null ? 0 : raceClock - lapStart,
-      running,
-      paused,
-      countdown,
-      surface: currentSurface,
-    });
+    // Only build and send telemetry when a phone is actually linked.
+    if (remote.connected) {
+      const kmh = Math.round(carState.speed * 3.6);
+      remote.sendStatus({
+        speed: kmh,
+        gear: kmh < 1 ? 0 : gearInfo(kmh).gear,
+        lap,
+        lapTime: lapStart === null ? 0 : raceClock - lapStart,
+        running,
+        paused,
+        countdown,
+        surface: currentSurface,
+      });
+    }
   }
 
   const steerAngle =
@@ -5710,16 +5777,22 @@ function frame(nowMs) {
     clapClock = Math.min(clapClock, 0);
   }
 
-  if (replayActive || photoActive) {
-    audio.update({ rpm: 0, throttle: 0, speed: 0, slip: 0, corner: 0 });
-  } else {
-    audio.update({
-      rpm: engineRpm,
-      throttle: activeInput.throttle,
-      speed: Math.min(carState.speed / MAX_SPEED, 1),
-      slip: Math.min(Math.abs(carState.vR) / 11, 1),
-      corner: cornerLoad,
-    });
+  // The Web Audio graph smooths parameters with its own time constants, so a
+  // 30 Hz control rate is indistinguishable from per-refresh updates here.
+  audioClock += dt;
+  if (audioClock >= 1 / 30) {
+    audioClock = 0;
+    if (replayActive || photoActive) {
+      audio.update({ rpm: 0, throttle: 0, speed: 0, slip: 0, corner: 0 });
+    } else {
+      audio.update({
+        rpm: engineRpm,
+        throttle: activeInput.throttle,
+        speed: Math.min(carState.speed / MAX_SPEED, 1),
+        slip: Math.min(Math.abs(carState.vR) / 11, 1),
+        corner: cornerLoad,
+      });
+    }
   }
 
   // Adaptive resolution: one step down when the average frame misses 60 fps,
@@ -5737,17 +5810,22 @@ function frame(nowMs) {
     }
   }
 
-  sky.position.copy(camera.position);
-  // Follow the rendered car, not the physics state: replay and photo mode can
-  // pose the model away from the live simulation.
-  const focus = carModel.group.position;
-  sun.position.set(focus.x + 115, focus.y + 165, focus.z + 62);
-  sun.target.position.copy(focus);
-  fill.position.set(focus.x - 90, focus.y + 70, focus.z - 110);
-  fill.target.position.copy(focus);
-  weatherFx.update(dt, focus);
+  if (shouldRender) {
+    sky.position.copy(camera.position);
+    // Follow the rendered car, not the physics state: replay and photo mode can
+    // pose the model away from the live simulation.
+    const focus = carModel.group.position;
+    sun.position.set(focus.x + 115, focus.y + 165, focus.z + 62);
+    sun.target.position.copy(focus);
+    fill.position.set(focus.x - 90, focus.y + 70, focus.z - 110);
+    fill.target.position.copy(focus);
+    // Scenery and weather only need stepping at the rendered cadence.
+    track.animate(renderDt, sceneryClock);
+    weatherFx.update(renderDt, focus);
 
-  renderer.render(scene, camera);
+    renderer.render(scene, camera);
+    renderDt = 0;
+  }
 }
 
 requestAnimationFrame(frame);
