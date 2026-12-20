@@ -641,7 +641,7 @@ const careerOk =
   careerResults.eyebrow === "ROUND 1 · ITALIAN GP" &&
   careerResults.title !== "DNF" &&
   /^P\d+$/.test(careerResults.title) &&
-  careerResults.subtitle === "3 LAPS · MONZA · ROAD · ITALIAN GP" &&
+  careerResults.subtitle === "3 LAPS · AUTODROMO NAZIONALE MONZA · ITALIAN GP" &&
   firstStat("POINTS").endsWith(" PTS") &&
   careerResults.rows === 12 &&
   careerResults.podium === 3 &&

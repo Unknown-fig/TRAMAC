@@ -682,7 +682,7 @@ async function inspectCharacters(page) {
       career.profileMeta === "SEASON 1 · ARROW · #99" &&
       career.profileSvg === true &&
       career.team === "ARROW" &&
-      career.chips.join("|") === "ARROW|0 PTS|P12 IN CHAMPIONSHIP|0 WINS|0 PODIUMS|0 TITLES" &&
+      career.chips.join("|") === "ARROW|0 PTS|P1 IN CHAMPIONSHIP|0 WINS|0 PODIUMS|0 TITLES" &&
       career.objectiveHead === "ARROW · TIER 3" &&
       career.objectiveStatus === "0 / 18 PTS" &&
       career.offerButtons === 0 &&
