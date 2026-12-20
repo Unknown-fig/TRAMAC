@@ -2981,7 +2981,13 @@ try {
 
   await page.evaluate(() => window.__tarmac.skipCountdown());
   await page.keyboard.down("w");
-  await page.waitForTimeout(1800);
+  // The replay buffer samples at 10 Hz off rendered frames. Under software
+  // rendering a fixed wall-clock wait can miss the second sample, so hold the
+  // throttle until the buffer actually unlocks, then pause.
+  await page.waitForFunction(() => window.__tarmac.replayInfo.frames >= 2, null, {
+    timeout: 30000,
+    polling: 100,
+  });
   await page.keyboard.up("w");
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.__tarmac.snapshot().paused, null, { timeout: 15000 });
