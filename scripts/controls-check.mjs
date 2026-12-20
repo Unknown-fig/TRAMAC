@@ -289,6 +289,7 @@ try {
     "remote input merges into diagnostics",
     merged.remote.active &&
       merged.merged.steer === 0.8 &&
+      merged.merged.steerAnalog === true &&
       merged.merged.throttle === 1 &&
       merged.merged.handbrake === true
   );
@@ -621,6 +622,23 @@ try {
   // send pointer input through the same relay.
   phonePage = await context.newPage();
   await phonePage.setViewportSize({ width: 390, height: 844 });
+  // Record outgoing input frames (re-applied on every reload) so the gyro block
+  // can assert a tilt is pushed the moment it happens, not on the 30 Hz tick.
+  await phonePage.addInitScript(() => {
+    window.__phoneSent = [];
+    const originalSend = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      try {
+        const message = JSON.parse(data);
+        if (message.type === "input") {
+          window.__phoneSent.push({ t: performance.now(), steer: message.steer });
+        }
+      } catch {
+        /* non-JSON frames are not ours */
+      }
+      return originalSend.call(this, data);
+    };
+  });
   const phoneErrors = [];
   phonePage.on("console", (msg) => {
     if (msg.type() === "error") phoneErrors.push(`console: ${msg.text()}`);
@@ -1340,6 +1358,37 @@ try {
     polling: 100,
   });
   check("gyro steering reaches the game", true);
+
+  const sendTiming = await phonePage.evaluate(async () => {
+    const sent = window.__phoneSent;
+    sent.length = 0;
+    const fire = (gamma) => {
+      const event = new Event("deviceorientation");
+      Object.defineProperty(event, "beta", { value: 90 });
+      Object.defineProperty(event, "gamma", { value: gamma });
+      window.dispatchEvent(event);
+    };
+    const started = performance.now();
+    fire(-105);
+    const immediate = sent.filter((entry) => entry.t >= started);
+    const first = immediate[0] ?? null;
+    // Restore the pose the ZERO check below expects to calibrate from.
+    fire(-108);
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    return {
+      firstDelay: first ? Number((first.t - started).toFixed(2)) : null,
+      firstSteer: first?.steer ?? null,
+      steerText: document.getElementById("steer-value").textContent,
+    };
+  });
+  check(
+    "gyro tilt is sent as it happens, not on the 30 Hz keepalive",
+    sendTiming.firstDelay !== null &&
+      sendTiming.firstDelay < 8 &&
+      Math.abs(sendTiming.firstSteer + 0.479) < 0.01 &&
+      Math.abs(parseFloat(sendTiming.steerText) + 0.583) < 0.01,
+    JSON.stringify(sendTiming)
+  );
 
   await phonePage.click("#gyro-zero");
   const zeroPose = await gyroValue();

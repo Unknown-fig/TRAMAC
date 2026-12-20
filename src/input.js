@@ -303,19 +303,26 @@ function freshRemote() {
   return { ...remoteState, active: true };
 }
 
-function strongestSteer(...values) {
-  let best = 0;
-  for (const value of values) {
-    if (Math.abs(value) > Math.abs(best)) best = value;
-  }
-  return best;
-}
-
+// Analog sources (gamepad stick, wheel, phone gyro/touch) are already
+// proportioned by the player, so the merged state flags them for direct
+// steering; binary keyboard input keeps the physics ramp.
 function mergeStates(keyboard, pad, remote) {
+  let steer = keyboard.steer;
+  let steerAnalog = false;
+  const analogSteer =
+    Math.abs(pad.steer) >= Math.abs(remote.steer) ? pad.steer : remote.steer;
+  if (Math.abs(analogSteer) > Math.abs(steer)) {
+    steer = analogSteer;
+    steerAnalog = true;
+  } else if ((pad.connected || remote.active) && steer === 0) {
+    // A centred stick or recentred phone still steers straight to zero.
+    steerAnalog = true;
+  }
   return {
     throttle: Math.max(keyboard.throttle, pad.throttle, remote.throttle),
     brake: Math.max(keyboard.brake, pad.brake, remote.brake),
-    steer: strongestSteer(keyboard.steer, pad.steer, remote.steer),
+    steer,
+    steerAnalog,
     handbrake: keyboard.handbrake || pad.handbrake || remote.handbrake,
   };
 }

@@ -1162,6 +1162,9 @@
         const GYRO_MAX_SENS = 2;
         const LAYOUT_KEY = "tarmac.phone.layout";
         const LAYOUT_DEFAULT = "landscape";
+        // An input send is skipped while the socket already has a backlog this
+        // large; the keepalive below retries the latest pose until it drains.
+        const INPUT_BUFFER_LIMIT = 16384;
 
         const state = {
           room: "",
@@ -1186,6 +1189,7 @@
           pointerId: null,
           interacted: false,
         };
+        let lastInputSentAt = -Infinity;
 
         try {
           const storedSens = parseFloat(localStorage.getItem("tarmac.phone.gyroSens"));
@@ -1276,9 +1280,12 @@
         }
 
         function setSteer(value) {
-          state.steer = clamp(value, -1, 1);
+          const next = clamp(value, -1, 1);
+          const changed = next !== state.steer;
+          state.steer = next;
           wheelKnob.style.transform = `translate(calc(-50% + ${state.steer * 54}%), -50%) rotate(${state.steer * 32}deg)`;
           steerValue.textContent = state.steer.toFixed(2);
+          if (changed) sendInput();
         }
 
         function resetInputs() {
@@ -1297,6 +1304,7 @@
           handbrakeEl.classList.remove("on");
           throttleEl.querySelector("b").textContent = "0%";
           brakeEl.querySelector("b").textContent = "0%";
+          sendInput();
         }
 
         function resetTelemetry() {
@@ -1348,15 +1356,19 @@
           const on = (event) => {
             event.preventDefault();
             element.setPointerCapture?.(event.pointerId);
+            if (state[key] === 1) return;
             state[key] = 1;
             element.classList.add("active");
             element.querySelector("b").textContent = "100%";
+            sendInput();
           };
           const off = (event) => {
             event.preventDefault();
+            if (state[key] === 0) return;
             state[key] = 0;
             element.classList.remove("active");
             element.querySelector("b").textContent = "0%";
+            sendInput();
           };
           element.addEventListener("pointerdown", on);
           element.addEventListener("pointerup", off);
@@ -1370,12 +1382,16 @@
 
         const brakeHold = (event) => {
           event.preventDefault();
+          if (state.handbrake) return;
           state.handbrake = true;
           handbrakeEl.classList.add("on");
+          sendInput();
         };
         const brakeRelease = () => {
+          if (!state.handbrake) return;
           state.handbrake = false;
           handbrakeEl.classList.remove("on");
+          sendInput();
         };
         handbrakeEl.addEventListener("pointerdown", brakeHold);
         handbrakeEl.addEventListener("pointerup", brakeRelease);
@@ -1388,6 +1404,28 @@
             return true;
           }
           return false;
+        }
+
+        function inputPayload() {
+          return {
+            type: "input",
+            steer: state.steer,
+            throttle: state.throttle,
+            brake: state.brake,
+            handbrake: state.handbrake,
+          };
+        }
+
+        // Steering and pedal changes go out in the same task they happen, so a
+        // gyro tilt or touch never waits for a timer tick to reach the game.
+        // A backed-up socket skips sends and lets the keepalive retry.
+        function sendInput() {
+          const socket = state.socket;
+          if (!state.connected || socket?.readyState !== WebSocket.OPEN) return false;
+          if (socket.bufferedAmount > INPUT_BUFFER_LIMIT) return false;
+          if (!send(inputPayload())) return false;
+          lastInputSentAt = performance.now();
+          return true;
         }
 
         function command(name) {
@@ -1556,13 +1594,9 @@
           if (state.sendTimer) return;
           state.sendTimer = window.setInterval(() => {
             if (!state.connected) return;
-            send({
-              type: "input",
-              steer: state.steer,
-              throttle: state.throttle,
-              brake: state.brake,
-              handbrake: state.handbrake,
-            });
+            // Keepalive: changes are already pushed as they happen, and this
+            // refreshes a steady pose at ~30 Hz so the link never goes stale.
+            if (performance.now() - lastInputSentAt >= 30) sendInput();
           }, 33);
         }
 

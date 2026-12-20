@@ -37,6 +37,18 @@ car = createCarState();
 run(car, { throttle: 1, steer: 1 }, SURFACES.road, 3);
 check("steer right rotates heading negative", car.heading < -0.2, `heading ${car.heading.toFixed(2)} rad`);
 
+// Analog steering (gyro, stick, wheel) lands on the wheels at once; keyboard
+// input keeps the input ramp.
+const analogCar = createCarState();
+stepCar(analogCar, { steer: 1, steerAnalog: true }, DT, SURFACES.road);
+const keyedCar = createCarState();
+stepCar(keyedCar, { steer: 1 }, DT, SURFACES.road);
+check(
+  "analog steering applies immediately and keys keep the ramp",
+  analogCar.steer === 1 && keyedCar.steer > 0 && keyedCar.steer < 0.1,
+  `analog ${analogCar.steer} key ${keyedCar.steer.toFixed(3)}`
+);
+
 // Lateral slip stays bounded at speed.
 car = createCarState();
 run(car, { throttle: 1 }, SURFACES.road, 12);

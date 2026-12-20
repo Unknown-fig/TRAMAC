@@ -69,10 +69,16 @@ export function stepCar(
   const brakes = clamp(tuning?.brakes ?? 1, 0.3, 1.6);
   const steering = clamp(tuning?.steering ?? 1, 0.6, 1.6);
 
-  // Steering wheel: quick to centre, slower to apply lock.
-  const steerRate =
-    (steerTarget === 0 ? CAR.steerRate * 1.8 : CAR.steerRate) * steering;
-  state.steer = approach(state.steer, steerTarget, steerRate * dt);
+  // Analog steering (phone gyro/touch, wheel, stick) is already proportioned
+  // by the player, so it sets the wheels directly. Binary keys keep the input
+  // ramp: quick to centre, slower to apply lock.
+  if (input.steerAnalog) {
+    state.steer = steerTarget;
+  } else {
+    const steerRate =
+      (steerTarget === 0 ? CAR.steerRate * 1.8 : CAR.steerRate) * steering;
+    state.steer = approach(state.steer, steerTarget, steerRate * dt);
+  }
 
   const sin = Math.sin(state.heading);
   const cos = Math.cos(state.heading);
