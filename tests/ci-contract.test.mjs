@@ -54,7 +54,7 @@ function runCommands(text) {
 
 test("package scripts pin the Phase 1 gates and keep existing scripts", () => {
   const scripts = pkg.scripts ?? {};
-  assert.equal(scripts["test:unit"], "node --test tests");
+  assert.equal(scripts["test:unit"], 'node --test "tests/*.test.mjs"');
   assert.equal(scripts.bench, "node scripts/bench.mjs");
   assert.equal(scripts["test:foundation"], "node scripts/foundation-check.mjs");
 

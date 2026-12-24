@@ -1,6 +1,6 @@
 ---
 phase: 01-foundation-trust-focus-ci-gates
-verified: 2026-12-24T20:27:00Z
+verified: 2026-12-24T20:42:00Z
 status: passed
 score: 20/20 must-haves verified
 behavior_unverified: 0
@@ -55,13 +55,13 @@ covered_files:
   - tests/harness.test.mjs
   - tests/persistence.test.mjs
   - tests/track-query.test.mjs
-covered_digest: "v4:sha256:2c880f0b4d495ff4401ff2f68c46ad235ef02b2d1f13aeec13ec3d97c3d77d26"
+covered_digest: "v4:sha256:105d4b33d91c0c0d987bc5b1c95c009c3e435d65485cd1acd5d836b1dcf7cb88"
 ---
 
 # Phase 1: Foundation — Trust, Focus & CI Gates Verification Report
 
 **Phase Goal:** Make TARMAC's baseline trustworthy before feature work: typing and modals never trigger driving or race hotkeys, the phone relay rejects hostile requests without crashing, storage and WebGL failures surface clearly instead of failing silently, and browser suites, bounded caches and a recorded benchmark gate every later phase.
-**Verified:** 2026-12-24T20:27:00Z
+**Verified:** 2026-12-24T20:42:00Z
 **Status:** passed
 
 ## Goal Achievement
@@ -146,14 +146,16 @@ covered_digest: "v4:sha256:2c880f0b4d495ff4401ff2f68c46ad235ef02b2d1f13aeec13ec3
 
 ## Full Gate Verification Run (local, 2026-12-25)
 
-- `npm run test:unit` → 78 pass, 0 fail
-- `npm run smoke` → all 9 checks passed
+- `npm run test:unit` → 78 pass, 0 fail (also re-run under Node 22: 78 pass, 0 fail)
+- `npm run smoke` → all 9 checks passed (also re-run under Node 22)
 - `npm run build -- --base=/TRAMAC/` → built
 - `npm run test:controls` → 152/152 checks passed
 - `npm run test:features` → `ok: true`, `failures: []`, `errors: []`
 - `npm run test:foundation` → `ok: true`, 74/74 checks, `failures: []`
 - `npm run check:prod -- --dist dist` → `ok: true` (12 cars, 24 layouts, no errors)
-- `npm run bench -- --check` → PASS
+- `npm run bench -- --check` → PASS (also re-run under Node 22)
+
+**Post-push CI correction:** CI run #20 on `fec408e` failed at `Unit tests` because the original `test:unit` script (`node --test tests`) passes a directory argument that Node 22 rejects (`Cannot find module .../tests`; Node 26 accepts it). `test:unit` now runs `node --test "tests/*.test.mjs"` (explicit Node-supported glob, verified cross-platform on Windows and Node 22.24), `tests/ci-contract.test.mjs` pins the new command, and 01-01/01-06 summaries record the deviation. No runtime dependencies or existing scripts were changed beyond this command form.
 
 ## Anti-Patterns Found
 

@@ -14,7 +14,7 @@ requirements:
 - Added `tests/browser-resolver.test.mjs` and `tests/harness.test.mjs`; both pass under `node --test`.
 - Migrated `scripts/features-check.mjs` to the shared resolver/harness: self-hosted ephemeral Vite + relay, fresh context with injected relay ports, error collector, replaced all hardcoded `localhost:5173` navigations with the harness base URL, full `finally` cleanup.
 - Migrated `scripts/prod-check.mjs` to `getBrowserExecutable`/`launchChromium`, removed local `findBrowser`, kept `/TRAMAC/` static server, `--dist` and `--shots` behavior.
-- Added `test:unit` (`node --test tests`) to `package.json`.
+- Added `test:unit` (`node --test tests`, later tightened in 01-06 to `node --test "tests/*.test.mjs"` because CI's Node 22 rejects directory arguments for `--test`) to `package.json`.
 
 ## Verification
 - `node --test tests/browser-resolver.test.mjs tests/harness.test.mjs` -> 11 pass, 0 fail.
