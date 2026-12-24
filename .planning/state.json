@@ -6,7 +6,7 @@
     {
       "number": "1",
       "name": "Foundation — Trust, Focus & CI Gates",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "2",
@@ -46,8 +46,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 1 of 8 · 0% · executing"
+    "label": "Advance to the next step (plan phase 2)",
+    "reason": "Phase 2 of 8 — needs a plan"
   },
-  "updated_at": "2026-12-24T13:00:38.629Z"
+  "updated_at": "2026-12-24T20:27:29.421Z"
 }

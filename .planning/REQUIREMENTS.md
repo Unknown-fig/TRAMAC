@@ -11,12 +11,12 @@ Requirements for the first gap-closing release. Static-first (no backend for cor
 
 ### Foundation & Quality
 
-- [ ] **QUAL-01**: Typing in garage/profile text inputs and using open modals never steers or triggers race hotkeys, and race hotkeys fire only in active driving context
-- [ ] **QUAL-02**: Controller relay rejects malformed URL paths with 400 without crashing, serves only files inside the public root, matches its room-code rules to the controller page, requires a valid pairing token/Origin for WebSocket pairing, trims `/api/info` disclosure, and rate-limits requests
-- [ ] **QUAL-03**: When browser storage writes fail (quota, private mode, blocked), the game keeps running and shows a non-blocking warning banner instead of failing silently
-- [ ] **QUAL-04**: A WebGL-unavailable start shows a readable fallback screen, and a lost WebGL context recovers or explains the failure instead of leaving a blank canvas
-- [ ] **QUAL-05**: CI runs `smoke`, `build`, `test:controls`, `test:features` and `check:prod` on pull requests, with deterministic headless browser setup and test data isolation
-- [ ] **QUAL-06**: Car-model and track caches are bounded with eviction, nearest-track-segment lookup uses a cached/local window, and a reproducible baseline benchmark is recorded before physics work starts
+- [x] **QUAL-01**: Typing in garage/profile text inputs and using open modals never steers or triggers race hotkeys, and race hotkeys fire only in active driving context
+- [x] **QUAL-02**: Controller relay rejects malformed URL paths with 400 without crashing, serves only files inside the public root, matches its room-code rules to the controller page, requires a valid pairing token/Origin for WebSocket pairing, trims `/api/info` disclosure, and rate-limits requests
+- [x] **QUAL-03**: When browser storage writes fail (quota, private mode, blocked), the game keeps running and shows a non-blocking warning banner instead of failing silently
+- [x] **QUAL-04**: A WebGL-unavailable start shows a readable fallback screen, and a lost WebGL context recovers or explains the failure instead of leaving a blank canvas
+- [x] **QUAL-05**: CI runs `smoke`, `build`, `test:controls`, `test:features` and `check:prod` on pull requests, with deterministic headless browser setup and test data isolation
+- [x] **QUAL-06**: Car-model and track caches are bounded with eviction, nearest-track-segment lookup uses a cached/local window, and a reproducible baseline benchmark is recorded before physics work starts
 
 ### Vehicle Dynamics, Assists & Tyres
 
@@ -119,12 +119,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| QUAL-01 | Phase 1 | Pending |
-| QUAL-02 | Phase 1 | Pending |
-| QUAL-03 | Phase 1 | Pending |
-| QUAL-04 | Phase 1 | Pending |
-| QUAL-05 | Phase 1 | Pending |
-| QUAL-06 | Phase 1 | Pending |
+| QUAL-01 | Phase 1 | Complete |
+| QUAL-02 | Phase 1 | Complete |
+| QUAL-03 | Phase 1 | Complete |
+| QUAL-04 | Phase 1 | Complete |
+| QUAL-05 | Phase 1 | Complete |
+| QUAL-06 | Phase 1 | Complete |
 | PHYS-01 | Phase 3 | Pending |
 | PHYS-02 | Phase 2 | Pending |
 | PHYS-03 | Phase 3 | Pending |
@@ -158,4 +158,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-12-24*
-*Last updated: 2026-12-24 after roadmap creation*
+*Last updated: 2026-12-25 — Phase 1 complete (QUAL-01..QUAL-06 verified)*

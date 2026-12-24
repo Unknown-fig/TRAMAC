@@ -12,7 +12,7 @@ Close TARMAC's LibreCorsa feature gap in eight verified, feature-complete phases
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation — Trust, Focus & CI Gates** - Context-aware input, hardened phone relay, storage/WebGL fallback surfaces, browser CI gates and bounded caches with a recorded baseline
+- [x] **Phase 1: Foundation — Trust, Focus & CI Gates** - Context-aware input, hardened phone relay, storage/WebGL fallback surfaces, browser CI gates and bounded caches with a recorded baseline (completed 2026-12-25)
 - [ ] **Phase 2: Assists, Realism Presets & Per-Car Profiles** - Tunable TC/ABS/steering assists, Casual/Standard/Full presets and distinct pure physics profiles for all 12 cars
 - [ ] **Phase 3: High-Rate Dynamics Kernel, Slip Tyres, Surfaces & Validation** - Higher-rate load-transfer kernel, slip-based tyres, surface/track-limit effects and deterministic physics validation
 - [ ] **Phase 4: Dynamic Weather, Thermal Tyres & Track Evolution** - Seeded evolving weather, drying/rubbering track state, thermal tyres for five compounds and budgeted rain presentation
@@ -34,7 +34,13 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. When storage writes fail (quota, private mode, blocked), the game keeps running and shows a non-blocking warning banner instead of failing silently; a WebGL-unavailable start shows a readable fallback screen and a lost WebGL context recovers or explains the failure instead of leaving a blank canvas.
   4. CI runs `smoke`, `build`, `test:controls`, `test:features` and `check:prod` on pull requests with deterministic headless Chromium, isolated storage and ports, zero console/page errors, and no dependency on a local dev server or a pre-installed Edge.
   5. Car-model and track caches are bounded with eviction, nearest-track-segment lookup uses a cached/local window, and a reproducible baseline benchmark is recorded in the repo before any physics-rate work begins.
-**Plans:** TBD
+**Plans:** 6/6 plans complete
+- [x] 01-01-PLAN.md
+- [x] 01-02-PLAN.md
+- [x] 01-03-PLAN.md
+- [x] 01-04-PLAN.md
+- [x] 01-05-PLAN.md
+- [x] 01-06-PLAN.md
 **UI hint**: yes
 
 ### Phase 2: Assists, Realism Presets & Per-Car Profiles
@@ -144,7 +150,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation — Trust, Focus & CI Gates | 0/TBD | Not started | - |
+| 1. Foundation — Trust, Focus & CI Gates | 6/6 | Complete    | 2026-12-25 |
 | 2. Assists, Realism Presets & Per-Car Profiles | 0/TBD | Not started | - |
 | 3. High-Rate Dynamics Kernel, Slip Tyres, Surfaces & Validation | 0/TBD | Not started | - |
 | 4. Dynamic Weather, Thermal Tyres & Track Evolution | 0/TBD | Not started | - |
