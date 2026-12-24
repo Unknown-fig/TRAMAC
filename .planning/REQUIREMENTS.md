@@ -119,13 +119,43 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| _To be populated by the roadmapper_ | — | — |
+| QUAL-01 | Phase 1 | Pending |
+| QUAL-02 | Phase 1 | Pending |
+| QUAL-03 | Phase 1 | Pending |
+| QUAL-04 | Phase 1 | Pending |
+| QUAL-05 | Phase 1 | Pending |
+| QUAL-06 | Phase 1 | Pending |
+| PHYS-01 | Phase 3 | Pending |
+| PHYS-02 | Phase 2 | Pending |
+| PHYS-03 | Phase 3 | Pending |
+| PHYS-07 | Phase 3 | Pending |
+| PHYS-08 | Phase 2 | Pending |
+| PHYS-09 | Phase 3 | Pending |
+| WX-01 | Phase 4 | Pending |
+| WX-02 | Phase 4 | Pending |
+| WX-04 | Phase 4 | Pending |
+| PHYS-04 | Phase 4 | Pending |
+| RACE-02 | Phase 5 | Pending |
+| RACE-04 | Phase 5 | Pending |
+| RACE-05 | Phase 5 | Pending |
+| PRACT-01 | Phase 6 | Pending |
+| PRACT-02 | Phase 6 | Pending |
+| PRACT-04 | Phase 6 | Pending |
+| PRACT-05 | Phase 6 | Pending |
+| CAR-04 | Phase 6 | Pending |
+| HUD-01 | Phase 7 | Pending |
+| HUD-04 | Phase 7 | Pending |
+| CTRL-01 | Phase 8 | Pending |
+| CTRL-03 | Phase 8 | Pending |
+| PLAT-01 | Phase 8 | Pending |
+| PLAT-03 | Phase 8 | Pending |
 
-**Coverage:**
+**Coverage:** 30 total / 30 mapped / 0 unmapped ✓
+
 - v1 requirements: 30 total
-- Mapped to phases: 0
-- Unmapped: 30 ⚠️ (pending roadmap)
+- Mapped to phases: 30
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-24*
-*Last updated: 2026-12-24 after initial definition from project research*
+*Last updated: 2026-12-24 after roadmap creation*
