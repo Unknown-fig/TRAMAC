@@ -12,6 +12,7 @@
     "diag": "node scripts/diag.mjs",
     "test:controls": "node scripts/controls-check.mjs",
     "test:features": "node scripts/features-check.mjs",
+    "test:unit": "node --test tests",
     "controller": "node scripts/controller-server.mjs",
     "check:prod": "node scripts/prod-check.mjs"
   },

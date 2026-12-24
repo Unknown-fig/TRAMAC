@@ -1,6 +1,14 @@
 import { chromium } from "playwright-core";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { fileURLToPath } from "node:url";
+import { launchChromium } from "./browser.mjs";
+import {
+  applyPageConfig,
+  attachErrorCollector,
+  startRelay,
+  startViteDevServer,
+} from "./test-harness.mjs";
 import {
   challengeFor,
   challengeFromSearch,
@@ -785,7 +793,7 @@ function readShareCard() {
 }
 
 async function reloadPage() {
-  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.goto(baseUrl, { waitUntil: "load" });
   await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
   await page
     .waitForFunction(
@@ -856,6 +864,14 @@ async function runShareCheck(name, expectedFilename) {
 
 const failures = [];
 const results = {};
+let baseUrl = "";
+let browser = null;
+let context = null;
+let page = null;
+let viteServer = null;
+let relayServer = null;
+let collector = null;
+let errors = [];
 function check(name, value, detail) {
   results[name] = Boolean(value);
   if (!value) failures.push(detail ?? name);
@@ -2529,29 +2545,24 @@ check(
 
 // ---------------------------------------------------------------- browser
 
-const executablePath = [
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-].find((path) => existsSync(path));
-if (!executablePath) {
-  console.error("edge not found");
-  process.exit(1);
-}
-
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
-});
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-const errors = [];
-page.on("console", (msg) => {
-  if (msg.type() === "error") errors.push(`console: ${msg.text()}`);
-});
-page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
-
+const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
 try {
-  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  viteServer = await startViteDevServer({ root: REPO_ROOT });
+  baseUrl = viteServer.baseUrl;
+  relayServer = await startRelay({
+    root: REPO_ROOT,
+    allowedOrigins: [viteServer.baseUrl.replace(/\/$/, "")],
+  });
+  browser = await launchChromium(chromium);
+  context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await applyPageConfig(context, {
+    relayPort: relayServer.port,
+    relayHttpsPort: relayServer.httpsPort,
+  });
+  page = await context.newPage();
+  collector = attachErrorCollector(page);
+
+  await page.goto(baseUrl, { waitUntil: "load" });
   await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
   await page.waitForTimeout(700);
 
@@ -3854,7 +3865,7 @@ try {
 
   // Shared challenge link boots straight into the fixed event.
   const sharedDailyKey = await page.evaluate(() => window.__tarmac.daily().key);
-  await page.goto(`http://localhost:5173/?daily=${sharedDailyKey}`, { waitUntil: "load" });
+  await page.goto(`${baseUrl}?daily=${sharedDailyKey}`, { waitUntil: "load" });
   await page.waitForFunction(
     () => window.__tarmac?.snapshot().mode === "challenge",
     null,
@@ -4065,7 +4076,7 @@ try {
     window.localStorage.removeItem("tarmac.weather");
     window.localStorage.removeItem("tarmac.tyre");
   });
-  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.goto(baseUrl, { waitUntil: "load" });
   await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
   await page
     .waitForFunction(
@@ -4741,7 +4752,7 @@ try {
   );
 
   // Persistence: the stored overcast/hard garage setup survives a reload.
-  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  await page.goto(baseUrl, { waitUntil: "load" });
   await page.waitForFunction(() => Boolean(window.__tarmac), null, { timeout: 30000 });
   await page
     .waitForFunction(
@@ -6560,6 +6571,12 @@ try {
   );
 } catch (error) {
   failures.push(`script: ${error.stack ?? error.message}`);
+} finally {
+  errors = collector ? collector.unexpected().map((entry) => `${entry.kind}: ${entry.text}`) : [];
+  await context?.close().catch(() => {});
+  await browser?.close().catch(() => {});
+  await relayServer?.close().catch(() => {});
+  await viteServer?.close().catch(() => {});
 }
 
 const ok = failures.length === 0 && errors.length === 0;
@@ -6575,5 +6592,4 @@ console.log(
     2
   )
 );
-await browser.close();
 process.exit(ok ? 0 : 1);

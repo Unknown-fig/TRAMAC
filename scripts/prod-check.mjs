@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
+import { getBrowserExecutable, launchChromium } from "./browser.mjs";
 import { createReadStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -132,23 +133,14 @@ async function main() {
     }
   }
 
-  const executablePath = findBrowser();
-  if (!executablePath) {
-    throw new Error(
-      "no Chromium-based browser found; set EDGE_PATH or CHROME_PATH to an executable"
-    );
-  }
+  const executablePath = getBrowserExecutable();
   summary.browser = executablePath;
 
   const started = await startStaticServer(distDir);
   server = started.server;
   summary.url = `http://127.0.0.1:${started.port}${BASE}`;
 
-  browser = await chromium.launch({
-    executablePath,
-    headless: true,
-    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
-  });
+  browser = await launchChromium(chromium, { executablePath });
   const context = await browser.newContext({ viewport: VIEWPORT });
   const page = await context.newPage();
   wirePageDiagnostics(page);
@@ -833,45 +825,6 @@ function runViteBuild(outDir) {
       reject(new Error(`vite build exited with ${code}\n${stderr || stdout}`));
     });
   });
-}
-
-function findBrowser() {
-  const configured = [
-    process.env.EDGE_PATH,
-    process.env.CHROME_PATH,
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  ].filter(Boolean);
-  const localAppData = process.env.LOCALAPPDATA ?? "";
-  const candidates = [
-    ...configured,
-    ...(process.platform === "win32"
-      ? [
-          "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-          "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-          "C:/Program Files/Google/Chrome/Application/chrome.exe",
-          "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-          localAppData && join(localAppData, "Google/Chrome/Application/chrome.exe"),
-          localAppData && join(localAppData, "Microsoft/Edge/Application/msedge.exe"),
-        ]
-      : process.platform === "darwin"
-        ? [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-          ]
-        : [
-            process.env.CHROME_BIN,
-            "/usr/bin/google-chrome",
-            "/usr/bin/google-chrome-stable",
-            "/opt/google/chrome/google-chrome",
-            "/usr/bin/chromium",
-            "/usr/bin/chromium-browser",
-            "/usr/bin/microsoft-edge",
-            "/usr/bin/microsoft-edge-stable",
-            "/snap/bin/chromium",
-          ]),
-  ].filter(Boolean);
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
 function startStaticServer(rootDir) {
