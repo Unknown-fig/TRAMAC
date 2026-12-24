@@ -9,6 +9,7 @@ import {
 import {
   createCarModel,
   configureCarTextures,
+  getCarCacheStats,
   CARS,
   CAR_ORDER,
   DEFAULT_CAR,
@@ -50,6 +51,8 @@ import {
   pointAtOffset,
   wrapDistance,
 } from "./track-math.js";
+import { createSegmentLocator } from "./track-query.js";
+import { createTrackCache } from "./track-cache.js";
 import { CAR_COLLIDER, obbContact } from "./collision.js";
 import { createImpactEffects } from "./impact-fx.js";
 import {
@@ -79,7 +82,6 @@ import {
   DEFAULT_DIFFICULTY,
   PLAYER_GRID,
   PLAYER_GRID_SLOT,
-  preloadRivalModels,
   RIVAL_COUNT,
 } from "./rivals.js";
 import { createRivalMesh } from "./rival-mesh.js";
@@ -560,7 +562,15 @@ function saveCareerState() {
 }
 
 let layoutId = readStored("tarmac.layout", Object.keys(LAYOUTS), DEFAULT_LAYOUT);
+const trackCache = createTrackCache({
+  maxCached: 2,
+  dispose: (cachedTrack) => disposeTrack(cachedTrack.group),
+});
 let track = createTrack(layoutId);
+trackCache.put(track.id, track);
+trackCache.pin(track.id);
+let playerLocator = createSegmentLocator(track.points);
+let visualLocator = createSegmentLocator(track.points);
 scene.add(track.group);
 scene.fog.far = track.fogFar;
 
@@ -642,7 +652,7 @@ let lastLap = null;
 let lastDelta = null;
 let progress = 0;
 let lastIndex = 0;
-let lastHit = track.nearest(carState.x, carState.z);
+let lastHit = playerLocator.nearest(carState.x, carState.z);
 let currentSurface = SURFACES.road;
 let carY = track.start.y;
 let carPitch = 0;
@@ -665,7 +675,6 @@ let difficultyKey = readStored(
   Object.keys(DIFFICULTIES),
   DEFAULT_DIFFICULTY
 );
-let rivalWarmKey = "";
 let gameMode = garageMode;
 let raceTotalLaps = 3;
 let raceFinished = false;
@@ -1237,15 +1246,6 @@ function returnFromChallenge() {
 
 function activeDifficulty() {
   return DIFFICULTIES[difficultyKey] ?? DIFFICULTIES[DEFAULT_DIFFICULTY];
-}
-
-// Decode every rival body once the player shows interest in race mode so the
-// grid arrives with real models instead of waiting on eleven downloads.
-function warmRivals() {
-  const key = carModel.id;
-  if (rivalWarmKey === key) return;
-  rivalWarmKey = key;
-  preloadRivalModels(key).catch(() => {});
 }
 
 function syncDamageHud() {
@@ -2119,7 +2119,9 @@ function placeOnGrid() {
   carModel.group.rotation.set(0, point.heading, 0);
   carModel.setSteer(0);
   carModel.spin(0);
-  lastHit = track.nearest(point.x, point.z);
+  playerLocator.reset();
+  visualLocator.reset();
+  lastHit = playerLocator.nearest(point.x, point.z);
   lastIndex = indexAtDistance(track, PLAYER_GRID.offset);
   progress = 0;
   lap = 1;
@@ -2879,7 +2881,12 @@ function quitToMenu() {
   closeReplay();
   closePhoto();
   ghostCar.group.visible = false;
-  rivalField?.setVisible(false);
+  // Unpin and dispose rival bodies when leaving the race so their shared
+  // scenes can be evicted; the next grid rebuilds the field on demand.
+  if (rivalField) {
+    rivalField.dispose();
+    rivalField = null;
+  }
   clearRadio();
   sessionBestLap = null;
   replay.reset();
@@ -3078,10 +3085,22 @@ function selectLayout(id) {
   layoutId = id;
   store("tarmac.layout", id);
 
-  scene.remove(track.group);
-  disposeTrack(track.group);
-  track = createTrack(id);
-  scene.add(track.group);
+  const previous = track;
+  // Detach the outgoing root before dropping its pin so any overflow eviction
+  // disposes a track that is no longer in the scene. A cached target is then
+  // re-added as-is; a miss builds and caches it before pinning it active.
+  scene.remove(previous.group);
+  trackCache.unpin(previous.id);
+  let next = trackCache.get(id);
+  if (!next) {
+    next = createTrack(id);
+    trackCache.put(id, next);
+  }
+  trackCache.pin(id);
+  scene.add(next.group);
+  track = next;
+  playerLocator = createSegmentLocator(track.points);
+  visualLocator = createSegmentLocator(track.points);
   applyWeatherScene();
 
   bestLap = loadBest();
@@ -3120,7 +3139,6 @@ function selectCar(id) {
   carModel.setDriverHelmet(playerDriver.helmet);
   scene.add(carModel.group);
   audio.setVoice(CARS[id].audio ?? "v8");
-  if (garageMode === "race" || isRaceLike()) warmRivals();
 
   const selected = carModel;
   selected.ready.then(() => {
@@ -3238,7 +3256,9 @@ function resetCar() {
   carModel.setSteer(0);
   carModel.spin(0);
 
-  lastHit = track.nearest(carState.x, carState.z);
+  playerLocator.reset();
+  visualLocator.reset();
+  lastHit = playerLocator.nearest(carState.x, carState.z);
   lastIndex = lastHit.index;
   progress = 0;
   lap = 1;
@@ -3284,7 +3304,7 @@ function resolveWallCollision() {
       // dx is right, dz is forward.
       const px = carState.x + sin * dz + cos * dx;
       const pz = carState.z + cos * dz - sin * dx;
-      const hit = track.nearest(px, pz);
+      const hit = playerLocator.nearest(px, pz);
       const side = hit.lateral < 0 ? -1 : 1;
       const over = Math.abs(hit.lateral) - track.wallLimit(hit.index, side);
       if (over > 0 && (!worst || over > worst.over)) {
@@ -3461,7 +3481,7 @@ function simulate(input) {
       handbrake: !slowing,
     };
   }
-  const before = track.nearest(carState.x, carState.z);
+  const before = playerLocator.nearest(carState.x, carState.z);
   const surface = surfaceAt(before);
 
   stepCar(carState, driveInput, FIXED_STEP, surface, handling);
@@ -3479,7 +3499,7 @@ function simulate(input) {
     return;
   }
 
-  const hit = track.nearest(carState.x, carState.z);
+  const hit = playerLocator.nearest(carState.x, carState.z);
   lastHit = hit;
   const previousSurface = currentSurface;
   currentSurface = surfaceAt(hit);
@@ -3576,8 +3596,8 @@ function updateCarVisual(dt) {
   const aheadZ = carState.z + cos * 3.2;
   const behindX = carState.x - sin * 3.2;
   const behindZ = carState.z - cos * 3.2;
-  const ahead = track.nearest(aheadX, aheadZ);
-  const behind = track.nearest(behindX, behindZ);
+  const ahead = visualLocator.nearest(aheadX, aheadZ);
+  const behind = visualLocator.nearest(behindX, behindZ);
 
   // Inside the flat corridor the road height is the ground. If the car is ever
   // outside it, follow the actual terrain instead of the distant centreline so
@@ -3793,7 +3813,6 @@ function startEngine() {
   resetCar();
   refreshGhost();
   if (isRaceLike()) {
-    warmRivals();
     ensureRivals();
     rivalField.reset();
     placeOnGrid();
@@ -4221,7 +4240,6 @@ if (modeToggle) {
     garageMode = button.dataset.mode === "race" ? "race" : "hotlap";
     gameMode = garageMode;
     store("tarmac.mode", garageMode);
-    if (garageMode === "race") warmRivals();
     updateModeUi();
   });
 }
@@ -5101,7 +5119,6 @@ applyWeatherScene();
 updateMenuInfo();
 updateMedalHud();
 updateModeUi();
-if (garageMode === "race") warmRivals();
 carModel.ready.then(() => updateMenuInfo());
 
 // A shared challenge link opens straight into the fixed-setup time attack.
@@ -5124,6 +5141,24 @@ if (import.meta.env.DEV) {
     },
     get persistenceFailures() {
       return persistence.getHealth().failures;
+    },
+    get carCache() {
+      return getCarCacheStats();
+    },
+    get trackCache() {
+      return trackCache.stats();
+    },
+    get trackQueryStats() {
+      return {
+        player: playerLocator.stats(),
+        visual: visualLocator.stats(),
+      };
+    },
+    get nearestStats() {
+      return {
+        player: playerLocator.stats(),
+        visual: visualLocator.stats(),
+      };
     },
     get webglState() {
       let contextLost = webglRecovery.lost;
@@ -5282,7 +5317,9 @@ if (import.meta.env.DEV) {
       carPitch = 0;
       carModel.group.position.set(p.x, p.y, p.z);
       carModel.group.rotation.set(0, heading, 0);
-      lastHit = track.nearest(p.x, p.z);
+      playerLocator.reset();
+      visualLocator.reset();
+      lastHit = playerLocator.nearest(p.x, p.z);
       lastIndex = i;
       progress = track.length - 8;
       lapStart = raceClock;
@@ -5327,7 +5364,9 @@ if (import.meta.env.DEV) {
       carModel.group.rotation.set(0, heading, 0);
       carModel.setSteer(0);
       carModel.spin(0);
-      lastHit = track.nearest(p.x, p.z);
+      playerLocator.reset();
+      visualLocator.reset();
+      lastHit = playerLocator.nearest(p.x, p.z);
       lastIndex = i;
       progress = track.cum[i];
       lapStart = raceClock;
@@ -5421,7 +5460,9 @@ if (import.meta.env.DEV) {
         );
       }
 
-      lastHit = track.nearest(carState.x, carState.z);
+      playerLocator.reset();
+      visualLocator.reset();
+      lastHit = playerLocator.nearest(carState.x, carState.z);
       lastIndex = indexAtDistance(track, baseS);
       progress = baseS;
       lap = 1;
@@ -5531,7 +5572,6 @@ if (import.meta.env.DEV) {
       garageMode = mode;
       gameMode = mode;
       store("tarmac.mode", mode);
-      if (mode === "race") warmRivals();
       updateModeUi();
     },
     get driver() {

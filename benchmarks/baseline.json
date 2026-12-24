@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "metadata": {
+    "date": "2026-12-24T19:16:11.322Z",
+    "node": "v26.14.0",
+    "platform": "win32",
+    "arch": "x64",
+    "osRelease": "10.0.26300",
+    "cpuModel": "AMD Ryzen 7 7445HS w/ Radeon 740M Graphics     ",
+    "gitCommit": "80d578004f804edeb58f6d273b06d292b29a8a6e"
+  },
+  "metrics": {
+    "physicsStepMs": 0.000144,
+    "nearestFullMs": 0.001543,
+    "nearestLocalMs": 0.000949,
+    "nearestFallbackMs": 0.001117
+  }
+}

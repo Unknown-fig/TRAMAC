@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fullNearest } from "./track-query.js";
 
 export const TRACK = {
   halfWidth: 7,
@@ -1434,51 +1435,7 @@ export function createTrack(layoutId = DEFAULT_LAYOUT) {
   }
 
   function nearest(x, z) {
-    let bestDistSq = Infinity;
-    let bestIndex = 0;
-    let bestT = 0;
-    for (let i = 0; i < N; i += 1) {
-      const a = points[i];
-      const b = points[(i + 1) % N];
-      const abx = b.x - a.x;
-      const abz = b.z - a.z;
-      const apx = x - a.x;
-      const apz = z - a.z;
-      const lenSq = abx * abx + abz * abz || 1;
-      const t = clamp((apx * abx + apz * abz) / lenSq, 0, 1);
-      const cx = a.x + abx * t;
-      const cz = a.z + abz * t;
-      const dx = x - cx;
-      const dz = z - cz;
-      const d = dx * dx + dz * dz;
-      if (d < bestDistSq) {
-        bestDistSq = d;
-        bestIndex = i;
-        bestT = t;
-      }
-    }
-
-    const i = bestIndex;
-    const a = points[i];
-    const b = points[(i + 1) % N];
-    const sx = b.x - a.x;
-    const sz = b.z - a.z;
-    const sl = Math.hypot(sx, sz) || 1;
-    const nx = sz / sl;
-    const nz = -sx / sl;
-    const px = x - (a.x + sx * bestT);
-    const pz = z - (a.z + sz * bestT);
-    return {
-      index: i,
-      t: bestT,
-      distance: Math.sqrt(bestDistSq),
-      lateral: px * nx + pz * nz,
-      nx,
-      nz,
-      centerX: a.x + sx * bestT,
-      centerZ: a.z + sz * bestT,
-      height: a.y + (b.y - a.y) * bestT,
-    };
+    return fullNearest(points, x, z);
   }
 
   // Terrain: mountain meadow that flattens into the circuit corridor.

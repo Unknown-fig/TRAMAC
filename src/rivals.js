@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import {
   createCarModel,
-  preloadCarModel,
   CARS,
   CAR_ORDER,
 } from "./car-model.js";
@@ -108,16 +107,6 @@ export const PLAYER_GRID = {
   offset: GRID_OFFSET[PLAYER_GRID_SLOT],
   lane: GRID_LANE[PLAYER_GRID_SLOT],
 };
-
-// Warm every rival body's GLB while the player is still in the garage. The
-// createCarModel calls later reuse the decoded scenes from the shared cache.
-export function preloadRivalModels(playerCarId) {
-  return Promise.all(
-    CAR_ORDER.filter((id) => id !== playerCarId).map((id) =>
-      preloadCarModel(id)
-    )
-  );
-}
 
 function fixedLivery(car) {
   return Boolean(car?.factoryLivery || car?.fixedPaint);

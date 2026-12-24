@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { createCarMesh } from "./car-mesh.js";
+import { createBoundedCache } from "./car-cache.js";
 import { DEFAULT_HELMET, HELMET_VISORS, normaliseHelmet } from "./characters.js";
 
 const loader = new GLTFLoader();
@@ -380,8 +381,16 @@ export const LIVERIES = {
 export const LIVERY_ORDER = ["works", "tarmac", "azzurro", "verde", "notte"];
 export const DEFAULT_LIVERY = "works";
 
-const preparedCache = new Map();
+const preparedLoads = new Map();
+const preparedCache = createBoundedCache({
+  maxUnpinned: 3,
+  onEvict: disposePreparedResources,
+});
 const tmpVec = new THREE.Vector3();
+
+export function getCarCacheStats() {
+  return preparedCache.stats();
+}
 
 function cameraFrom(cameras, name, fallbackSet) {
   const raw = cameras?.[name] ?? fallbackSet?.[name] ?? CAMERA_DEFAULTS[name];
@@ -1152,33 +1161,99 @@ function buildPrepared(gltf, spec) {
   };
 }
 
+// Dispose every GPU resource owned by a decoded car scene once. Shared
+// materials or textures across meshes collapse into Sets, and one failing
+// dispose call cannot strand the rest.
+function disposePreparedResources(prepared) {
+  if (!prepared) return;
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+
+  function addTexture(value) {
+    if (!value) return;
+    if (Array.isArray(value)) {
+      for (const item of value) addTexture(item);
+      return;
+    }
+    if (value.isTexture) textures.add(value);
+  }
+
+  function addMaterial(material) {
+    if (!material) return;
+    if (Array.isArray(material)) {
+      for (const item of material) addMaterial(item);
+      return;
+    }
+    if (materials.has(material)) return;
+    materials.add(material);
+    for (const value of Object.values(material)) addTexture(value);
+    for (const uniform of Object.values(material.uniforms ?? {})) {
+      addTexture(uniform?.value);
+    }
+    for (const value of Object.values(material.userData ?? {})) {
+      addTexture(value);
+    }
+  }
+
+  const root = prepared.scene ?? prepared;
+  root?.traverse?.((object) => {
+    if (object.geometry) geometries.add(object.geometry);
+    if (object.material) addMaterial(object.material);
+  });
+
+  const settle = (resources) => {
+    for (const resource of resources) {
+      try {
+        resource.dispose?.();
+      } catch {
+        // Keep disposing the remaining resources.
+      }
+    }
+  };
+  settle(geometries);
+  settle(materials);
+  settle(textures);
+}
+
 function loadPrepared(spec) {
   const cached = preparedCache.get(spec.id);
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
 
-  const promise = new Promise((resolve, reject) => {
+  const pending = preparedLoads.get(spec.id);
+  if (pending) return pending;
+
+  let tracked;
+  const request = new Promise((resolve, reject) => {
     loader.load(
       assetUrl(spec.file),
       (gltf) => {
         try {
           const prepared = buildPrepared(gltf, spec);
+          preparedCache.put(spec.id, prepared);
           resolve(prepared);
         } catch (error) {
+          preparedCache.delete(spec.id);
           reject(error);
         }
       },
       undefined,
-      (error) => reject(error)
+      (error) => {
+        // Release a pinned load reservation so a retry can start fresh.
+        preparedCache.delete(spec.id);
+        reject(error);
+      }
     );
   });
-
-  preparedCache.set(spec.id, promise);
-  promise.catch(() => preparedCache.delete(spec.id));
-  return promise;
+  tracked = request.finally(() => {
+    if (preparedLoads.get(spec.id) === tracked) preparedLoads.delete(spec.id);
+  });
+  preparedLoads.set(spec.id, tracked);
+  return tracked;
 }
 
-// Warm the shared GLB cache for a car without mounting it. Rival fields call
-// this for every competing model so the whole grid decodes in the background.
+// Optional explicit warm-up for the shared GLB cache. Nothing calls this
+// eagerly: rivals decode on demand when their field mounts.
 export function preloadCarModel(carId) {
   const spec = CARS[carId];
   if (!spec) return Promise.resolve(null);
@@ -1417,10 +1492,17 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
   let active = null;
   let status = "loading";
   let disposed = false;
+  let pinReleased = false;
   let resolveReady;
   const ready = new Promise((resolve) => {
     resolveReady = resolve;
   });
+
+  function releasePreparedPin() {
+    if (pinReleased) return;
+    pinReleased = true;
+    preparedCache.unpin(spec.id);
+  }
 
   function applyAppearance(target) {
     target.setColors(appearance.colors);
@@ -1432,6 +1514,9 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
     target.setStance(appearance.stance);
   }
 
+  // Pin before starting the async load so the reserved entry cannot be
+  // evicted between this mount and the prepared scene arriving.
+  preparedCache.pin(spec.id);
   loadPrepared(spec)
     .then((prepared) => {
       if (disposed) return;
@@ -1473,6 +1558,7 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
       resolveReady("ready");
     })
     .catch((error) => {
+      releasePreparedPin();
       if (disposed) return;
       status = "fallback";
       console.warn(`[tarmac] ${spec.id} body unavailable, using procedural car`, error);
@@ -1556,6 +1642,9 @@ export function createCarModel(carId = DEFAULT_CAR, { castShadows = true } = {})
       disposed = true;
       status = "disposed";
       if (active?.scene.parent === group) group.remove(active.scene);
+      // Unpin only after the scene is detached so a deferred eviction cannot
+      // dispose geometry that is still mounted.
+      releasePreparedPin();
       group.remove(fallback.group);
       disposeFallback(fallback.group);
       group.remove(helmet.group);
