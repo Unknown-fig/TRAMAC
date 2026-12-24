@@ -1,23 +1,40 @@
 import { persistence } from "./persistence.js";
+import {
+  DEFAULT_CONTROLLER_PORT,
+  DEFAULT_HTTPS_PORT,
+  ROOM_PARAM,
+  TOKEN_PARAM,
+  ROLE_PARAM,
+  ROLE_GAME,
+  isValidRoom,
+  isValidToken,
+  normalizeRoom,
+  generateRoom,
+} from "./controller-protocol.js";
 
-const CONTROLLER_PORT = 4174;
-const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const STORAGE_ROOM = "tarmac.phone.room";
 const STORAGE_URL = "tarmac.phone.url";
-const ROOM_PATTERN = /^[A-Z0-9]{4}$/;
 
 const clamp = (value, lo, hi) => (value < lo ? lo : value > hi ? hi : value);
 
-function randomRoom() {
-  const bytes = new Uint8Array(4);
-  if (window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
+function randomBytes(length) {
+  const bytes = new Uint8Array(length);
+  try {
+    if (globalThis.crypto?.getRandomValues) {
+      globalThis.crypto.getRandomValues(bytes);
+      return bytes;
     }
+  } catch {
+    /* fall through to Math.random */
   }
-  return Array.from(bytes, (byte) => ROOM_ALPHABET[byte % ROOM_ALPHABET.length]).join("");
+  for (let i = 0; i < length; i += 1) {
+    bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytes;
+}
+
+function randomRoom() {
+  return generateRoom(randomBytes);
 }
 
 function readStored(key) {
@@ -30,6 +47,28 @@ function storeValue(key, value) {
   else persistence.removeItem(key);
 }
 
+function validPort(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 && number <= 65535 ? number : 0;
+}
+
+// Test harnesses can inject ephemeral relay ports before the game boots.
+// Production keeps the 4174/4175 defaults. A relay port override without an
+// https port explicitly disables the HTTPS candidate.
+function relayConfig() {
+  const config = globalThis.__TARMAC_CONFIG__;
+  const relayPort = validPort(config?.relayPort);
+  const relayHttpsPort = validPort(config?.relayHttpsPort);
+  if (relayPort) {
+    return { port: relayPort, httpsPort: relayHttpsPort, overridden: true };
+  }
+  return {
+    port: DEFAULT_CONTROLLER_PORT,
+    httpsPort: relayHttpsPort || DEFAULT_HTTPS_PORT,
+    overridden: false,
+  };
+}
+
 // The game can be opened as localhost or [::1]; the controller server only
 // listens on IPv4, so dial 127.0.0.1 explicitly for local pages.
 function localHost() {
@@ -39,39 +78,78 @@ function localHost() {
     : host;
 }
 
-// The phone must use an address on its own network. If the game is open on
-// localhost, that cannot be used: pick the best LAN adapter the controller
-// server found instead of the first address in OS order (which may be a VPN).
+// The phone must use an address on its own network. The relay reports the LAN
+// address it chose; fall back to the page hostname for LAN-opened game pages
+// and to loopback only for purely local development.
 function phoneHost(info) {
   const host = window.location.hostname;
   const loopback =
     !host || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-  const addresses = Array.isArray(info?.addresses) ? info.addresses : [];
+  const lan = typeof info?.lan === "string" ? info.lan.trim() : "";
+  if (lan) return lan;
   if (!loopback) return host;
-  const lan = typeof info?.lan === "string" ? info.lan : "";
-  return lan || addresses[0] || "127.0.0.1";
+  return "127.0.0.1";
 }
 
-function roomInUrl(url, room) {
-  if (!url) return "";
+function hostWithPort(host, port) {
+  const wrapped = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${wrapped}:${port}`;
+}
+
+function buildPairingUrl(info, room, token) {
+  const port = validPort(info?.port) || DEFAULT_CONTROLLER_PORT;
+  const httpsPort = info?.secure === false ? 0 : validPort(info?.httpsPort);
+  const effectivePort = httpsPort || port;
+  const scheme = httpsPort ? "https" : "http";
+  const params = new URLSearchParams();
+  params.set(ROOM_PARAM, room);
+  params.set(TOKEN_PARAM, token);
+  return `${scheme}://${hostWithPort(phoneHost(info), effectivePort)}/controller?${params.toString()}`;
+}
+
+function validateInfo(raw) {
+  if (!raw || typeof raw !== "object" || raw.ok !== true) {
+    throw new Error(
+      "Controller server returned unusable pairing info. Reconnect, or scan a fresh QR code from the game."
+    );
+  }
+  const port = validPort(raw.port);
+  if (!port || !isValidToken(raw.token)) {
+    throw new Error(
+      "Controller server returned unusable pairing info. Reconnect, or scan a fresh QR code from the game."
+    );
+  }
+  const httpsPort = raw.secure === true ? validPort(raw.httpsPort) : 0;
+  return {
+    ok: true,
+    port,
+    httpsPort: httpsPort || null,
+    secure: Boolean(httpsPort),
+    lan: typeof raw.lan === "string" ? raw.lan.trim() : "",
+    token: raw.token,
+  };
+}
+
+function storedUrlToken(url) {
+  if (typeof url !== "string" || !url) return "";
   try {
-    const parsed = new URL(url);
-    parsed.searchParams.set("room", room);
-    return parsed.toString();
+    return new URL(url).searchParams.get(TOKEN_PARAM) ?? "";
   } catch {
-    return url.replace(/([?&]room=)[^&]*/i, `$1${room}`);
+    return "";
   }
 }
 
 export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
-  const savedRoom = readStored(STORAGE_ROOM).toUpperCase();
+  const savedRoom = normalizeRoom(readStored(STORAGE_ROOM));
+  const restoredRoom = isValidRoom(savedRoom) ? savedRoom : "";
   const savedUrl = readStored(STORAGE_URL);
-  const restoredRoom = ROOM_PATTERN.test(savedRoom) ? savedRoom : "";
+  const restoredUrl =
+    restoredRoom && isValidToken(storedUrlToken(savedUrl)) ? savedUrl : "";
 
   const state = {
     status: "idle",
     room: restoredRoom,
-    url: restoredRoom ? savedUrl : "",
+    url: restoredUrl,
     error: "",
     pads: 0,
     server: false,
@@ -82,7 +160,7 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   let generation = 0;
 
   function persist() {
-    storeValue(STORAGE_ROOM, ROOM_PATTERN.test(state.room) ? state.room : "");
+    storeValue(STORAGE_ROOM, isValidRoom(state.room) ? state.room : "");
     storeValue(STORAGE_URL, state.url || "");
   }
 
@@ -100,13 +178,14 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   // permission prompt; if it fails we surface a clear message instead of
   // refusing to try.
   async function fetchServerInfo() {
+    const { port, httpsPort } = relayConfig();
     const candidates =
       window.location.protocol === "https:"
         ? [
-            `http://127.0.0.1:${CONTROLLER_PORT}/api/info`,
-            `https://127.0.0.1:${CONTROLLER_PORT + 1}/api/info`,
+            `http://127.0.0.1:${port}/api/info`,
+            ...(httpsPort ? [`https://127.0.0.1:${httpsPort}/api/info`] : []),
           ]
-        : [`http://${localHost()}:${CONTROLLER_PORT}/api/info`];
+        : [`http://${localHost()}:${port}/api/info`];
     let lastError = null;
     for (const url of candidates) {
       try {
@@ -117,7 +196,7 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
         if (!response.ok) {
           throw new Error(`Controller server returned ${response.status}.`);
         }
-        const info = await response.json();
+        const info = validateInfo(await response.json());
         return { ...info, viaHttps: url.startsWith("https:") };
       } catch (error) {
         lastError = error;
@@ -127,8 +206,9 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   }
 
   function connectError(error) {
+    const { port } = relayConfig();
     if (error?.name === "TimeoutError") {
-      return "Controller server did not respond on port 4174.";
+      return `Controller server did not respond on port ${port}.`;
     }
     if (window.location.protocol === "https:") {
       return "This hosted HTTPS page could not reach the local controller. Run `npm run dev` and open http://localhost:5173 to use a phone, or allow local network access for this site.";
@@ -142,19 +222,24 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
   // Candidate game sockets in preference order. On a hosted HTTPS page loopback
   // WS is tried first (works when local-network access is allowed), then the
   // WSS listener in case its self-signed certificate was trusted.
-  function gameSocketUrls(info, room) {
-    const port = Number(info?.port) || CONTROLLER_PORT;
-    const securePort = Number(info?.httpsPort) || 0;
+  function gameSocketUrls(info, room, token) {
+    const port = validPort(info?.port) || relayConfig().port;
+    const securePort = validPort(info?.httpsPort);
+    const params = new URLSearchParams();
+    params.set(ROLE_PARAM, ROLE_GAME);
+    params.set(ROOM_PARAM, room);
+    params.set(TOKEN_PARAM, token);
+    const suffix = `/ws?${params.toString()}`;
     if (window.location.protocol !== "https:") {
-      return [`ws://${localHost()}:${port}/ws?role=game&room=${room}`];
+      return [`ws://${localHost()}:${port}${suffix}`];
     }
     const urls = [];
     if (info?.viaHttps) {
-      if (securePort) urls.push(`wss://127.0.0.1:${securePort}/ws?role=game&room=${room}`);
-      urls.push(`ws://127.0.0.1:${port}/ws?role=game&room=${room}`);
+      if (securePort) urls.push(`wss://127.0.0.1:${securePort}${suffix}`);
+      urls.push(`ws://127.0.0.1:${port}${suffix}`);
     } else {
-      urls.push(`ws://127.0.0.1:${port}/ws?role=game&room=${room}`);
-      if (securePort) urls.push(`wss://127.0.0.1:${securePort}/ws?role=game&room=${room}`);
+      urls.push(`ws://127.0.0.1:${port}${suffix}`);
+      if (securePort) urls.push(`wss://127.0.0.1:${securePort}${suffix}`);
     }
     return urls;
   }
@@ -215,17 +300,17 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     }
   }
 
-  // Reuses the stored room code (and URL) so a phone waiting on the old code,
-  // or a reloaded game tab, reconnects to the same pairing instead of getting
-  // a brand-new room every time.
+  // Reuses the stored room code so a phone waiting on the old code, or a
+  // reloaded game tab, reconnects to the same pairing instead of getting a
+  // brand-new room every time. The pairing URL is rebuilt from fresh relay
+  // info, the room and the current per-run token on every connect; a stored
+  // URL is never trusted for its token.
   async function connect() {
     if (socket && socket.readyState <= WebSocket.OPEN) return { ...state };
 
     manualClose = false;
     const gen = (generation += 1);
-    const room = ROOM_PATTERN.test(state.room) ? state.room : randomRoom();
-    persist();
-
+    const room = isValidRoom(state.room) ? state.room : randomRoom();
     emit({ status: "connecting", room, error: "", pads: 0 });
 
     let info;
@@ -238,20 +323,13 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     }
     if (gen !== generation) return { ...state };
 
-    const address = phoneHost(info);
-    const port = Number(info.port) || CONTROLLER_PORT;
-    // Gyro needs DeviceOrientationEvent, which browsers only expose in a secure
-    // context. The controller server also listens over HTTPS on port + 1 with a
-    // cached self-signed certificate, so pair the phone there when it is up.
-    const securePort = Number(info.httpsPort) || 0;
-    const url = securePort
-      ? `https://${address}:${securePort}/controller?room=${room}`
-      : `http://${address}:${port}/controller?room=${room}`;
+    const token = info.token;
+    const url = buildPairingUrl(info, room, token);
     emit({ room, url, server: true, status: "connecting" });
 
     let ws;
     try {
-      ws = await openGameSocket(gameSocketUrls(info, room));
+      ws = await openGameSocket(gameSocketUrls(info, room, token));
     } catch (error) {
       if (gen !== generation) return { ...state };
       emit({
@@ -259,7 +337,7 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
         error:
           window.location.protocol === "https:"
             ? connectError(error)
-            : "Phone link failed. Check that the controller server is running.",
+            : "Phone link was rejected or unavailable. Click reconnect to try again, or scan a fresh QR code from the game.",
       });
       return { ...state };
     }
@@ -300,7 +378,8 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
       if (!current()) return;
       emit({
         status: "error",
-        error: "Phone link failed. Check that the controller server is running.",
+        error:
+          "Phone link was rejected or unavailable. Click reconnect to try again, or scan a fresh QR code from the game.",
       });
     });
     ws.addEventListener("close", () => {
@@ -312,7 +391,8 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
         emit({
           status: "error",
           pads: 0,
-          error: "Phone link closed. Reconnect to keep using your phone.",
+          error:
+            "Phone link closed. Click reconnect to try again, or scan a fresh QR code from the game.",
         });
       }
     });
@@ -330,19 +410,19 @@ export function createRemoteControls({ onInput, onCommand, onChange } = {}) {
     return { ...state };
   }
 
-  // Explicitly swap to a fresh pairing code. The old room is abandoned; the
-  // new code is stored and dialled immediately, keeping any saved URL host.
+  // Explicitly swap to a fresh pairing code. The old room and its pairing URL
+  // (including the old token) are dropped; connect() fetches fresh info and
+  // builds a new URL from the new room and current token.
   async function regenerate() {
     let next = randomRoom();
     for (let i = 0; i < 8 && next === state.room; i += 1) next = randomRoom();
     generation += 1;
     manualClose = false;
     dropSocket();
-    const nextUrl = state.url ? roomInUrl(state.url, next) : "";
     emit({
       status: "connecting",
       room: next,
-      url: nextUrl,
+      url: "",
       error: "",
       pads: 0,
     });

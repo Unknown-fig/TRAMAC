@@ -1123,8 +1123,18 @@
       </div>
     </div>
 
-    <script>
-      (() => {
+    <script type="module">
+      import {
+        MAX_INPUT_BUFFER,
+        ROOM_PARAM,
+        TOKEN_PARAM,
+        ROLE_PARAM,
+        ROLE_PAD,
+        isValidRoom,
+        isValidToken,
+        normalizeRoom,
+      } from "./controller-protocol.js";
+
         const clamp = (value, lo, hi) => (value < lo ? lo : value > hi ? hi : value);
         const query = new URLSearchParams(window.location.search);
         const roomInput = document.getElementById("room-input");
@@ -1170,12 +1180,14 @@
         const GYRO_MOTION_STALE = 140; // ms without motion data drops the lead
         const LAYOUT_KEY = "tarmac.phone.layout";
         const LAYOUT_DEFAULT = "landscape";
-        // An input send is skipped while the socket already has a backlog this
-        // large; the keepalive below retries the latest pose until it drains.
-        const INPUT_BUFFER_LIMIT = 16384;
+        const MISSING_TOKEN_MESSAGE =
+          "This controller link is missing its pairing token. Scan a fresh QR code from the game.";
+        const STALE_TOKEN_MESSAGE =
+          "This controller link is stale or was rejected by the game. Scan a fresh QR code from the game.";
 
         const state = {
           room: "",
+          token: "",
           socket: null,
           connected: false,
           gameConnected: true,
@@ -1439,7 +1451,7 @@
         function sendInput() {
           const socket = state.socket;
           if (!state.connected || socket?.readyState !== WebSocket.OPEN) return false;
-          if (socket.bufferedAmount > INPUT_BUFFER_LIMIT) return false;
+          if (socket.bufferedAmount > MAX_INPUT_BUFFER) return false;
           if (!send(inputPayload())) return false;
           lastInputSentAt = performance.now();
           return true;
@@ -1728,8 +1740,58 @@
           else setLink("", "WAITING");
         }
 
+        function showMissingTokenGate() {
+          roomInput.value = state.room;
+          roomError.textContent = MISSING_TOKEN_MESSAGE;
+          roomCancel.hidden = !state.room;
+          roomGate.hidden = false;
+          setLink("offline", "LINK EXPIRED");
+          applyLayout();
+        }
+
+        // A socket that closes before ever opening was rejected during the
+        // handshake. If the relay still answers /health the pairing token is
+        // missing, stale or rejected, so show the re-pair gate instead of
+        // retrying forever; otherwise treat it like a dropped link.
+        function handleRejectedConnection(session) {
+          if (session !== state.session) return;
+          let request;
+          try {
+            const options = { cache: "no-store" };
+            if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+              options.signal = AbortSignal.timeout(2500);
+            }
+            request = fetch("/health", options);
+          } catch {
+            scheduleReconnect(session);
+            return;
+          }
+          request
+            .then((response) => {
+              if (session !== state.session) return;
+              if (!response.ok) throw new Error("Relay unavailable");
+              if (state.socket) return;
+              state.gameConnected = true;
+              gameBanner.hidden = true;
+              roomInput.value = state.room;
+              roomError.textContent = STALE_TOKEN_MESSAGE;
+              roomCancel.hidden = !state.room;
+              roomGate.hidden = false;
+              setLink("offline", "LINK EXPIRED");
+              applyLayout();
+            })
+            .catch(() => {
+              if (session !== state.session) return;
+              scheduleReconnect(session);
+            });
+        }
+
         function connect() {
-          if (!state.room) return;
+          if (!state.room || !isValidRoom(state.room)) return;
+          if (!isValidToken(state.token)) {
+            showMissingTokenGate();
+            return;
+          }
           clearTimeout(state.reconnectTimer);
           state.reconnectTimer = 0;
           const token = (state.session += 1);
@@ -1748,7 +1810,7 @@
           let socket;
           try {
             socket = new WebSocket(
-              `${protocol}://${window.location.host}/ws?role=pad&room=${encodeURIComponent(state.room)}`
+              `${protocol}://${window.location.host}/ws?${ROLE_PARAM}=${ROLE_PAD}&${ROOM_PARAM}=${encodeURIComponent(state.room)}&${TOKEN_PARAM}=${encodeURIComponent(state.token)}`
             );
           } catch {
             setLink("offline", "LINK ERROR");
@@ -1756,10 +1818,12 @@
             return;
           }
           state.socket = socket;
+          let opened = false;
           const live = () => token === state.session && state.socket === socket;
 
           socket.addEventListener("open", () => {
             if (!live()) return;
+            opened = true;
             state.connected = true;
             state.attempts = 0;
             send({ type: "hello", role: "pad" });
@@ -1795,6 +1859,10 @@
             if (token !== state.session) return;
             state.connected = false;
             if (state.socket === socket) state.socket = null;
+            if (!opened) {
+              handleRejectedConnection(token);
+              return;
+            }
             scheduleReconnect(token);
           });
 
@@ -1805,9 +1873,16 @@
         }
 
         function joinRoom() {
-          const code = roomInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-          if (code.length !== 4) {
+          const code = normalizeRoom(roomInput.value.trim().replace(/[^A-Za-z0-9]/g, ""));
+          if (!isValidRoom(code)) {
             roomError.textContent = "Enter the four-character code from the game.";
+            return;
+          }
+          if (!isValidToken(state.token)) {
+            roomError.textContent = MISSING_TOKEN_MESSAGE;
+            roomGate.hidden = false;
+            roomCancel.hidden = !state.room;
+            applyLayout();
             return;
           }
           roomError.textContent = "";
@@ -1817,8 +1892,13 @@
           roomGate.hidden = true;
           roomCancel.hidden = true;
           applyLayout();
-          // Keep the code in the address so a reload reconnects.
-          history.replaceState(null, "", `/controller?room=${code}`);
+          // Keep the code (and the current pairing token) in the address so a
+          // reload reconnects without exposing a stale link.
+          history.replaceState(
+            null,
+            "",
+            `/controller?${ROOM_PARAM}=${code}&${TOKEN_PARAM}=${encodeURIComponent(state.token)}`
+          );
           if (changed) {
             resetInputs();
             resetTelemetry();
@@ -1854,13 +1934,23 @@
           applyLayout();
         });
 
-        const initialRoom = (query.get("room") || "").toUpperCase();
-        if (/^[A-Z0-9]{4}$/.test(initialRoom)) {
+        const initialRoom = normalizeRoom(query.get(ROOM_PARAM) || "");
+        const initialToken = query.get(TOKEN_PARAM) || "";
+        if (isValidToken(initialToken)) state.token = initialToken;
+        if (isValidRoom(initialRoom)) {
           state.room = initialRoom;
           roomCode.textContent = initialRoom;
-          roomGate.hidden = true;
-          roomCancel.hidden = true;
-          connect();
+          if (isValidToken(state.token)) {
+            roomGate.hidden = true;
+            roomCancel.hidden = true;
+            connect();
+          } else {
+            roomInput.value = initialRoom;
+            roomError.textContent = MISSING_TOKEN_MESSAGE;
+            roomGate.hidden = false;
+            roomCancel.hidden = true;
+            setLink("offline", "LINK EXPIRED");
+          }
         } else {
           roomGate.hidden = false;
           roomCancel.hidden = true;
@@ -1883,7 +1973,6 @@
         // Stop the browser from offering text selection or the context menu
         // while the player is using the controls.
         document.addEventListener("contextmenu", (event) => event.preventDefault());
-      })();
     </script>
   </body>
 </html>

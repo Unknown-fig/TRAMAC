@@ -1,15 +1,50 @@
-// End-to-end checks for the phone controller link. The WebSocket relay test
-// runs on its own port so it never collides with a dev server; the browser test
-// expects `npm run dev` on 5173 (same contract as capture/smoke/diag).
+// End-to-end checks for the phone controller link. Relay and browser tests run
+// against isolated ephemeral Vite and controller servers with injected relay
+// ports, so they never touch a developer's dev server or fixed relay ports.
 import { chromium } from "playwright-core";
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import net from "node:net";
+import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
-import { createControllerServer } from "./controller-server.mjs";
+import { launchChromium } from "./browser.mjs";
+import {
+  applyPageConfig,
+  attachErrorCollector,
+  startRelay,
+  startViteDevServer,
+} from "./test-harness.mjs";
+
+const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
+const MISSING_TOKEN_MESSAGE =
+  "This controller link is missing its pairing token. Scan a fresh QR code from the game.";
+const STALE_TOKEN_MESSAGE =
+  "This controller link is stale or was rejected by the game. Scan a fresh QR code from the game.";
+
+let viteServer = null;
+let relay = null;
+let browser = null;
+let viteOrigin = "";
+let liveInfo = null;
+let liveToken = "";
+let liveTokenQuery = "";
+let phoneSocket = null;
+let newSocket = null;
+let reloadedPad = null;
+let stalePad = null;
 
 const results = [];
 function check(name, passed, detail = "") {
   results.push({ name, passed, detail });
   console.log(`${passed ? "ok  " : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+function checkCollector(name, collector) {
+  const bad = collector.unexpected();
+  check(
+    name,
+    bad.length === 0,
+    bad.map((entry) => `${entry.kind}: ${entry.text}`).join(" | ")
+  );
 }
 
 function waitFor(socket, predicate, timeout = 4000) {
@@ -40,9 +75,13 @@ function waitFor(socket, predicate, timeout = 4000) {
   });
 }
 
-function open(url) {
+function wsHeaders(origin, headers = {}) {
+  return origin === null || origin === undefined ? { ...headers } : { Origin: origin, ...headers };
+}
+
+function open(url, { origin = viteOrigin, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, { headers: wsHeaders(origin, headers) });
     // Messages can land between the open event and the first waitFor call;
     // keep every frame so the handshake cannot race the test.
     socket.seen = [];
@@ -58,34 +97,286 @@ function open(url) {
   });
 }
 
-// ---------------------------------------------------------------- relay test
-const relay = createControllerServer({ port: 4399, logger: null });
-await relay.listen();
+function rejectUpgrade(url, { origin = viteOrigin } = {}) {
+  return new Promise((resolve) => {
+    const socket = new WebSocket(url, { headers: wsHeaders(origin) });
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    socket.once("unexpected-response", (request, response) => {
+      const result = {
+        status: response.statusCode,
+        retryAfter: response.headers["retry-after"] ?? null,
+      };
+      response.resume();
+      request?.destroy?.();
+      try {
+        socket.terminate();
+      } catch {
+        /* already closed */
+      }
+      finish(result);
+    });
+    socket.once("open", () => {
+      try {
+        socket.close();
+      } catch {
+        /* already closing */
+      }
+      finish({ status: 101, retryAfter: null });
+    });
+    socket.once("error", (error) => {
+      finish({ status: 0, retryAfter: null, error: error.message });
+    });
+  });
+}
+
+function wsUrl(port, { role, room, token } = {}) {
+  const query = new URLSearchParams();
+  if (role !== undefined) query.set("role", role);
+  if (room !== undefined) query.set("room", room);
+  if (token !== undefined) query.set("token", token);
+  return `ws://127.0.0.1:${port}/ws?${query.toString()}`;
+}
+
+function wsFor(role, room, token = liveToken) {
+  return wsUrl(relay.port, { role, room, token });
+}
+
+function httpGet(port, path, { origin } = {}) {
+  return fetch(`http://127.0.0.1:${port}${path}`, {
+    headers: origin === undefined ? {} : { Origin: origin },
+    redirect: "manual",
+  });
+}
+
+async function fetchInfo(port, origin) {
+  const response = await httpGet(port, "/api/info", { origin });
+  const body = await response.json();
+  return { response, body };
+}
+
+function rawHttp(port, requestLine) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+      socket.write(`${requestLine}\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+    });
+    let raw = "";
+    socket.setEncoding("latin1");
+    socket.setTimeout(5000, () => socket.destroy(new Error("raw HTTP timeout")));
+    socket.on("data", (chunk) => {
+      raw += chunk;
+    });
+    socket.on("error", reject);
+    socket.on("close", () => {
+      const status = Number(/^HTTP\/1\.1 (\d+)/.exec(raw)?.[1] ?? 0);
+      resolve({ status, raw });
+    });
+  });
+}
+
+function localUrl(url) {
+  const parsed = new URL(url);
+  parsed.hostname = "127.0.0.1";
+  return parsed.href;
+}
+
+function closeSocket(socket) {
+  try {
+    socket?.close();
+  } catch {
+    /* already closed */
+  }
+}
+
 try {
-  const info = await fetch("http://127.0.0.1:4399/api/info").then((r) => r.json());
-  check("controller server reports itself", info.ok === true && info.port === 4399);
+  viteServer = await startViteDevServer({ root: REPO_ROOT });
+  viteOrigin = viteServer.baseUrl.replace(/\/$/, "");
+  const relayLogs = [];
+  relay = await startRelay({
+    root: REPO_ROOT,
+    allowedOrigins: [viteOrigin],
+    lan: "192.0.2.10",
+    logger: {
+      info: (line) => relayLogs.push(String(line)),
+      warn: (line) => relayLogs.push(String(line)),
+    },
+  });
+  liveInfo = (await fetchInfo(relay.port, viteOrigin)).body;
+  liveToken = liveInfo.token;
+  liveTokenQuery = encodeURIComponent(liveToken);
+  const wrongToken = liveToken === "f".repeat(32) ? "e".repeat(32) : "f".repeat(32);
+
+  // -------------------------------------------------------------- relay info
+  const infoResponse = await httpGet(relay.port, "/api/info", { origin: viteOrigin });
   check(
-    "controller server picks a reachable LAN address",
-    typeof info.lan === "string" &&
-      /^\d+\.\d+\.\d+\.\d+$/.test(info.lan) &&
-      info.lan === info.addresses[0] &&
-      !info.lan.startsWith("127.") &&
-      !info.lan.startsWith("169.254.")
+    "controller server reports trimmed live pairing info",
+    infoResponse.status === 200 &&
+      infoResponse.headers.get("access-control-allow-origin") === viteOrigin &&
+      (infoResponse.headers.get("vary") ?? "").includes("Origin") &&
+      infoResponse.headers.get("access-control-allow-origin") !== "*" &&
+      Object.keys(liveInfo).sort().join(",") === "httpsPort,lan,ok,port,secure,token" &&
+      liveInfo.ok === true &&
+      liveInfo.port === relay.port &&
+      liveInfo.secure === true &&
+      liveInfo.httpsPort === relay.httpsPort &&
+      relay.httpsPort > 0 &&
+      liveInfo.lan === "192.0.2.10" &&
+      /^[A-Za-z0-9_-]{22,128}$/.test(liveToken),
+    JSON.stringify({
+      status: infoResponse.status,
+      keys: Object.keys(liveInfo).sort(),
+      port: liveInfo.port,
+      httpsPort: liveInfo.httpsPort,
+      secure: liveInfo.secure,
+      lan: liveInfo.lan,
+    })
+  );
+  check(
+    "relay startup logs never include the pairing token",
+    relayLogs.length > 0 && !relayLogs.join("\n").includes(liveToken)
   );
 
-  const page = await fetch("http://127.0.0.1:4399/controller").then((r) => r.text());
+  const missingOriginInfo = await httpGet(relay.port, "/api/info");
+  const badOriginInfo = await httpGet(relay.port, "/api/info", { origin: "http://evil.example" });
   check(
-    "controller page is served",
-    page.includes("TARMAC REMOTE") && page.includes("room-input")
+    "api/info refuses missing and disallowed origins without CORS headers",
+    missingOriginInfo.status === 403 &&
+      missingOriginInfo.headers.get("access-control-allow-origin") === null &&
+      badOriginInfo.status === 403 &&
+      badOriginInfo.headers.get("access-control-allow-origin") === null
+  );
+  const relaySelfOrigin = `http://127.0.0.1:${relay.port}`;
+  const sameOriginInfo = await httpGet(relay.port, "/api/info", { origin: relaySelfOrigin });
+  const sameOriginBody = await sameOriginInfo.json();
+  check(
+    "api/info accepts a same-origin relay request and reflects its origin",
+    sameOriginInfo.status === 200 &&
+      sameOriginInfo.headers.get("access-control-allow-origin") === relaySelfOrigin &&
+      sameOriginBody.token === liveToken
   );
 
-  const game = await open("ws://127.0.0.1:4399/ws?role=game&room=TEST");
+  const health = await httpGet(relay.port, "/health");
+  const healthText = await health.text();
+  check(
+    "health stays reachable without an Origin for stale-link probes",
+    health.status === 200 && healthText === "ok"
+  );
+
+  const protocolResponse = await httpGet(relay.port, "/controller-protocol.js");
+  const protocolBody = await protocolResponse.text();
+  const expectedProtocol = readFileSync(
+    fileURLToPath(new URL("../src/controller-protocol.js", import.meta.url)),
+    "utf8"
+  );
+  check(
+    "relay serves the shared controller protocol module no-store",
+    protocolResponse.status === 200 &&
+      (protocolResponse.headers.get("content-type") ?? "").startsWith("text/javascript") &&
+      protocolResponse.headers.get("cache-control") === "no-store" &&
+      protocolBody === expectedProtocol
+  );
+
+  const pageResponse = await httpGet(relay.port, "/controller");
+  const controllerMarkup = await pageResponse.text();
+  check(
+    "controller page is served as a module consumer of the shared protocol",
+    pageResponse.status === 200 &&
+      pageResponse.headers.get("cache-control") === "no-store" &&
+      controllerMarkup.includes("TARMAC REMOTE") &&
+      controllerMarkup.includes("room-input") &&
+      controllerMarkup.includes('type="module"') &&
+      controllerMarkup.includes('from "./controller-protocol.js"')
+  );
+
+  const redirectResponse = await httpGet(relay.port, `/?room=TEST&token=${liveTokenQuery}`);
+  const redirectLocation = redirectResponse.headers.get("location") ?? "";
+  let redirectTarget = null;
+  try {
+    redirectTarget = new URL(redirectLocation, `http://127.0.0.1:${relay.port}`);
+  } catch {
+    redirectTarget = null;
+  }
+  check(
+    "root redirect preserves the room and pairing token for /controller",
+    redirectResponse.status === 302 &&
+      redirectTarget?.pathname === "/controller" &&
+      redirectTarget?.searchParams.get("room") === "TEST" &&
+      redirectTarget?.searchParams.get("token") === liveToken
+  );
+
+  const malformedPaths = [
+    ["/%", 400],
+    ["//[", 400],
+    ["/%00", 400],
+    ["/..%2fpackage.json", 403],
+    ["/..%2fdist-evil.txt", 403],
+  ];
+  const rawResults = [];
+  for (const [rawPath, expectedStatus] of malformedPaths) {
+    const result = await rawHttp(relay.port, `GET ${rawPath} HTTP/1.1`);
+    rawResults.push({ path: rawPath, status: result.status });
+    check(
+      `relay answers malformed or escaping path ${rawPath} with ${expectedStatus}`,
+      result.status === expectedStatus,
+      `status=${result.status}`
+    );
+  }
+  const healthAfterMalformed = await httpGet(relay.port, "/health");
+  check(
+    "relay stays alive after malformed and escaping requests",
+    healthAfterMalformed.status === 200 && (await healthAfterMalformed.text()) === "ok",
+    JSON.stringify(rawResults)
+  );
+
+  // ------------------------------------------------------- relay ws rejections
+  const rejectedBeforeJoin = await Promise.all([
+    rejectUpgrade(wsFor("game", "TEST"), { origin: null }),
+    rejectUpgrade(wsFor("game", "TEST"), { origin: "http://evil.example" }),
+    rejectUpgrade(wsFor("game", "TEST"), { origin: "null" }),
+    rejectUpgrade(wsUrl(relay.port, { role: "game", room: "TEST" })),
+    rejectUpgrade(wsUrl(relay.port, { role: "game", room: "TEST", token: "short" })),
+    rejectUpgrade(wsFor("game", "TEST", wrongToken)),
+    rejectUpgrade(wsFor("game", "ABCDE")),
+    rejectUpgrade(wsFor("viewer", "TEST")),
+    rejectUpgrade(wsFor("game", "TEST").replace("/ws?", "/other?")),
+  ]);
+  const rejectedLabels = [
+    ["missing Origin", 403],
+    ["disallowed Origin", 403],
+    ["literal null Origin", 403],
+    ["missing token", 401],
+    ["malformed token", 401],
+    ["wrong token", 401],
+    ["five-character room", 400],
+    ["unknown role", 400],
+    ["wrong WebSocket path", 400],
+  ];
+  for (let i = 0; i < rejectedLabels.length; i += 1) {
+    const [label, expected] = rejectedLabels[i];
+    check(
+      `relay rejects WebSocket join with ${label} (${expected})`,
+      rejectedBeforeJoin[i].status === expected,
+      `status=${rejectedBeforeJoin[i].status}`
+    );
+  }
+  check(
+    "rejected WebSocket joins never create rooms",
+    relay.relay.rooms.size === 0,
+    `rooms=${relay.relay.rooms.size}`
+  );
+
+  // ------------------------------------------------------------ relay linking
+  const game = await open(wsFor("game", "TEST"));
   await waitFor(game, (m) => m.type === "hello" && m.room === "TEST");
 
-  const pad = await open("ws://127.0.0.1:4399/ws?role=pad&room=TEST");
+  const pad = await open(wsFor("pad", "TEST"), { origin: relaySelfOrigin });
   // The game receives a pads count once the phone joins.
   const count = await waitFor(game, (m) => m.type === "pads" && m.count === 1);
-  check("phone join is announced to the game", count.count === 1);
+  check("same-origin relay controller joins and phone join is announced", count.count === 1);
 
   pad.send(JSON.stringify({ type: "input", steer: -0.5, throttle: 0.75, brake: 0.1, handbrake: true }));
   const input = await waitFor(game, (m) => m.type === "input");
@@ -124,7 +415,7 @@ try {
   check("game events reach the phone", event.name === "impact" && event.intensity === 0.6);
 
   // A late-joining phone gets the last telemetry frame immediately.
-  const pad2 = await open("ws://127.0.0.1:4399/ws?role=pad&room=TEST");
+  const pad2 = await open(wsFor("pad", "TEST"));
   const replay = await waitFor(pad2, (m) => m.type === "status");
   check("late phone receives the last telemetry", replay.speed === 88);
 
@@ -132,14 +423,14 @@ try {
   pad2.close();
   game.close();
   await new Promise((resolve) => setTimeout(resolve, 150));
-  check("empty rooms are released", relay.rooms.size === 0);
+  check("empty rooms are released", relay.relay.rooms.size === 0);
 
   // A phone can join before the game: it waits, then gets a live notification
   // when the game arrives, and another when the game leaves.
-  const latePad = await open("ws://127.0.0.1:4399/ws?role=pad&room=LATE");
+  const latePad = await open(wsFor("pad", "LATE"));
   const waiting = await waitFor(latePad, (m) => m.type === "game");
   check("early phone waits for the game", waiting.connected === false);
-  const lateGame = await open("ws://127.0.0.1:4399/ws?role=game&room=LATE");
+  const lateGame = await open(wsFor("game", "LATE"));
   const arrived = await waitFor(latePad, (m) => m.type === "game" && m.connected === true);
   check("late game is announced to a waiting phone", arrived.connected === true);
   lateGame.close();
@@ -147,14 +438,14 @@ try {
   check("game departure is announced to the phone", departed.connected === false);
   latePad.close();
   await new Promise((resolve) => setTimeout(resolve, 150));
-  check("late room is released", relay.rooms.size === 0);
+  check("late room is released", relay.relay.rooms.size === 0);
 
   // A phone already in a room survives the game leaving and is re-linked when
   // the game reconnects to the same code; input sent while the game is away
   // is dropped instead of being buffered into the next session.
-  const rejoinPad = await open("ws://127.0.0.1:4399/ws?role=pad&room=REJN");
+  const rejoinPad = await open(wsFor("pad", "REJN"));
   await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === false);
-  const rejoinGame1 = await open("ws://127.0.0.1:4399/ws?role=game&room=REJN");
+  const rejoinGame1 = await open(wsFor("game", "REJN"));
   await waitFor(rejoinGame1, (m) => m.type === "hello" && m.room === "REJN");
   const rejoinPads1 = await waitFor(rejoinGame1, (m) => m.type === "pads" && m.count === 1);
   const rejoinLinked1 = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === true);
@@ -166,7 +457,7 @@ try {
   const rejoinDropped = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === false);
   check("phone stays in the room when the game disconnects", rejoinDropped.connected === false);
   rejoinPad.send(JSON.stringify({ type: "input", steer: 1, throttle: 1, brake: 0, handbrake: false }));
-  const rejoinGame2 = await open("ws://127.0.0.1:4399/ws?role=game&room=REJN");
+  const rejoinGame2 = await open(wsFor("game", "REJN"));
   const rejoinHello2 = await waitFor(rejoinGame2, (m) => m.type === "hello" && m.room === "REJN");
   const rejoinPads2 = await waitFor(rejoinGame2, (m) => m.type === "pads" && m.count === 1);
   const rejoinLinked2 = await waitFor(rejoinPad, (m) => m.type === "game" && m.connected === true);
@@ -187,15 +478,15 @@ try {
   rejoinPad.close();
   rejoinGame2.close();
   await new Promise((resolve) => setTimeout(resolve, 150));
-  check("rejoin room is released", relay.rooms.size === 0);
+  check("rejoin room is released", relay.relay.rooms.size === 0);
 
   // A fresh game tab for the same room replaces the stale game socket and
   // takes over the pads without asking the phone to re-pair.
-  const staleGame = await open("ws://127.0.0.1:4399/ws?role=game&room=REPL");
+  const staleGame = await open(wsFor("game", "REPL"));
   await waitFor(staleGame, (m) => m.type === "hello" && m.room === "REPL");
-  const replPad = await open("ws://127.0.0.1:4399/ws?role=pad&room=REPL");
+  const replPad = await open(wsFor("pad", "REPL"));
   await waitFor(staleGame, (m) => m.type === "pads" && m.count === 1);
-  const freshGame = await open("ws://127.0.0.1:4399/ws?role=game&room=REPL");
+  const freshGame = await open(wsFor("game", "REPL"));
   await waitFor(freshGame, (m) => m.type === "hello" && m.room === "REPL");
   const replPads = await waitFor(freshGame, (m) => m.type === "pads" && m.count === 1);
   const replaced = await waitFor(staleGame, (m) => m.type === "error");
@@ -210,46 +501,181 @@ try {
   replPad.close();
   freshGame.close();
   await new Promise((resolve) => setTimeout(resolve, 150));
-  check("replacement room is released", relay.rooms.size === 0);
-} finally {
-  await relay.close();
-}
+  check("replacement room is released", relay.relay.rooms.size === 0);
 
-// -------------------------------------------------------------- browser test
-const candidates = [
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-];
-const executablePath = candidates.find((p) => existsSync(p));
-if (!executablePath) {
-  console.error("edge not found");
-  process.exit(1);
-}
+  // ------------------------------------------------ relay abuse caps/limits
+  {
+    const capRelay = await startRelay({
+      root: REPO_ROOT,
+      allowedOrigins: [viteOrigin],
+      lan: "192.0.2.10",
+      maxRooms: 1,
+    });
+    try {
+      const capInfo = (await fetchInfo(capRelay.port, viteOrigin)).body;
+      const capToken = capInfo.token;
+      const firstGame = await open(
+        wsUrl(capRelay.port, { role: "game", room: "AAAA", token: capToken })
+      );
+      await waitFor(firstGame, (m) => m.type === "hello" && m.room === "AAAA");
+      const deniedRoom = await rejectUpgrade(
+        wsUrl(capRelay.port, { role: "game", room: "BBBB", token: capToken })
+      );
+      check(
+        "room cap rejects a new room with 503 without creating it",
+        deniedRoom.status === 503 &&
+          capRelay.relay.rooms.size === 1 &&
+          capRelay.relay.rooms.has("AAAA") &&
+          !capRelay.relay.rooms.has("BBBB"),
+        `status=${deniedRoom.status} rooms=${capRelay.relay.rooms.size}`
+      );
+      const existingPad = await open(
+        wsUrl(capRelay.port, { role: "pad", room: "AAAA", token: capToken })
+      );
+      await waitFor(existingPad, (m) => m.type === "hello" && m.role === "pad");
+      check(
+        "room cap still allows a pad to join an existing room",
+        capRelay.relay.rooms.get("AAAA")?.pads.size === 1
+      );
+      closeSocket(existingPad);
+      closeSocket(firstGame);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      check("room cap room is released after all sockets leave", capRelay.relay.rooms.size === 0);
+      const nextGame = await open(
+        wsUrl(capRelay.port, { role: "game", room: "BBBB", token: capToken })
+      );
+      await waitFor(nextGame, (m) => m.type === "hello" && m.room === "BBBB");
+      check("room cap allows a new room once a slot is free", capRelay.relay.rooms.has("BBBB"));
+      closeSocket(nextGame);
+    } finally {
+      await capRelay.close();
+    }
+  }
 
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
-});
-const context = await browser.newContext({
-  viewport: { width: 1440, height: 900 },
-  // The phone controller is served over HTTPS with a self-signed certificate so
-  // DeviceOrientationEvent exists; accept it in the test browser.
-  ignoreHTTPSErrors: true,
-});
-const pageErrors = [];
-const page = await context.newPage();
-page.on("console", (msg) => {
-  if (msg.type() === "error") pageErrors.push(`console: ${msg.text()}`);
-});
-page.on("pageerror", (err) => pageErrors.push(`pageerror: ${err.message}`));
+  {
+    const padCapRelay = await startRelay({
+      root: REPO_ROOT,
+      allowedOrigins: [viteOrigin],
+      lan: "192.0.2.10",
+      maxPadsPerRoom: 1,
+    });
+    try {
+      const padInfo = (await fetchInfo(padCapRelay.port, viteOrigin)).body;
+      const padToken = padInfo.token;
+      const capGame = await open(
+        wsUrl(padCapRelay.port, { role: "game", room: "CCCC", token: padToken })
+      );
+      await waitFor(capGame, (m) => m.type === "hello" && m.room === "CCCC");
+      const capPad1 = await open(
+        wsUrl(padCapRelay.port, { role: "pad", room: "CCCC", token: padToken })
+      );
+      await waitFor(capPad1, (m) => m.type === "hello" && m.role === "pad");
+      const capPad2 = await rejectUpgrade(
+        wsUrl(padCapRelay.port, { role: "pad", room: "CCCC", token: padToken })
+      );
+      check(
+        "pad cap rejects a second pad with 503 without mutating the room",
+        capPad2.status === 503 && padCapRelay.relay.rooms.get("CCCC")?.pads.size === 1,
+        `status=${capPad2.status}`
+      );
+      closeSocket(capPad1);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const capPad3 = await open(
+        wsUrl(padCapRelay.port, { role: "pad", room: "CCCC", token: padToken })
+      );
+      await waitFor(capPad3, (m) => m.type === "hello" && m.role === "pad");
+      check(
+        "pad slot reopens after a phone leaves",
+        padCapRelay.relay.rooms.get("CCCC")?.pads.size === 1
+      );
+      closeSocket(capPad3);
+      closeSocket(capGame);
+    } finally {
+      await padCapRelay.close();
+    }
+  }
 
-let phoneSocket = null;
-let newSocket = null;
-let reloadedPad = null;
-let phonePage = null;
-try {
-  await page.goto("http://localhost:5173/", { waitUntil: "load" });
+  {
+    const httpLimitRelay = await startRelay({
+      root: REPO_ROOT,
+      allowedOrigins: [viteOrigin],
+      lan: "192.0.2.10",
+      rateLimit: { windowMs: 60000, maxHttp: 2, maxFailedWs: 20 },
+    });
+    try {
+      const infoLimited = await fetchInfo(httpLimitRelay.port, viteOrigin);
+      const healthAllowed = await httpGet(httpLimitRelay.port, "/health");
+      const healthLimited = await httpGet(httpLimitRelay.port, "/health");
+      const limitedBody = await healthLimited.text();
+      await healthAllowed.text();
+      const retryAfter = Number(healthLimited.headers.get("retry-after"));
+      check(
+        "HTTP rate limit returns 429 with Retry-After on excess",
+        infoLimited.response.status === 200 &&
+          healthAllowed.status === 200 &&
+          healthLimited.status === 429 &&
+          Number.isInteger(retryAfter) &&
+          retryAfter >= 1 &&
+          limitedBody === "Too many requests",
+        `statuses=${infoLimited.response.status},${healthAllowed.status},${healthLimited.status} retryAfter=${healthLimited.headers.get("retry-after")}`
+      );
+    } finally {
+      await httpLimitRelay.close();
+    }
+  }
+
+  {
+    const wsLimitRelay = await startRelay({
+      root: REPO_ROOT,
+      allowedOrigins: [viteOrigin],
+      lan: "192.0.2.10",
+      rateLimit: { windowMs: 60000, maxHttp: 600, maxFailedWs: 2 },
+    });
+    try {
+      const wsLimitInfo = (await fetchInfo(wsLimitRelay.port, viteOrigin)).body;
+      const wsLimitToken = wsLimitInfo.token;
+      const wrong = wsLimitToken === "f".repeat(32) ? "e".repeat(32) : "f".repeat(32);
+      const failed1 = await rejectUpgrade(
+        wsUrl(wsLimitRelay.port, { role: "pad", room: "DDDD", token: wrong })
+      );
+      const failed2 = await rejectUpgrade(
+        wsUrl(wsLimitRelay.port, { role: "pad", room: "DDDD", token: "short" })
+      );
+      const limited = await rejectUpgrade(
+        wsUrl(wsLimitRelay.port, { role: "pad", room: "DDDD", token: wsLimitToken })
+      );
+      const retryAfter = Number(limited.retryAfter);
+      check(
+        "failed WebSocket join limiter returns 429 even for valid credentials",
+        failed1.status === 401 &&
+          failed2.status === 401 &&
+          limited.status === 429 &&
+          Number.isInteger(retryAfter) &&
+          retryAfter >= 1 &&
+          wsLimitRelay.relay.rooms.size === 0,
+        `statuses=${failed1.status},${failed2.status},${limited.status} retryAfter=${limited.retryAfter}`
+      );
+    } finally {
+      await wsLimitRelay.close();
+    }
+  }
+
+  // -------------------------------------------------------------- browser test
+  browser = await launchChromium(chromium);
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    // The phone controller is served over HTTPS with a self-signed certificate
+    // so DeviceOrientationEvent exists; accept it in the test browser.
+    ignoreHTTPSErrors: true,
+  });
+  await applyPageConfig(context, {
+    relayPort: relay.port,
+    relayHttpsPort: relay.httpsPort,
+  });
+  const page = await context.newPage();
+  const pageCollector = attachErrorCollector(page);
+  let phonePage = null;
+  await page.goto(viteServer.baseUrl, { waitUntil: "load" });
   await page
     .waitForFunction(() => window.__tarmac?.modelStatus && window.__tarmac.modelStatus !== "loading", null, {
       timeout: 60000,
@@ -314,15 +740,17 @@ try {
     url: document.getElementById("phone-url").textContent,
     qr: document.querySelector("#phone-qr svg") !== null,
   }));
+  const pairingUrl = new URL(pairing.url);
   check(
-    "phone pairing shows a room, link and QR code",
+    "phone pairing shows a room, token link and QR code",
     /^[A-Z0-9]{4}$/.test(pairing.room) &&
+      pairingUrl.searchParams.get("room") === pairing.room &&
+      pairingUrl.searchParams.get("token") === liveToken &&
       pairing.url.includes(`room=${pairing.room}`) &&
+      pairing.url.includes(`token=${liveTokenQuery}`) &&
       pairing.qr
   );
-  const liveInfo = await fetch("http://127.0.0.1:4174/api/info").then((r) => r.json());
-  const pairingHost = new URL(pairing.url).hostname;
-  const pairingUrl = new URL(pairing.url);
+  const pairingHost = pairingUrl.hostname;
   check(
     "pairing link uses the LAN address, not loopback",
     pairingHost === liveInfo.lan &&
@@ -333,7 +761,9 @@ try {
     pairingUrl.protocol === "https:" &&
       Number(pairingUrl.port) === liveInfo.httpsPort &&
       liveInfo.secure === true &&
-      liveInfo.httpsPort === liveInfo.port + 1
+      relay.httpsPort > 0 &&
+      liveInfo.httpsPort === relay.httpsPort &&
+      liveInfo.port === relay.port
   );
   const pairingSaved = await page.evaluate(() => ({
     storedRoom: localStorage.getItem("tarmac.phone.room"),
@@ -364,9 +794,7 @@ try {
     path: "C:/Users/utsab/AppData/Local/Temp/opencode/tarmac-controls.png",
   });
 
-  phoneSocket = await open(
-    `ws://127.0.0.1:4174/ws?role=pad&room=${pairing.room}`
-  );
+  phoneSocket = await open(wsFor("pad", pairing.room));
   await waitFor(phoneSocket, (m) => m.type === "hello" && m.role === "pad");
   await page.waitForFunction(
     () => window.__tarmac?.remoteState?.status === "connected",
@@ -639,11 +1067,7 @@ try {
       return originalSend.call(this, data);
     };
   });
-  const phoneErrors = [];
-  phonePage.on("console", (msg) => {
-    if (msg.type() === "error") phoneErrors.push(`console: ${msg.text()}`);
-  });
-  phonePage.on("pageerror", (err) => phoneErrors.push(`pageerror: ${err.message}`));
+  const phoneCollector = attachErrorCollector(phonePage);
 
   // Measures the controller in its logical (presented) frame. When the shell
   // is forced into the other orientation it is rotated 90deg clockwise inside
@@ -819,7 +1243,7 @@ try {
       { timeout: 5000 }
     );
 
-  await phonePage.goto(pairing.url, { waitUntil: "load" });
+  await phonePage.goto(localUrl(pairing.url), { waitUntil: "load" });
   await phonePage.waitForFunction(
     () => document.getElementById("link-label")?.textContent === "LINKED",
     null,
@@ -1883,7 +2307,7 @@ try {
       gateInvalid.error.length > 0 &&
       !gateInvalid.gateHidden &&
       gateInvalid.chip === pairing.room &&
-      gateInvalid.search === `?room=${pairing.room}` &&
+      gateInvalid.search === `?room=${pairing.room}&token=${liveTokenQuery}` &&
       gateInvalid.linkLabel === "LINKED" &&
       !gateInvalid.forcedLandscape &&
       !gateInvalid.shellLandscape &&
@@ -1996,7 +2420,7 @@ try {
       switched.gateHidden === true &&
       switched.cancelHidden === true &&
       switched.chip === otherRoom &&
-      switched.search === `?room=${otherRoom}` &&
+      switched.search === `?room=${otherRoom}&token=${liveTokenQuery}` &&
       switched.linkLabel === "CONNECTING" &&
       switched.throttleActive === false &&
       switched.throttleText === "0%" &&
@@ -2011,7 +2435,7 @@ try {
   check(
     "switching rooms waits for a game while the old game stays paired",
     waitingPhone.chip === otherRoom &&
-      waitingPhone.search === `?room=${otherRoom}` &&
+      waitingPhone.search === `?room=${otherRoom}&token=${liveTokenQuery}` &&
       waitingPhone.linkLabel === "WAITING" &&
       !waitingPhone.linkDot.includes("online") &&
       waitingPhone.bannerHidden === false &&
@@ -2073,7 +2497,7 @@ try {
       returned.gateHidden &&
       returned.cancelHidden &&
       returned.chip === pairing.room &&
-      returned.search === `?room=${pairing.room}` &&
+      returned.search === `?room=${pairing.room}&token=${liveTokenQuery}` &&
       relinked.state.room === pairing.room &&
       relinked.state.url === pairing.url &&
       relinked.state.status === "connected" &&
@@ -2202,7 +2626,7 @@ try {
     null,
     { timeout: 12000, polling: 100 }
   );
-  const rejoinInput = await page.evaluate(() => window.__tarmac.controls);
+  const reconnectedInput = await page.evaluate(() => window.__tarmac.controls);
   await phonePage.mouse.up();
   await page.waitForFunction(
     () => {
@@ -2214,14 +2638,15 @@ try {
   );
   check(
     "touch throttle drives the game again after the link returns",
-    rejoinInput.remote.active && rejoinInput.remote.throttle > 0.5
+    reconnectedInput.remote.active && reconnectedInput.remote.throttle > 0.5
   );
 
   // Opening the controller without a room code shows the pairing gate upright
   // in the physical portrait viewport even though horizontal is the saved
   // default; joining from it switches straight to forced horizontal.
-  const bareUrl = new URL("/controller", pairing.url).href;
-  await phonePage.goto(bareUrl, { waitUntil: "load" });
+  const bareUrl = new URL("/controller", localUrl(pairing.url));
+  bareUrl.searchParams.set("token", liveToken);
+  await phonePage.goto(bareUrl.href, { waitUntil: "load" });
   await phonePage.waitForFunction(() => !document.getElementById("room-gate").hidden, null, {
     timeout: 5000,
   });
@@ -2289,6 +2714,7 @@ try {
     { timeout: 10000 }
   );
   const joinedFromGate = await readPhoneLayout();
+  const joinedSearch = await phonePage.evaluate(() => window.location.search);
   check(
     "joining from the upright room gate switches straight to forced horizontal",
     joinedFromGate.forced &&
@@ -2305,15 +2731,17 @@ try {
       joinedFromGate.clippedCommands.length === 0 &&
       joinedFromGate.bannerHidden &&
       joinedFromGate.toggle.label === "PORTRAIT" &&
-      joinedFromGate.toggle.ariaLabel === "Switch to portrait layout",
+      joinedFromGate.toggle.ariaLabel === "Switch to portrait layout" &&
+      joinedSearch === `?room=${pairing.room}&token=${liveTokenQuery}`,
     JSON.stringify({
       forced: [joinedFromGate.forceLandscape, joinedFromGate.forcePortrait],
       fits: joinedFromGate.fits,
       toggle: joinedFromGate.toggle.label,
+      search: joinedSearch,
     })
   );
 
-  check("no errors on the phone page", phoneErrors.length === 0, phoneErrors.join(" | "));
+  checkCollector("no errors on the phone page", phoneCollector);
   await phonePage.close();
 
   // Regenerating swaps to a fresh code, keeps the LAN host and QR target,
@@ -2385,9 +2813,7 @@ try {
       afterNewCode.hudDot.includes("connecting")
   );
 
-  newSocket = await open(
-    `ws://127.0.0.1:4174/ws?role=pad&room=${afterNewCode.state.room}`
-  );
+  newSocket = await open(wsFor("pad", afterNewCode.state.room));
   await waitFor(newSocket, (m) => m.type === "hello" && m.role === "pad");
   await page.waitForFunction(
     (room) => {
@@ -2542,9 +2968,7 @@ try {
       restoredWaiting.storedRoom === savedBeforeReload.room &&
       restoredWaiting.storedUrl === savedBeforeReload.url
   );
-  reloadedPad = await open(
-    `ws://127.0.0.1:4174/ws?role=pad&room=${savedBeforeReload.room}`
-  );
+  reloadedPad = await open(wsFor("pad", savedBeforeReload.room));
   await waitFor(reloadedPad, (m) => m.type === "hello" && m.role === "pad");
   await page.waitForFunction(
     (room) => {
@@ -2578,7 +3002,273 @@ try {
   reloadedPad.close();
   reloadedPad = null;
 
-  check("no page errors during the controls run", pageErrors.length === 0, pageErrors.join(" | "));
+  // A stored pairing URL whose token no longer matches the running relay is
+  // still shown on restore, but reconnecting fetches fresh relay info and
+  // rebuilds the link with the current token instead of trusting the old one.
+  const staleUrl = new URL(savedBeforeReload.url);
+  staleUrl.searchParams.set("token", wrongToken);
+  const staleUrlString = staleUrl.href;
+  await page.evaluate((value) => {
+    localStorage.setItem("tarmac.phone.url", value);
+  }, staleUrlString);
+  await page.reload({ waitUntil: "load" });
+  await page.waitForFunction(() => window.__tarmac?.remoteState !== undefined, null, {
+    timeout: 30000,
+    polling: 100,
+  });
+  const staleRestored = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    roomText: document.getElementById("phone-room").textContent,
+    urlText: document.getElementById("phone-url").textContent,
+    pairingHidden: document.getElementById("phone-pairing").hidden,
+    connectHidden: document.getElementById("phone-connect").hidden,
+    connectDisabled: document.getElementById("phone-connect").disabled,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    storedRoom: localStorage.getItem("tarmac.phone.room"),
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+    modalHidden: document.getElementById("controls-modal").hidden,
+  }));
+  const staleRestoredQr = await page
+    .waitForFunction(
+      (url) => {
+        const svg = document.querySelector("#phone-qr svg");
+        return (
+          document.getElementById("phone-url").textContent === url &&
+          svg !== null &&
+          svg.childElementCount > 0
+        );
+      },
+      staleUrlString,
+      { timeout: 15000, polling: 100 }
+    )
+    .then(() => true)
+    .catch(() => false);
+  check(
+    "reload restores a stored stale-token link without trusting it",
+    staleRestored.state.status === "idle" &&
+      staleRestored.state.room === savedBeforeReload.room &&
+      staleRestored.state.url === staleUrlString &&
+      staleRestored.state.pads === 0 &&
+      staleRestored.roomText === savedBeforeReload.room &&
+      staleRestored.urlText === staleUrlString &&
+      !staleRestored.pairingHidden &&
+      !staleRestored.connectHidden &&
+      !staleRestored.connectDisabled &&
+      staleRestored.connectLabel === "RECONNECT PHONE" &&
+      staleRestored.status === "DISCONNECTED" &&
+      staleRestored.storedRoom === savedBeforeReload.room &&
+      staleRestored.storedUrl === staleUrlString &&
+      staleRestored.modalHidden &&
+      staleRestoredQr,
+    JSON.stringify({
+      state: staleRestored.state,
+      storedUrl: staleRestored.storedUrl,
+      staleUrlString,
+      staleRestoredQr,
+    })
+  );
+
+  await page.click("#controls-button");
+  await page.click("#phone-connect");
+  await page.waitForFunction(
+    (expected) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "waiting" && state.room === expected.room && state.url === expected.url;
+    },
+    savedBeforeReload,
+    { timeout: 15000, polling: 100 }
+  );
+  const staleReconnected = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    urlText: document.getElementById("phone-url").textContent,
+    connectLabel: document.getElementById("phone-connect-label").textContent,
+    status: document.getElementById("phone-status").textContent,
+    storedUrl: localStorage.getItem("tarmac.phone.url"),
+  }));
+  check(
+    "reconnecting a stale stored token rebuilds the link with the live token",
+    staleReconnected.state.room === savedBeforeReload.room &&
+      staleReconnected.state.url === savedBeforeReload.url &&
+      staleReconnected.state.url !== staleUrlString &&
+      staleReconnected.urlText === savedBeforeReload.url &&
+      staleReconnected.connectLabel === "WAITING FOR PHONE" &&
+      staleReconnected.status === "WAITING FOR PHONE" &&
+      staleReconnected.storedUrl === savedBeforeReload.url &&
+      new URL(staleReconnected.state.url).searchParams.get("token") === liveToken
+  );
+  stalePad = await open(wsFor("pad", savedBeforeReload.room));
+  await waitFor(stalePad, (m) => m.type === "hello" && m.role === "pad");
+  await page.waitForFunction(
+    (room) => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "connected" && state.pads === 1 && state.room === room;
+    },
+    savedBeforeReload.room,
+    { timeout: 10000, polling: 100 }
+  );
+  stalePad.send(
+    JSON.stringify({ type: "input", steer: -0.3, throttle: 0.4, brake: 0, handbrake: false })
+  );
+  await page.waitForFunction(
+    () => {
+      const remote = window.__tarmac.controls.remote;
+      return (
+        remote.active &&
+        Math.abs(remote.steer + 0.3) < 1e-9 &&
+        Math.abs(remote.throttle - 0.4) < 1e-9
+      );
+    },
+    null,
+    { timeout: 5000, polling: 100 }
+  );
+  const staleLinked = await page.evaluate(() => ({
+    state: window.__tarmac.remoteState,
+    status: document.getElementById("phone-status").textContent,
+    label: document.getElementById("phone-connect-label").textContent,
+    remote: window.__tarmac.controls.remote,
+  }));
+  check(
+    "freshly rebuilt link accepts a phone and relays its input",
+    staleLinked.state.status === "connected" &&
+      staleLinked.state.pads === 1 &&
+      staleLinked.status === "1 PHONE LINKED" &&
+      staleLinked.label === "PHONE LINKED" &&
+      staleLinked.remote.active &&
+      Math.abs(staleLinked.remote.steer + 0.3) < 1e-9 &&
+      Math.abs(staleLinked.remote.throttle - 0.4) < 1e-9
+  );
+  stalePad.close();
+  stalePad = null;
+  await page.waitForFunction(
+    () => {
+      const state = window.__tarmac.remoteState;
+      return state.status === "waiting" && state.pads === 0;
+    },
+    null,
+    { timeout: 10000, polling: 100 }
+  );
+
+  checkCollector("no page errors during the controls run", pageCollector);
+
+  // A controller link without a token must show a readable re-pair gate
+  // immediately and never attempt a WebSocket connection.
+  const missingContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    ignoreHTTPSErrors: true,
+  });
+  try {
+    await missingContext.addInitScript(() => {
+      window.__wsAttempts = 0;
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = new Proxy(NativeWebSocket, {
+        construct(target, args) {
+          window.__wsAttempts += 1;
+          return new target(...args);
+        },
+      });
+    });
+    const missingPage = await missingContext.newPage();
+    const missingCollector = attachErrorCollector(missingPage);
+    await missingPage.goto(
+      `https://127.0.0.1:${relay.httpsPort}/controller?room=${savedBeforeReload.room}`,
+      { waitUntil: "load" }
+    );
+    await missingPage.waitForFunction(
+      () => document.getElementById("room-error").textContent.length > 0,
+      null,
+      { timeout: 5000, polling: 50 }
+    );
+    const missingGate = await missingPage.evaluate(() => ({
+      gateHidden: document.getElementById("room-gate").hidden,
+      cancelHidden: document.getElementById("room-cancel").hidden,
+      error: document.getElementById("room-error").textContent,
+      input: document.getElementById("room-input").value,
+      linkLabel: document.getElementById("link-label").textContent,
+      linkDot: document.getElementById("link-dot").className,
+      wsAttempts: window.__wsAttempts,
+    }));
+    check(
+      "missing-token controller link opens the re-pair gate without dialing",
+      !missingGate.gateHidden &&
+        missingGate.cancelHidden &&
+        missingGate.error === MISSING_TOKEN_MESSAGE &&
+        missingGate.input === savedBeforeReload.room &&
+        missingGate.linkLabel === "LINK EXPIRED" &&
+        !missingGate.linkDot.includes("online") &&
+        missingGate.wsAttempts === 0,
+      JSON.stringify(missingGate)
+    );
+    checkCollector("missing-token controller page logs no errors", missingCollector);
+  } finally {
+    await missingContext.close().catch(() => {});
+  }
+
+  // A stale or rejected token is refused during the WebSocket handshake; the
+  // page must probe relay health and show the re-pair gate instead of retrying.
+  const staleContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    ignoreHTTPSErrors: true,
+  });
+  try {
+    await staleContext.addInitScript(() => {
+      window.__wsAttempts = 0;
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = new Proxy(NativeWebSocket, {
+        construct(target, args) {
+          window.__wsAttempts += 1;
+          return new target(...args);
+        },
+      });
+    });
+    const stalePage = await staleContext.newPage();
+    const staleCollector = attachErrorCollector(stalePage, {
+      allow: (entry) =>
+        entry.kind === "console" &&
+        /WebSocket connection to .*(failed|401)/i.test(entry.text),
+    });
+    await stalePage.goto(
+      `https://127.0.0.1:${relay.httpsPort}/controller?room=${savedBeforeReload.room}&token=${wrongToken}`,
+      { waitUntil: "load" }
+    );
+    await stalePage.waitForFunction(
+      () => document.getElementById("room-error").textContent.length > 0,
+      null,
+      { timeout: 5000, polling: 50 }
+    );
+    const staleGate = await stalePage.evaluate(() => ({
+      gateHidden: document.getElementById("room-gate").hidden,
+      cancelHidden: document.getElementById("room-cancel").hidden,
+      error: document.getElementById("room-error").textContent,
+      input: document.getElementById("room-input").value,
+      linkLabel: document.getElementById("link-label").textContent,
+      linkDot: document.getElementById("link-dot").className,
+      bannerHidden: document.getElementById("game-banner").hidden,
+      wsAttempts: window.__wsAttempts,
+    }));
+    check(
+      "rejected controller token shows the stale-link gate after one attempt",
+      !staleGate.gateHidden &&
+        !staleGate.cancelHidden &&
+        staleGate.error === STALE_TOKEN_MESSAGE &&
+        staleGate.input === savedBeforeReload.room &&
+        staleGate.linkLabel === "LINK EXPIRED" &&
+        !staleGate.linkDot.includes("online") &&
+        staleGate.bannerHidden === true &&
+        staleGate.wsAttempts === 1,
+      JSON.stringify(staleGate)
+    );
+    const staleUnexpected = staleCollector.unexpected();
+    check(
+      "rejected controller page logs only the expected handshake error",
+      staleCollector.entries.length >= 1 &&
+        staleCollector.entries.every((entry) => entry.kind === "console") &&
+        staleUnexpected.length === 0,
+      staleCollector.entries.map((entry) => `${entry.kind}: ${entry.text}`).join(" | ")
+    );
+  } finally {
+    await staleContext.close().catch(() => {});
+  }
 
   // Release the WebGL page before opening a second one: software rendering
   // makes two live 3D contexts far slower than the game itself.
@@ -2589,12 +3279,12 @@ try {
   // A synthetic wheel exercises the real polling and mapping path: rest
   // calibration, pedal axis normalisation, button edges and live remapping.
   const wheelContext = await browser.newContext({ viewport: { width: 1200, height: 800 } });
-  const wheelPage = await wheelContext.newPage();
-  const wheelErrors = [];
-  wheelPage.on("console", (msg) => {
-    if (msg.type() === "error") wheelErrors.push(`console: ${msg.text()}`);
+  await applyPageConfig(wheelContext, {
+    relayPort: relay.port,
+    relayHttpsPort: relay.httpsPort,
   });
-  wheelPage.on("pageerror", (err) => wheelErrors.push(`pageerror: ${err.message}`));
+  const wheelPage = await wheelContext.newPage();
+  const wheelCollector = attachErrorCollector(wheelPage);
   await wheelPage.addInitScript(() => {
     const pad = {
       id: "Logitech G923 Racing Wheel",
@@ -2611,7 +3301,7 @@ try {
     });
     window.__fakeWheel = pad;
   });
-  await wheelPage.goto("http://localhost:5173/", { waitUntil: "load" });
+  await wheelPage.goto(viteServer.baseUrl, { waitUntil: "load" });
   await wheelPage
     .waitForFunction(
       () => window.__tarmac?.modelStatus && window.__tarmac.modelStatus !== "loading",
@@ -2736,17 +3426,22 @@ try {
     timeout: 5000,
   });
   check("wheel pause button pauses the race", true);
-  check(
-    "no page errors during the wheel run",
-    wheelErrors.length === 0,
-    wheelErrors.join(" | ")
-  );
+  checkCollector("no page errors during the wheel run", wheelCollector);
   await wheelContext.close();
+} catch (error) {
+  check(
+    "controls check script completed",
+    false,
+    error?.stack ?? error?.message ?? String(error)
+  );
 } finally {
-  phoneSocket?.close();
-  newSocket?.close();
-  reloadedPad?.close();
-  await browser.close();
+  closeSocket(phoneSocket);
+  closeSocket(newSocket);
+  closeSocket(reloadedPad);
+  closeSocket(stalePad);
+  await browser?.close().catch(() => {});
+  await relay?.close().catch(() => {});
+  await viteServer?.close().catch(() => {});
 }
 
 const failed = results.filter((result) => !result.passed);
