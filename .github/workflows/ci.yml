@@ -24,8 +24,31 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The browser suites and prod check need Playwright's Chromium build.
+      - name: Install Playwright Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Unit tests
+        run: npm run test:unit
+
       - name: Physics suite
         run: npm run smoke
 
+      # Keep the CI bundle on the deployed /TRAMAC/ base so check:prod is real.
       - name: Production build
-        run: npm run build
+        run: npm run build -- --base=/TRAMAC/
+
+      - name: Controls suite
+        run: npm run test:controls
+
+      - name: Features suite
+        run: npm run test:features
+
+      - name: Foundation suite
+        run: npm run test:foundation
+
+      - name: Verify production bundle
+        run: npm run check:prod -- --dist dist
+
+      - name: Benchmark gates
+        run: npm run bench -- --check
