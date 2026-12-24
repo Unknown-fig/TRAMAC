@@ -9,8 +9,136 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2308090b'/%3E%3Cpath d='M5 24 16 6l11 18h-5.8L16 14.5 10.8 24z' fill='%23e10600'/%3E%3C/svg%3E"
     />
     <title>TARMAC — browser racing</title>
+    <style>
+      [hidden] {
+        display: none !important;
+      }
+      #webgl-fallback,
+      #webgl-recovery {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #08090b;
+        color: #f2f2ed;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        line-height: 1.5;
+      }
+      #webgl-recovery {
+        z-index: 999;
+        background: rgba(8, 9, 11, 0.86);
+      }
+      #webgl-fallback[hidden],
+      #webgl-recovery[hidden] {
+        display: none !important;
+      }
+      .webgl-panel {
+        width: min(560px, 100%);
+        max-height: calc(100vh - 48px);
+        overflow: auto;
+        padding: 28px 30px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 8px;
+        background: #0b0d11;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+      }
+      .webgl-eyebrow {
+        margin: 0 0 10px;
+        color: #ffb347;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+      }
+      .webgl-panel h1,
+      .webgl-panel h2 {
+        margin: 0 0 12px;
+        font-size: 26px;
+        letter-spacing: 0.01em;
+      }
+      .webgl-lead,
+      .webgl-detail,
+      .webgl-tips {
+        margin: 0 0 12px;
+        color: #c4cad1;
+        font-size: 14px;
+      }
+      .webgl-detail {
+        color: #98a1ab;
+        font-size: 12px;
+      }
+      .webgl-tips {
+        padding-left: 20px;
+      }
+      .webgl-tips li {
+        margin-bottom: 6px;
+      }
+      .webgl-reload {
+        margin-top: 8px;
+        padding: 12px 22px;
+        border: 0;
+        border-radius: 4px;
+        background: #e10600;
+        color: #fff;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        cursor: pointer;
+      }
+      .webgl-reload:hover {
+        background: #ff2a1f;
+      }
+    </style>
   </head>
   <body>
+    <div
+      id="webgl-fallback"
+      class="webgl-fallback"
+      role="alert"
+      aria-labelledby="webgl-fallback-title"
+      hidden
+    >
+      <div class="webgl-panel">
+        <p class="webgl-eyebrow">TARMAC · GRAPHICS</p>
+        <h1 id="webgl-fallback-title">WebGL could not start</h1>
+        <p class="webgl-lead">
+          TARMAC needs WebGL, your browser's 3D graphics mode, to draw the cars
+          and circuits. Your browser or graphics driver did not provide it.
+        </p>
+        <p id="webgl-fallback-detail" class="webgl-detail"></p>
+        <ul class="webgl-tips">
+          <li>Turn on hardware acceleration in your browser settings.</li>
+          <li>Update your browser and graphics driver.</li>
+          <li>Try another browser or device.</li>
+          <li>Close other tabs or apps using the graphics card, then reload.</li>
+        </ul>
+        <button id="webgl-fallback-reload" class="webgl-reload" type="button">RELOAD</button>
+      </div>
+    </div>
+
+    <div
+      id="webgl-recovery"
+      class="webgl-recovery"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-labelledby="webgl-recovery-title"
+      hidden
+    >
+      <div class="webgl-panel">
+        <p class="webgl-eyebrow">TARMAC · GRAPHICS</p>
+        <h2 id="webgl-recovery-title">Graphics context lost</h2>
+        <p class="webgl-lead">
+          The graphics context was lost. Your race is on hold while TARMAC tries
+          to restore the renderer. If this message stays on screen, reload the page.
+        </p>
+        <button id="webgl-recovery-reload" class="webgl-reload" type="button">RELOAD</button>
+      </div>
+    </div>
+
     <div id="app"></div>
     <div id="damage-vignette" aria-hidden="true"></div>
 
@@ -789,6 +917,6 @@
       <button id="storage-warning-dismiss" class="storage-warning-dismiss" type="button">DISMISS</button>
     </div>
 
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/boot.js"></script>
   </body>
 </html>

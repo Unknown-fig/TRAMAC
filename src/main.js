@@ -31,6 +31,14 @@ import {
 } from "./customization.js";
 import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
+import {
+  createRecoveryState,
+  markContextLost,
+  markContextRestored,
+  markRenderFailed,
+  markRenderedOk,
+  shouldAdvanceSimulation,
+} from "./boot-guard.js";
 import { hotkeyAllowed, isGuardedTarget, resolveEscapeAction } from "./focus-guard.js";
 import { persistence } from "./persistence.js";
 import { createRemoteControls } from "./remote.js";
@@ -391,6 +399,25 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 app.appendChild(renderer.domElement);
 configureCarTextures(renderer);
+
+// GPU context loss holds the simulation without touching race state and shows
+// the static recovery overlay until a post-restore render actually succeeds.
+const webglRecoveryEl = $("webgl-recovery");
+const webglRecovery = createRecoveryState();
+
+function syncWebglRecoveryOverlay() {
+  if (!webglRecoveryEl) return;
+  webglRecoveryEl.hidden = !webglRecovery.overlayVisible;
+  try {
+    webglRecoveryEl.dataset.state = webglRecovery.lost
+      ? "lost"
+      : webglRecovery.awaitingRender
+        ? "restoring"
+        : "ok";
+  } catch {
+    /* dataset is a convenience for diagnostics */
+  }
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xc2d5e5, 520, 2150);
@@ -2764,10 +2791,22 @@ function exitPhoto() {
 
 function capturePhoto() {
   if (!photoActive) return;
+  if (!shouldAdvanceSimulation(webglRecovery)) {
+    if (photoNote) photoNote.textContent = "CAPTURE FAILED";
+    photoNoteTimer = 2;
+    return;
+  }
   updatePhotoCamera(0, true);
   // Render and read back in the same task so the drawing buffer is still
-  // intact; the renderer is created without preserveDrawingBuffer.
-  renderer.render(scene, camera);
+  // intact; the renderer is created without preserveDrawingBuffer. A lost GPU
+  // context must never throw out of the capture button.
+  try {
+    renderer.render(scene, camera);
+  } catch {
+    if (photoNote) photoNote.textContent = "CAPTURE FAILED";
+    photoNoteTimer = 2;
+    return;
+  }
   let url = "";
   try {
     url = renderer.domElement.toDataURL("image/png");
@@ -5086,6 +5125,21 @@ if (import.meta.env.DEV) {
     get persistenceFailures() {
       return persistence.getHealth().failures;
     },
+    get webglState() {
+      let contextLost = webglRecovery.lost;
+      try {
+        contextLost = Boolean(renderer.getContext()?.isContextLost?.());
+      } catch {
+        contextLost = webglRecovery.lost;
+      }
+      return {
+        lost: webglRecovery.lost,
+        awaitingRender: webglRecovery.awaitingRender,
+        overlayVisible: Boolean(webglRecoveryEl && !webglRecoveryEl.hidden),
+        contextLost,
+        shouldAdvance: shouldAdvanceSimulation(webglRecovery),
+      };
+    },
     get remoteState() {
       return remote.state;
     },
@@ -5671,7 +5725,33 @@ document.addEventListener("visibilitychange", () => {
 function frame(nowMs) {
   requestAnimationFrame(frame);
   const now = nowMs / 1000;
-  const dt = Math.min(now - last, 0.1);
+
+  // Context lost: hold simulation, clocks and rendering entirely. Keep the
+  // frame timestamp pinned so restoration cannot replay the lost interval.
+  if (webglRecovery.lost) {
+    last = now;
+    lastRafMs = nowMs;
+    renderDt = 0;
+    return;
+  }
+
+  // Context restored but not yet proven to draw: attempt one render and keep
+  // the recovery overlay up until it succeeds. Simulation stays frozen.
+  if (!shouldAdvanceSimulation(webglRecovery)) {
+    last = now;
+    lastRafMs = nowMs;
+    renderDt = 0;
+    try {
+      renderer.render(scene, camera);
+      markRenderedOk(webglRecovery);
+    } catch {
+      markRenderFailed(webglRecovery);
+    }
+    syncWebglRecoveryOverlay();
+    return;
+  }
+
+  const dt = Math.min(Math.max(0, now - last), 0.1);
   last = now;
   renderDt += dt;
   sampleRafCadence(nowMs);
@@ -5922,4 +6002,28 @@ function frame(nowMs) {
   }
 }
 
+function onWebglContextLost(event) {
+  // preventDefault tells the browser we intend to restore the same context
+  // instead of losing it permanently.
+  event.preventDefault();
+  markContextLost(webglRecovery);
+  accumulator = 0;
+  renderDt = 0;
+  last = performance.now() / 1000;
+  lastRafMs = performance.now();
+  syncWebglRecoveryOverlay();
+}
+
+function onWebglContextRestored() {
+  markContextRestored(webglRecovery);
+  accumulator = 0;
+  renderDt = 0;
+  last = performance.now() / 1000;
+  lastRafMs = performance.now();
+  syncWebglRecoveryOverlay();
+}
+
+renderer.domElement.addEventListener("webglcontextlost", onWebglContextLost);
+renderer.domElement.addEventListener("webglcontextrestored", onWebglContextRestored);
+syncWebglRecoveryOverlay();
 requestAnimationFrame(frame);
