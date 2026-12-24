@@ -1,4 +1,5 @@
 import { CARS, LIVERIES, DEFAULT_LIVERY, DEFAULT_CAR } from "./car-model.js";
+import { persistence } from "./persistence.js";
 
 // Handling multipliers. These sit on top of the shared arcade model so each
 // class feels different before the player touches the tune sliders.
@@ -78,13 +79,7 @@ export function defaultCustomFor(carId) {
 
 export function loadCustom(carId) {
   const defaults = defaultCustomFor(carId);
-  let raw = null;
-  try {
-    const stored = window.localStorage.getItem(`tarmac.custom.${carId}`);
-    if (stored) raw = JSON.parse(stored);
-  } catch {
-    raw = null;
-  }
+  const raw = persistence.readJson(`tarmac.custom.${carId}`, null);
   if (!raw || typeof raw !== "object") return defaults;
 
   const preset = LIVERIES[raw.preset] ? raw.preset : null;
@@ -114,19 +109,11 @@ export function loadCustom(carId) {
 }
 
 export function saveCustom(carId, custom) {
-  try {
-    window.localStorage.setItem(`tarmac.custom.${carId}`, JSON.stringify(custom));
-  } catch {
-    /* storage can be unavailable; the setup still lasts this session */
-  }
+  persistence.writeJson(`tarmac.custom.${carId}`, custom);
 }
 
 export function clearCustom(carId) {
-  try {
-    window.localStorage.removeItem(`tarmac.custom.${carId}`);
-  } catch {
-    /* ignore */
-  }
+  persistence.removeItem(`tarmac.custom.${carId}`);
 }
 
 export function baseStatsFor(carId) {

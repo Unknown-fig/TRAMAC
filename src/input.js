@@ -1,3 +1,6 @@
+import { isGuardedTarget } from "./focus-guard.js";
+import { persistence } from "./persistence.js";
+
 const DRIVE_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
@@ -38,20 +41,11 @@ const WHEEL_RE =
 const clamp = (value, lo, hi) => (value < lo ? lo : value > hi ? hi : value);
 
 function readJson(key, fallback) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
+  return persistence.readJson(key, fallback);
 }
 
 function storeJson(key, value) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* storage can be unavailable; the mapping still lasts this session */
-  }
+  persistence.writeJson(key, value);
 }
 
 function sanitizeAxis(value, allowTrigger = false) {
@@ -327,13 +321,20 @@ function mergeStates(keyboard, pad, remote) {
   };
 }
 
-export function createInput(handlers = {}) {
+export function createInput(handlers = {}, options = {}) {
   const keys = new Set();
+  const hotkeyAllowed = options.keyboardHotkeyAllowed;
+
+  function guardedFocus() {
+    return isGuardedTarget(document.activeElement);
+  }
 
   function onKeyDown(event) {
+    if (isGuardedTarget(event.target) || guardedFocus()) return;
     if (DRIVE_KEYS.has(event.code)) event.preventDefault();
     keys.add(event.code);
     if (event.repeat) return;
+    if (typeof hotkeyAllowed === "function" && !hotkeyAllowed(event.code, event)) return;
 
     switch (event.code) {
       case "Enter":
@@ -366,12 +367,16 @@ export function createInput(handlers = {}) {
   }
 
   function onKeyUp(event) {
+    if (isGuardedTarget(event.target) || guardedFocus()) return;
     if (DRIVE_KEYS.has(event.code)) event.preventDefault();
     keys.delete(event.code);
   }
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("focusin", (event) => {
+    if (isGuardedTarget(event.target) || guardedFocus()) keys.clear();
+  });
   window.addEventListener("blur", () => keys.clear());
 
   window.addEventListener("gamepadconnected", (event) => {

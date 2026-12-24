@@ -31,6 +31,8 @@ import {
 } from "./customization.js";
 import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
 import { createInput } from "./input.js";
+import { hotkeyAllowed, isGuardedTarget, resolveEscapeAction } from "./focus-guard.js";
+import { persistence } from "./persistence.js";
 import { createRemoteControls } from "./remote.js";
 import { createEngineAudio } from "./audio.js";
 import {
@@ -465,43 +467,50 @@ const fill = new THREE.DirectionalLight(0x9fc4e8, 0.55);
 scene.add(fill, fill.target);
 
 function readStored(key, allowed, fallback) {
-  try {
-    const value = window.localStorage.getItem(key);
-    return allowed.includes(value) ? value : fallback;
-  } catch {
-    return fallback;
-  }
+  const result = persistence.getItem(key);
+  return result.ok && allowed.includes(result.value) ? result.value : fallback;
 }
 
 function store(key, value) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    /* storage can be unavailable; the choice still lasts this session */
-  }
+  persistence.setItem(key, value);
 }
 
 function readNumber(key, fallback, min, max) {
-  try {
-    const stored = window.localStorage.getItem(key);
-    // A missing key must not read as 0: `Number(null)` is 0, which would mute
-    // the audio the first time someone opens the garage.
-    if (stored === null || stored.trim() === "") return fallback;
-    const value = Number(stored);
-    if (!Number.isFinite(value)) return fallback;
-    return Math.min(max, Math.max(min, value));
-  } catch {
-    return fallback;
-  }
+  const result = persistence.getItem(key);
+  if (!result.ok) return fallback;
+  const stored = result.value;
+  // A missing key must not read as 0: `Number(null)` is 0, which would mute
+  // the audio the first time someone opens the garage.
+  if (stored === null || stored.trim() === "") return fallback;
+  const value = Number(stored);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
 }
 
 function readRaw(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  const result = persistence.getItem(key);
+  return result.ok ? result.value : null;
 }
+
+// The storage warning is a non-blocking status banner, hidden until the first
+// failed write/remove. It never captures focus or blocks input.
+const storageWarning = $("storage-warning");
+const storageWarningDismiss = $("storage-warning-dismiss");
+
+if (storageWarning) {
+  storageWarning.setAttribute("role", "status");
+  storageWarning.setAttribute("aria-live", "polite");
+  storageWarning.setAttribute("aria-atomic", "true");
+}
+
+persistence.subscribe(() => {
+  if (storageWarning) storageWarning.hidden = false;
+});
+
+storageWarningDismiss?.addEventListener("click", () => {
+  persistence.dismiss();
+  if (storageWarning) storageWarning.hidden = true;
+});
 
 // Driver identity and career progress persist in localStorage. The helmet is
 // stored under its own key as well so older profiles can be upgraded cleanly.
@@ -587,12 +596,8 @@ let menuAngle = track.startHeading + 0.55;
 const audio = createEngineAudio();
 let volume = readNumber("tarmac.volume", 80, 0, 100) / 100;
 audio.setVolume(volume);
-let audioMuted = false;
-try {
-  audioMuted = window.localStorage.getItem("tarmac.muted") === "1";
-} catch {
-  audioMuted = false;
-}
+const mutedPreference = persistence.getItem("tarmac.muted");
+let audioMuted = mutedPreference.ok && mutedPreference.value === "1";
 if (audioMuted) audio.toggleMute();
 audio.setVoice(CARS[carId]?.audio ?? "v8");
 
@@ -842,21 +847,14 @@ function syncCameraSafety() {
 }
 
 function loadBest() {
-  try {
-    const raw = window.localStorage.getItem(`tarmac.bestLap.${layoutId}`);
-    const value = raw ? Number(raw) : NaN;
-    return Number.isFinite(value) && value > 0 ? value : null;
-  } catch {
-    return null;
-  }
+  const result = persistence.getItem(`tarmac.bestLap.${layoutId}`);
+  if (!result.ok) return null;
+  const value = result.value ? Number(result.value) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 function saveBest(value) {
-  try {
-    window.localStorage.setItem(`tarmac.bestLap.${layoutId}`, String(value));
-  } catch {
-    /* storage can be unavailable; the lap still counts for this session */
-  }
+  persistence.setItem(`tarmac.bestLap.${layoutId}`, String(value));
 }
 
 function formatTime(seconds) {
@@ -872,23 +870,17 @@ const MEDAL_ORDER = { bronze: 1, silver: 2, gold: 3 };
 const medalRows = medalsEl ? Array.from(medalsEl.querySelectorAll("[data-medal]")) : [];
 
 function readMedal(layoutId) {
-  try {
-    const value = window.localStorage.getItem(`tarmac.medals.${layoutId}`);
-    return MEDAL_ORDER[value] ? value : null;
-  } catch {
-    return null;
-  }
+  const result = persistence.getItem(`tarmac.medals.${layoutId}`);
+  if (!result.ok) return null;
+  const value = result.value;
+  return MEDAL_ORDER[value] ? value : null;
 }
 
 function saveMedal(layoutId, medal) {
   if (!medal) return;
-  try {
-    const current = readMedal(layoutId);
-    if (current && MEDAL_ORDER[current] >= MEDAL_ORDER[medal]) return;
-    window.localStorage.setItem(`tarmac.medals.${layoutId}`, medal);
-  } catch {
-    /* storage unavailable: the lap still counts for this session */
-  }
+  const current = readMedal(layoutId);
+  if (current && MEDAL_ORDER[current] >= MEDAL_ORDER[medal]) return;
+  persistence.setItem(`tarmac.medals.${layoutId}`, medal);
 }
 
 function updateMedalHud() {
@@ -937,9 +929,10 @@ function refreshGhost() {
   ghostSampleClock = 0;
   ghostCar.group.visible = false;
   if (isRaceLike()) return;
+  const result = persistence.getItem(ghostStorageKey(ghostScope(), carModel.id));
+  if (!result.ok) return;
   try {
-    const key = ghostStorageKey(ghostScope(), carModel.id);
-    ghostData = decodeGhost(window.localStorage.getItem(key));
+    ghostData = decodeGhost(result.value);
   } catch {
     ghostData = null;
   }
@@ -962,19 +955,19 @@ function finishGhostLap(lapTime) {
       layoutId: track.id,
       samples: ghostSamples,
     };
-    try {
-      window.localStorage.setItem(
-        ghostStorageKey(ghostScope(), carModel.id),
-        encodeGhost(payload)
-      );
+    // A full or unavailable storage must not break the lap; the ghost is only
+    // remembered for this session when the write actually succeeds.
+    const saved = persistence.setItem(
+      ghostStorageKey(ghostScope(), carModel.id),
+      encodeGhost(payload)
+    );
+    if (saved.ok) {
       ghostData = {
         time: lapTime,
         carId: carModel.id,
         layoutId: track.id,
         samples: ghostSamples.map((sample) => sample.slice()),
       };
-    } catch {
-      // A full or unavailable storage must not break the lap.
     }
   }
   ghostSamples = [];
@@ -1044,22 +1037,15 @@ function challengeCarName(challenge) {
 }
 
 function loadChallengeBest(id) {
-  try {
-    const value = Number(window.localStorage.getItem(challengeStorageKey(id)));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  } catch {
-    return null;
-  }
+  const result = persistence.getItem(challengeStorageKey(id));
+  const value = result.ok ? Number(result.value) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 function saveChallengeBest(id, time) {
-  try {
-    const current = loadChallengeBest(id);
-    if (current !== null && current <= time) return;
-    window.localStorage.setItem(challengeStorageKey(id), String(time));
-  } catch {
-    /* ignore quota errors */
-  }
+  const current = loadChallengeBest(id);
+  if (current !== null && current <= time) return;
+  persistence.setItem(challengeStorageKey(id), String(time));
 }
 
 function element(tag, className, text) {
@@ -2821,6 +2807,13 @@ function showPause() {
 }
 
 function hideOverlay() {
+  // Release focus from garage/pause/results buttons before the overlay fades
+  // out, so a key pressed right after Start/Resume is never swallowed by a
+  // still-focused hidden control.
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === "function") {
+    active.blur();
+  }
   overlay.classList.add("hidden");
   document.body.classList.add("racing");
 }
@@ -4043,7 +4036,31 @@ function handleRemoteCommand(command) {
   }
 }
 
-const inputApi = createInput({
+// Keyboard hotkeys are gated by the live driving context. Pad and phone
+// handlers keep their own modal-aware semantics, so only the keyboard sink
+// consults this predicate.
+function keyboardHotkeyAllowed(code, event) {
+  if (code === "Escape") return true;
+  if (!running || raceFinished || modalOpen()) return false;
+  const guardedFocus =
+    isGuardedTarget(document.activeElement) || isGuardedTarget(event?.target);
+  if (guardedFocus) return false;
+  // Enter starts a race from the garage or resumes from pause; while actively
+  // driving it is a harmless no-op (startOrResume falls through).
+  if (code === "Enter") return true;
+  // Q keeps its pause-menu "quit to garage" meaning and never fires mid-lap.
+  if (code === "KeyQ") return paused;
+  return hotkeyAllowed({
+    code,
+    running,
+    paused,
+    modalOpen: false,
+    guardedFocus: false,
+  });
+}
+
+const inputApi = createInput(
+  {
   onStart: startOrResume,
   onPause: togglePause,
   onQuit() {
@@ -4093,7 +4110,9 @@ const inputApi = createInput({
     refreshPadSelect();
     if (!controlsUi.modal.hidden) updateControlsLive();
   },
-});
+  },
+  { keyboardHotkeyAllowed }
+);
 
 const remote = createRemoteControls({
   onInput(state) {
@@ -4964,19 +4983,60 @@ hudPhone?.addEventListener("click", () => {
 });
 pausePhone?.addEventListener("click", openControls);
 
-window.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  if (!controlsUi.modal.hidden) {
-    closeControls();
-    event.stopImmediatePropagation();
-  } else if (!creditsModal.hidden) {
-    creditsModal.hidden = true;
-    event.stopImmediatePropagation();
-  } else if (!careerModal.hidden) {
-    closeCareer();
-    event.stopImmediatePropagation();
+// Single app-level Escape router. Registered in the capture phase so it runs
+// before the keyboard sink and the pause toggle, and closes the topmost modal
+// even when focus is sitting inside an editable field.
+function handleEscape(event) {
+  if (event.key !== "Escape" && event.code !== "Escape") return;
+  const action = resolveEscapeAction({
+    controlsOpen: !controlsUi.modal.hidden,
+    creditsOpen: !creditsModal.hidden,
+    shareOpen: !shareModal.hidden,
+    challengeOpen: !challengeModal.hidden,
+    careerOpen: !careerModal.hidden,
+    replayActive,
+    photoActive,
+    resultsOpen: !resultsEl.hidden,
+    running,
+    raceFinished,
+  });
+  if (action === "none") return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  switch (action) {
+    case "close-controls":
+      closeControls();
+      break;
+    case "close-credits":
+      creditsModal.hidden = true;
+      break;
+    case "close-share":
+      closeShareCard();
+      break;
+    case "close-challenge":
+      closeChallenges();
+      break;
+    case "close-career":
+      closeCareer();
+      break;
+    case "exit-replay":
+      exitReplay();
+      break;
+    case "exit-photo":
+      exitPhoto();
+      break;
+    case "results-garage":
+      handleResultsGarage();
+      break;
+    case "toggle-pause":
+      togglePause();
+      break;
+    default:
+      break;
   }
-});
+}
+
+window.addEventListener("keydown", handleEscape, true);
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -5019,6 +5079,12 @@ if (import.meta.env.DEV) {
     remote,
     get controls() {
       return inputApi.diagnostics();
+    },
+    get persistenceHealth() {
+      return persistence.getHealth();
+    },
+    get persistenceFailures() {
+      return persistence.getHealth().failures;
     },
     get remoteState() {
       return remote.state;

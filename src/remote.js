@@ -1,3 +1,5 @@
+import { persistence } from "./persistence.js";
+
 const CONTROLLER_PORT = 4174;
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const STORAGE_ROOM = "tarmac.phone.room";
@@ -19,20 +21,13 @@ function randomRoom() {
 }
 
 function readStored(key) {
-  try {
-    return window.localStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
+  const result = persistence.getItem(key);
+  return result.ok ? result.value ?? "" : "";
 }
 
 function storeValue(key, value) {
-  try {
-    if (value) window.localStorage.setItem(key, value);
-    else window.localStorage.removeItem(key);
-  } catch {
-    /* storage is optional */
-  }
+  if (value) persistence.setItem(key, value);
+  else persistence.removeItem(key);
 }
 
 // The game can be opened as localhost or [::1]; the controller server only
