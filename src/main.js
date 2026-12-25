@@ -30,7 +30,21 @@ import {
   statReadout,
   tunePercent,
 } from "./customization.js";
-import { CAR, createCarState, stepCar, SURFACES } from "./car-physics.js";
+import { CAR, createCarState, resetAssistTelemetry, stepCar, SURFACES } from "./car-physics.js";
+import {
+  ASSIST_KEYS,
+  REALISM_ORDER,
+  REALISM_PRESETS,
+  assistsForPreset,
+  assistsLockedForMode,
+  decodeAssists,
+  decodeRealismPreset,
+  encodeAssists,
+  encodeRealismPreset,
+  presetFor,
+  sanitizeAssistValue,
+} from "./assists.js";
+import { profileFor } from "./car-profiles.js";
 import { createInput } from "./input.js";
 import {
   createRecoveryState,
@@ -379,6 +393,14 @@ const tuneBindings = [
   ["brakes", tuneBrakes, tuneBrakesValue],
   ["steering", tuneSteering, tuneSteeringValue],
 ];
+const realismPicker = $("realism-picker");
+const assistHint = $("assist-hint");
+const assistBindings = [
+  ["tc", $("assist-tc"), $("assist-tc-value")],
+  ["abs", $("assist-abs"), $("assist-abs-value")],
+  ["steering", $("assist-steering"), $("assist-steering-value")],
+  ["pedals", $("assist-pedals"), $("assist-pedals-value")],
+];
 
 const MAX_RENDER_RATIO = 1.5;
 
@@ -579,6 +601,8 @@ scene.fog.far = track.fogFar;
 let weatherId = readStored("tarmac.weather", WEATHER_ORDER, DEFAULT_WEATHER);
 let tyreId = readStored("tarmac.tyre", TYRE_ORDER, DEFAULT_TYRE);
 let tyreWear = 0;
+let realismId = decodeRealismPreset(readRaw("tarmac.realism"));
+let assists = decodeAssists(readRaw("tarmac.assists"), assistsForPreset(realismId));
 let wearPerLap = 1 / TYRES[DEFAULT_TYRE].wearLaps;
 const weatherFx = createWeatherFx(scene);
 
@@ -1281,6 +1305,71 @@ function quantizedWear(wear = tyreWear) {
   return Math.min(1, Math.floor(Math.max(0, wear) * 200) / 200);
 }
 
+function currentPreset() {
+  return presetFor(realismId);
+}
+
+function realismCopy(preset = currentPreset()) {
+  return { ...preset, assists: { ...preset.assists } };
+}
+
+function assistsLocked() {
+  return assistsLockedForMode(gameMode);
+}
+
+function persistAssists() {
+  store("tarmac.assists", encodeAssists(assists, assistsForPreset(realismId)));
+}
+
+function syncAssistControls() {
+  const locked = assistsLocked();
+  if (realismPicker) {
+    for (const button of realismPicker.querySelectorAll("[data-realism]")) {
+      const active = button.dataset.realism === realismId;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = locked;
+    }
+  }
+  for (const [key, input, output] of assistBindings) {
+    if (!input) continue;
+    const percent = Math.round(assists[key] * 100);
+    input.value = String(percent);
+    input.disabled = locked;
+    if (output) output.textContent = `${percent}%`;
+  }
+  if (assistHint) {
+    assistHint.textContent = locked
+      ? "Assists are locked to the event rules during challenges and career rounds."
+      : "Presets set all four channels; sliders fine-tune one at a time and save to this browser.";
+  }
+}
+
+function setAssist(key, value) {
+  if (assistsLockedForMode(gameMode)) return false;
+  if (!ASSIST_KEYS.includes(key)) return false;
+  if (typeof value !== "number" && typeof value !== "string") return false;
+  if (typeof value === "string" && value.trim() === "") return false;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return false;
+  assists[key] = sanitizeAssistValue(numeric, 0);
+  persistAssists();
+  syncAssistControls();
+  return true;
+}
+
+function setAssistPreset(id) {
+  if (assistsLockedForMode(gameMode)) return false;
+  if (typeof id !== "string" || !REALISM_ORDER.includes(id)) return false;
+  realismId = id;
+  assists = assistsForPreset(realismId);
+  store("tarmac.realism", encodeRealismPreset(realismId));
+  store("tarmac.assists", encodeAssists(assists, assistsForPreset(realismId)));
+  applyHandling();
+  syncConditionControls();
+  return true;
+}
+
 function applyWeatherScene() {
   const weather = weatherFor(weatherId);
   const p = weather.palette;
@@ -1307,7 +1396,12 @@ function applyWeatherScene() {
 
 function syncWeatherUi() {
   const weather = weatherFor(weatherId);
-  const factors = conditionFactors(weatherId, tyreId, quantizedWear());
+  const factors = conditionFactors(
+    weatherId,
+    tyreId,
+    quantizedWear(),
+    currentPreset().weatherSeverity
+  );
   if (weatherBadge) {
     weatherBadge.dataset.weather = weather.id;
     weatherBadge.title = weather.detail;
@@ -1386,12 +1480,19 @@ function syncConditionControls() {
   if (weatherNote) weatherNote.textContent = weather.detail;
   updateTyreMeters();
   syncWeatherUi();
+  syncAssistControls();
 }
 
 function applyHandling() {
   const wear = Math.max(0, Math.min(1, playerDamage / 100));
-  const factors = conditionFactors(weatherId, tyreId, quantizedWear());
-  wearPerLap = factors.wearPerLap;
+  const preset = currentPreset();
+  const factors = conditionFactors(
+    weatherId,
+    tyreId,
+    quantizedWear(),
+    preset.weatherSeverity
+  );
+  wearPerLap = factors.wearPerLap * preset.wearScale;
   const next = { ...baseStats };
   for (const [key, loss] of Object.entries(DAMAGE_LOSS)) {
     if (typeof baseStats[key] === "number") next[key] = baseStats[key] * (1 - loss * wear);
@@ -2113,6 +2214,7 @@ function placeOnGrid() {
   carState.vR = 0;
   carState.steer = 0;
   carState.wheelSpin = 0;
+  resetAssistTelemetry(carState);
   carY = point.y;
   carPitch = 0;
   carModel.group.position.set(point.x, point.y, point.z);
@@ -3248,6 +3350,7 @@ function resetCar() {
   carState.speed = 0;
   carState.vF = 0;
   carState.vR = 0;
+  resetAssistTelemetry(carState);
 
   carY = track.start.y;
   carPitch = 0;
@@ -3484,7 +3587,10 @@ function simulate(input) {
   const before = playerLocator.nearest(carState.x, carState.z);
   const surface = surfaceAt(before);
 
-  stepCar(carState, driveInput, FIXED_STEP, surface, handling);
+  stepCar(carState, driveInput, FIXED_STEP, surface, handling, {
+    profile: profileFor(carModel.id),
+    assists,
+  });
   resolveWallCollision();
   if (isRaceLike() && rivalField && rivalField.visible) {
     rivalField.update(FIXED_STEP, raceClock);
@@ -4859,6 +4965,17 @@ weatherPicker?.addEventListener("click", (event) => {
   if (button && !button.disabled) selectWeather(button.dataset.weather);
 });
 
+realismPicker?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-realism]");
+  if (button && !button.disabled) setAssistPreset(button.dataset.realism);
+});
+
+for (const [key, input] of assistBindings) {
+  input?.addEventListener("input", () => {
+    setAssist(key, Number(input.value) / 100);
+  });
+}
+
 const paintBindings = [
   [paintPrimary, "primary"],
   [paintSecondary, "secondary"],
@@ -5220,6 +5337,29 @@ if (import.meta.env.DEV) {
     get handling() {
       return { ...handling };
     },
+    get assists() {
+      return { ...assists };
+    },
+    get assistPreset() {
+      return realismId;
+    },
+    get assistPresets() {
+      return REALISM_ORDER.map((id) => realismCopy(REALISM_PRESETS[id]));
+    },
+    get assistsLocked() {
+      return assistsLocked();
+    },
+    get realism() {
+      return realismCopy();
+    },
+    get carProfile() {
+      return { ...profileFor(carModel.id) };
+    },
+    carProfileFor(id) {
+      return { ...profileFor(id) };
+    },
+    setAssist,
+    setAssistPreset,
     get weather() {
       return weatherId;
     },
@@ -5232,7 +5372,12 @@ if (import.meta.env.DEV) {
     get weatherInfo() {
       const weather = weatherFor(weatherId);
       const tyre = tyreFor(tyreId);
-      const factors = conditionFactors(weatherId, tyreId, quantizedWear());
+      const factors = conditionFactors(
+        weatherId,
+        tyreId,
+        quantizedWear(),
+        currentPreset().weatherSeverity
+      );
       const p = weather.palette;
       return {
         weather: weatherId,
@@ -5242,6 +5387,7 @@ if (import.meta.env.DEV) {
         tyreCode: tyre.code,
         wear: tyreWear,
         wearPerLap,
+        realism: realismCopy(),
         grip: handling.grip ?? null,
         baseGrip: baseStats.grip ?? null,
         gripFactor: factors.grip,
@@ -5313,6 +5459,7 @@ if (import.meta.env.DEV) {
       carState.vF = speed;
       carState.vR = 0;
       carState.steer = 0;
+      resetAssistTelemetry(carState);
       carY = p.y;
       carPitch = 0;
       carModel.group.position.set(p.x, p.y, p.z);
@@ -5358,6 +5505,7 @@ if (import.meta.env.DEV) {
       carState.vR = 0;
       carState.steer = 0;
       carState.wheelSpin = 0;
+      resetAssistTelemetry(carState);
       carY = p.y;
       carPitch = 0;
       carModel.group.position.set(p.x, p.y, p.z);
@@ -5408,6 +5556,7 @@ if (import.meta.env.DEV) {
       carState.vR = 0;
       carState.steer = 0;
       carState.wheelSpin = 0;
+      resetAssistTelemetry(carState);
       carY = point.y;
       carPitch = 0;
       carModel.group.position.set(point.x, point.y, point.z);
@@ -5524,6 +5673,8 @@ if (import.meta.env.DEV) {
         weather: weatherId,
         tyre: tyreId,
         tyreWear,
+        assists: { ...assists },
+        realism: realismCopy(),
         handling: { ...handling },
         driver: { name: playerDriver.name, number: playerDriver.number },
         helmet: { ...playerDriver.helmet },

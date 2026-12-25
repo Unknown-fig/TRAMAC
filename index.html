@@ -466,6 +466,38 @@
                     </p>
                     <button id="reset-tune-button" class="ghost-button" type="button">RESET TUNE</button>
                   </section>
+
+                  <section class="control-block">
+                    <header><span>ASSISTS &amp; REALISM</span><em>03</em></header>
+                    <div id="realism-picker" class="realism-grid" role="group" aria-label="Realism preset">
+                      <button class="finish" data-realism="casual" type="button" aria-pressed="false">CASUAL</button>
+                      <button class="finish active" data-realism="standard" type="button" aria-pressed="true">STANDARD</button>
+                      <button class="finish" data-realism="full" type="button" aria-pressed="false">FULL</button>
+                    </div>
+                    <div class="range-head">
+                      <label for="assist-tc">TRACTION CONTROL</label>
+                      <output id="assist-tc-value" for="assist-tc">0%</output>
+                    </div>
+                    <input id="assist-tc" class="range" type="range" min="0" max="100" step="1" value="0" />
+                    <div class="range-head">
+                      <label for="assist-abs">ABS</label>
+                      <output id="assist-abs-value" for="assist-abs">0%</output>
+                    </div>
+                    <input id="assist-abs" class="range" type="range" min="0" max="100" step="1" value="0" />
+                    <div class="range-head">
+                      <label for="assist-steering">STEERING ASSIST</label>
+                      <output id="assist-steering-value" for="assist-steering">0%</output>
+                    </div>
+                    <input id="assist-steering" class="range" type="range" min="0" max="100" step="1" value="0" />
+                    <div class="range-head">
+                      <label for="assist-pedals">PEDAL MODULATION</label>
+                      <output id="assist-pedals-value" for="assist-pedals">0%</output>
+                    </div>
+                    <input id="assist-pedals" class="range" type="range" min="0" max="100" step="1" value="0" />
+                    <p id="assist-hint" class="panel-hint">
+                      Presets set all four channels; sliders fine-tune one at a time and save to this browser.
+                    </p>
+                  </section>
                 </div>
 
                 <div class="tab-panel" data-panel="tyres" hidden>

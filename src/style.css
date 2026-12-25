@@ -1480,6 +1480,23 @@ body.racing.replay .hud-phone {
   background: rgba(225, 6, 0, 0.12);
 }
 
+.realism-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.finish:disabled,
+.range:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.finish:disabled:hover {
+  color: var(--dim);
+  border-color: var(--line);
+}
+
 .range-head {
   display: flex;
   align-items: baseline;

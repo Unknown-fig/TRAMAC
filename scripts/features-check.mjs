@@ -46,6 +46,23 @@ import {
   wearGripFactor,
 } from "../src/weather.js";
 import {
+  ASSIST_KEYS,
+  ASSIST_LABELS,
+  DEFAULT_REALISM,
+  REALISM_ORDER,
+  REALISM_PRESETS,
+  assistsForPreset,
+  encodeAssists,
+  encodeRealismPreset,
+  presetFor,
+} from "../src/assists.js";
+import {
+  CAR_PROFILES,
+  CAR_PROFILE_IDS,
+  PROCEDURAL_PROFILE,
+  profileFactors,
+} from "../src/car-profiles.js";
+import {
   DEFAULT_DRIVER,
   DEFAULT_HELMET,
   ENGINEER,
@@ -4799,6 +4816,1216 @@ try {
       reloaded.tyreNote === "HARD · MATCHED · Most durable · longer stints" &&
       reloaded.tyreTone === "matched",
     `wxPersist: ${JSON.stringify(reloaded)}`
+  );
+
+  // ---------------------------------------- assists, realism and car profiles
+  // Phase 2: the TUNE panel preset buttons and sliders, condition severity /
+  // wear scaling, assist locks during challenges and career rounds, analog
+  // steering and pedal bypasses, and per-car profile hooks. The section
+  // snapshots and restores localStorage so the character/career checks that
+  // follow still see exactly the garage state they expect.
+  const P2_KEYS = ASSIST_KEYS;
+  const P2_ZERO = { tc: 0, abs: 0, steering: 0, pedals: 0 };
+  const p2Hint = (locked) =>
+    locked
+      ? "Assists are locked to the event rules during challenges and career rounds."
+      : "Presets set all four channels; sliders fine-tune one at a time and save to this browser.";
+  const p2PresetCopy = (id) => ({
+    ...REALISM_PRESETS[id],
+    assists: { ...REALISM_PRESETS[id].assists },
+  });
+  const p2PresetList = REALISM_ORDER.map((id) => p2PresetCopy(id));
+  const p2AssistsEqual = (actual, expected) =>
+    Boolean(actual) &&
+    Object.keys(actual).join(",") === P2_KEYS.join(",") &&
+    P2_KEYS.every((key) => Math.abs(actual[key] - expected[key]) < 1e-12);
+
+  function readP2State() {
+    const t = window.__tarmac;
+    const snap = t.snapshot();
+    return {
+      mode: snap.mode,
+      running: snap.running,
+      car: snap.car,
+      layout: snap.layout,
+      weather: t.weather,
+      tyre: t.tyre,
+      tyreWear: t.tyreWear,
+      assists: t.assists,
+      assistPreset: t.assistPreset,
+      assistPresets: t.assistPresets,
+      assistsLocked: t.assistsLocked,
+      realism: t.realism,
+      snapshotAssists: snap.assists,
+      snapshotRealism: snap.realism,
+      storedRealism: localStorage.getItem("tarmac.realism"),
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedWeather: localStorage.getItem("tarmac.weather"),
+      storedTyre: localStorage.getItem("tarmac.tyre"),
+      storedCareer: localStorage.getItem("tarmac.career"),
+      storedMode: localStorage.getItem("tarmac.mode"),
+      stats: t.stats,
+      handling: t.handling,
+      info: t.weatherInfo,
+      weatherGrip: document.getElementById("weather-grip").textContent,
+    };
+  }
+
+  function readAssistUi() {
+    const panel = document.querySelector('.tab-panel[data-panel="tune"]');
+    const picker = document.getElementById("realism-picker");
+    const buttons = picker
+      ? Array.from(picker.querySelectorAll("[data-realism]")).map((button) => ({
+          id: button.dataset.realism,
+          text: button.textContent.trim(),
+          tag: button.tagName,
+          type: button.getAttribute("type"),
+          finish: button.classList.contains("finish"),
+          active: button.classList.contains("active"),
+          pressed: button.getAttribute("aria-pressed"),
+          disabled: button.disabled,
+        }))
+      : [];
+    const sliders = ["tc", "abs", "steering", "pedals"].map((key) => {
+      const input = document.getElementById(`assist-${key}`);
+      const output = document.getElementById(`assist-${key}-value`);
+      const label = document.querySelector(`label[for="assist-${key}"]`);
+      return {
+        key,
+        tag: input?.tagName ?? null,
+        type: input?.getAttribute("type") ?? null,
+        min: input?.getAttribute("min") ?? null,
+        max: input?.getAttribute("max") ?? null,
+        step: input?.getAttribute("step") ?? null,
+        value: input?.value ?? null,
+        disabled: input?.disabled ?? null,
+        outputTag: output?.tagName ?? null,
+        outputFor: output?.getAttribute("for") ?? null,
+        outputText: output?.textContent ?? null,
+        labelText: label?.textContent ?? null,
+      };
+    });
+    const hint = document.getElementById("assist-hint");
+    return {
+      panelFound: Boolean(panel),
+      panelHidden: panel?.hidden ?? null,
+      panelOpacity: panel ? Number(getComputedStyle(panel).opacity) : null,
+      headers: panel
+        ? Array.from(panel.querySelectorAll(".control-block > header > span")).map(
+            (node) => node.textContent.trim()
+          )
+        : [],
+      pickerFound: Boolean(picker),
+      pickerTag: picker?.tagName ?? null,
+      pickerRole: picker?.getAttribute("role") ?? null,
+      pickerLabel: picker?.getAttribute("aria-label") ?? null,
+      pickerClass: picker?.className ?? null,
+      buttons,
+      active: buttons.filter((button) => button.active).map((button) => button.id),
+      pressed: buttons
+        .filter((button) => button.pressed === "true")
+        .map((button) => button.id),
+      sliders,
+      hintFound: Boolean(hint),
+      hintText: hint?.textContent.trim() ?? null,
+      hintClass: hint?.className ?? null,
+    };
+  }
+
+  const p2UiMatches = (ui, presetId, assists, locked, visible = true) => {
+    const percents = P2_KEYS.map((key) => Math.round(assists[key] * 100));
+    const visibleOk = visible
+      ? ui.panelHidden === false && ui.panelOpacity > 0.99
+      : true;
+    return (
+      ui.panelFound &&
+      visibleOk &&
+      ui.headers.join(",") === "PERFORMANCE,SETUP,ASSISTS & REALISM" &&
+      ui.pickerFound &&
+      ui.pickerTag === "DIV" &&
+      ui.pickerRole === "group" &&
+      ui.pickerLabel === "Realism preset" &&
+      ui.pickerClass === "realism-grid" &&
+      ui.buttons.length === 3 &&
+      ui.buttons.map((button) => button.id).join(",") === REALISM_ORDER.join(",") &&
+      ui.buttons.every(
+        (button, index) =>
+          button.text === REALISM_PRESETS[REALISM_ORDER[index]].label &&
+          button.tag === "BUTTON" &&
+          button.type === "button" &&
+          button.finish &&
+          button.disabled === locked
+      ) &&
+      ui.active.join(",") === presetId &&
+      ui.pressed.join(",") === presetId &&
+      ui.sliders.length === 4 &&
+      ui.sliders.every((slider, index) => {
+        const key = P2_KEYS[index];
+        return (
+          slider.key === key &&
+          slider.tag === "INPUT" &&
+          slider.type === "range" &&
+          slider.min === "0" &&
+          slider.max === "100" &&
+          slider.step === "1" &&
+          slider.value === String(percents[index]) &&
+          slider.disabled === locked &&
+          slider.outputTag === "OUTPUT" &&
+          slider.outputFor === `assist-${key}` &&
+          slider.outputText === `${percents[index]}%` &&
+          slider.labelText === ASSIST_LABELS[key]
+        );
+      }) &&
+      ui.hintFound &&
+      ui.hintClass === "panel-hint" &&
+      ui.hintText === p2Hint(locked)
+    );
+  };
+
+  const p2MatchesFactors = (state, weatherId, tyreId, wear, presetId) => {
+    const preset = presetFor(presetId);
+    const factors = conditionFactors(weatherId, tyreId, wear, preset.weatherSeverity);
+    const stats = state.stats;
+    return (
+      state.weather === weatherId &&
+      state.tyre === tyreId &&
+      Math.abs(state.handling.grip - stats.grip * factors.grip) < 1e-9 &&
+      Math.abs(state.handling.power - stats.power * factors.power) < 1e-9 &&
+      Math.abs(state.handling.brakes - stats.brakes * factors.brakes) < 1e-9 &&
+      Math.abs(state.handling.steering - stats.steering * factors.steering) < 1e-9 &&
+      Math.abs(state.info.gripFactor - factors.grip) < 1e-12 &&
+      Math.abs(state.info.gripRatio - factors.gripRatio) < 1e-12 &&
+      Math.abs(state.info.wearPerLap - factors.wearPerLap * preset.wearScale) < 1e-12 &&
+      Math.abs(state.info.grip - stats.grip * factors.grip) < 1e-9 &&
+      Math.abs(state.info.baseGrip - stats.grip) < 1e-12 &&
+      state.weatherGrip === `${formatWeatherGrip(factors.grip)} GRIP`
+    );
+  };
+
+  async function p2OpenTuneTab() {
+    await page.click('.config-tabs [data-tab="tune"]');
+    await page.waitForFunction(
+      () => {
+        const panel = document.querySelector('.tab-panel[data-panel="tune"]');
+        return (
+          panel &&
+          !panel.hidden &&
+          Number(getComputedStyle(panel).opacity) > 0.99 &&
+          document.querySelector(".config-tabs .active")?.dataset.tab === "tune"
+        );
+      },
+      null,
+      { timeout: 15000 }
+    );
+  }
+  async function p2WaitTunePanel() {
+    await page.waitForFunction(
+      () => {
+        const panel = document.querySelector('.tab-panel[data-panel="tune"]');
+        return panel && !panel.hidden && Number(getComputedStyle(panel).opacity) > 0.99;
+      },
+      null,
+      { timeout: 15000 }
+    );
+  }
+
+  const p2Baseline = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const snap = t.snapshot();
+    const storage = {};
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key !== null) storage[key] = localStorage.getItem(key);
+    }
+    return {
+      storage,
+      mode: snap.mode,
+      running: snap.running,
+      car: snap.car,
+      layout: snap.layout,
+      weather: t.weather,
+      tyre: t.tyre,
+      tyreWear: t.tyreWear,
+      custom: t.custom,
+      tune: snap.tune,
+      career: t.career,
+      storedWeather: localStorage.getItem("tarmac.weather"),
+      storedTyre: localStorage.getItem("tarmac.tyre"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedCareer: localStorage.getItem("tarmac.career"),
+    };
+  });
+  check(
+    "p2BaselineClean",
+    p2Baseline.mode === "hotlap" &&
+      p2Baseline.running === false &&
+      p2Baseline.weather === "overcast" &&
+      p2Baseline.tyre === "hard" &&
+      p2Baseline.tyreWear === 0 &&
+      p2Baseline.storedWeather === "overcast" &&
+      p2Baseline.storedTyre === "hard" &&
+      p2Baseline.storedRealism === null &&
+      p2Baseline.storedAssists === null &&
+      p2Baseline.storedCareer === null &&
+      p2Baseline.career === null,
+    `p2Baseline: ${JSON.stringify(p2Baseline)}`
+  );
+
+  // TUNE tab starts on Standard with zeroed sliders and unlocked controls.
+  await p2OpenTuneTab();
+  const p2Initial = await page.evaluate(readP2State);
+  const p2InitialUi = await page.evaluate(readAssistUi);
+  checkDeep("p2AssistPresets", p2PresetList, p2Initial.assistPresets);
+  checkDeep("p2InitialRealism", p2PresetCopy(DEFAULT_REALISM), p2Initial.realism);
+  checkDeep(
+    "p2InitialSnapshotRealism",
+    p2PresetCopy(DEFAULT_REALISM),
+    p2Initial.snapshotRealism
+  );
+  checkDeep("p2InitialInfoRealism", p2PresetCopy(DEFAULT_REALISM), p2Initial.info.realism);
+  check(
+    "p2InitialDefaults",
+    p2Initial.mode === "hotlap" &&
+      p2Initial.running === false &&
+      p2Initial.weather === "overcast" &&
+      p2Initial.tyre === "hard" &&
+      p2Initial.tyreWear === 0 &&
+      p2Initial.assistPreset === DEFAULT_REALISM &&
+      p2Initial.assistPreset === "standard" &&
+      p2AssistsEqual(p2Initial.assists, P2_ZERO) &&
+      p2AssistsEqual(p2Initial.snapshotAssists, P2_ZERO) &&
+      p2Initial.assistsLocked === false &&
+      p2Initial.storedRealism === null &&
+      p2Initial.storedAssists === null &&
+      p2Initial.storedWeather === "overcast" &&
+      p2Initial.storedTyre === "hard" &&
+      p2Initial.storedMode === "hotlap" &&
+      matchesFactors(p2Initial, "overcast", "hard", 0) &&
+      p2MatchesFactors(p2Initial, "overcast", "hard", 0, "standard") &&
+      p2UiMatches(p2InitialUi, "standard", P2_ZERO, false),
+    `p2Initial: ${JSON.stringify({ p2Initial, p2InitialUi })}`
+  );
+
+  // Clicking CASUAL applies the preset, persists both keys and raises grip,
+  // power and brakes through the preset's 0.7 weather severity.
+  await page.click('#realism-picker [data-realism="casual"]');
+  await page.waitForFunction(() => window.__tarmac.assistPreset === "casual", null, {
+    timeout: 5000,
+  });
+  const p2Casual = await page.evaluate(readP2State);
+  const p2CasualUi = await page.evaluate(readAssistUi);
+  const casualAssists = assistsForPreset("casual");
+  const casualPreset = p2PresetCopy("casual");
+  const casualFactors = conditionFactors(
+    "overcast",
+    "hard",
+    0,
+    casualPreset.weatherSeverity
+  );
+  const standardFactors = conditionFactors("overcast", "hard", 0, 1);
+  checkDeep("p2CasualRealism", casualPreset, p2Casual.realism);
+  checkDeep("p2CasualSnapshotRealism", casualPreset, p2Casual.snapshotRealism);
+  checkDeep("p2CasualInfoRealism", casualPreset, p2Casual.info.realism);
+  check(
+    "p2CasualPreset",
+    p2Casual.assistPreset === "casual" &&
+      p2AssistsEqual(p2Casual.assists, casualAssists) &&
+      p2AssistsEqual(p2Casual.snapshotAssists, casualAssists) &&
+      p2Casual.assistsLocked === false &&
+      p2Casual.storedRealism === encodeRealismPreset("casual") &&
+      p2Casual.storedRealism === "casual" &&
+      p2Casual.storedAssists === encodeAssists(casualAssists) &&
+      p2Casual.storedAssists ===
+        '{"tc":0.82,"abs":0.82,"steering":0.65,"pedals":0.7}' &&
+      p2Casual.storedWeather === "overcast" &&
+      p2Casual.storedTyre === "hard" &&
+      p2Casual.mode === "hotlap" &&
+      p2Casual.running === false &&
+      p2UiMatches(p2CasualUi, "casual", casualAssists, false),
+    `p2Casual: ${JSON.stringify({ p2Casual, p2CasualUi })}`
+  );
+  check(
+    "p2CasualWeather",
+    p2MatchesFactors(p2Casual, "overcast", "hard", 0, "casual") &&
+      Math.abs(casualFactors.grip - standardFactors.grip) > 1e-6 &&
+      Math.abs(casualFactors.power - standardFactors.power) > 1e-6 &&
+      Math.abs(casualFactors.brakes - standardFactors.brakes) > 1e-6 &&
+      casualFactors.steering === standardFactors.steering &&
+      Math.abs(casualFactors.wearPerLap - standardFactors.wearPerLap) < 1e-12 &&
+      Math.abs(
+        casualFactors.grip - (1 - (1 - standardFactors.grip) * 0.7)
+      ) < 1e-12 &&
+      Math.abs(p2Casual.info.wearPerLap - standardFactors.wearPerLap * 0.65) < 1e-12 &&
+      p2Casual.weatherGrip !== `${formatWeatherGrip(standardFactors.grip)} GRIP` &&
+      p2Casual.info.grip > p2Initial.info.grip,
+    `p2CasualWeather: ${JSON.stringify({
+      casual: p2Casual.info,
+      initial: p2Initial.info,
+      casualFactors,
+      standardFactors,
+    })}`
+  );
+
+  // Direct slider input fine-tunes one channel and keeps the preset.
+  await page.evaluate(() => {
+    const input = document.getElementById("assist-tc");
+    input.value = "42";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const p2Slider = await page.evaluate(readP2State);
+  const p2SliderUi = await page.evaluate(readAssistUi);
+  const p2SliderAssists = { ...casualAssists, tc: 0.42 };
+  check(
+    "p2SliderTc",
+    p2Slider.assistPreset === "casual" &&
+      p2AssistsEqual(p2Slider.assists, p2SliderAssists) &&
+      p2AssistsEqual(p2Slider.snapshotAssists, p2SliderAssists) &&
+      p2Slider.storedRealism === "casual" &&
+      p2Slider.storedAssists ===
+        '{"tc":0.42,"abs":0.82,"steering":0.65,"pedals":0.7}' &&
+      p2UiMatches(p2SliderUi, "casual", p2SliderAssists, false) &&
+      p2SliderUi.sliders[0].value === "42" &&
+      p2SliderUi.sliders[0].outputText === "42%" &&
+      p2MatchesFactors(p2Slider, "overcast", "hard", 0, "casual"),
+    `p2SliderTc: ${JSON.stringify({ p2Slider, p2SliderUi })}`
+  );
+
+  // Dev setters clamp numeric input and reject malformed values without
+  // mutating state or storage.
+  const p2Setters = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const snapshot = () => ({
+      assists: t.assists,
+      preset: t.assistPreset,
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+    });
+    const before = snapshot();
+    const absClamp = t.setAssist("abs", 1.7);
+    const afterAbs = snapshot();
+    const pedalsClamp = t.setAssist("pedals", -0.3);
+    const afterPedals = snapshot();
+    const rejects = [
+      ["empty", "tc", ""],
+      ["spaces", "tc", "   "],
+      ["abc", "tc", "abc"],
+      ["null", "tc", null],
+      ["true", "tc", true],
+      ["nan", "tc", Number.NaN],
+      ["infinity", "tc", Number.POSITIVE_INFINITY],
+      ["unknown", "nope", 0.5],
+      ["undefined", "tc", undefined],
+      ["object", "tc", {}],
+    ].map(([name, key, value]) => [name, key, t.setAssist(key, value)]);
+    const presetRejects = [
+      ["unknown", t.setAssistPreset("nope")],
+      ["number", t.setAssistPreset(3)],
+      ["null", t.setAssistPreset(null)],
+      ["empty", t.setAssistPreset("")],
+    ];
+    return {
+      before,
+      absClamp,
+      afterAbs,
+      pedalsClamp,
+      afterPedals,
+      rejects,
+      presetRejects,
+      after: snapshot(),
+    };
+  });
+  const p2ClampedAssists = { tc: 0.42, abs: 1, steering: 0.65, pedals: 0 };
+  check(
+    "p2SetterClamp",
+    p2Setters.absClamp === true &&
+      p2Setters.pedalsClamp === true &&
+      p2AssistsEqual(p2Setters.afterAbs.assists, {
+        tc: 0.42,
+        abs: 1,
+        steering: 0.65,
+        pedals: 0.7,
+      }) &&
+      p2AssistsEqual(p2Setters.afterPedals.assists, p2ClampedAssists) &&
+      p2Setters.afterPedals.preset === "casual" &&
+      p2Setters.afterPedals.storedRealism === "casual" &&
+      p2Setters.afterPedals.storedAssists ===
+        '{"tc":0.42,"abs":1,"steering":0.65,"pedals":0}' &&
+      p2Setters.rejects.length === 10 &&
+      p2Setters.rejects.every(([, , result]) => result === false) &&
+      p2Setters.presetRejects.length === 4 &&
+      p2Setters.presetRejects.every(([, result]) => result === false) &&
+      JSON.stringify(p2Setters.after) === JSON.stringify(p2Setters.afterPedals),
+    `p2Setters: ${JSON.stringify(p2Setters)}`
+  );
+
+  // Reload keeps both the preset and the fine-tuned values.
+  await reloadPage();
+  await p2OpenTuneTab();
+  const p2Reloaded = await page.evaluate(readP2State);
+  const p2ReloadedUi = await page.evaluate(readAssistUi);
+  check(
+    "p2AssistPersist",
+    p2Reloaded.mode === "hotlap" &&
+      p2Reloaded.running === false &&
+      p2Reloaded.car === p2Baseline.car &&
+      p2Reloaded.layout === p2Baseline.layout &&
+      p2Reloaded.weather === "overcast" &&
+      p2Reloaded.tyre === "hard" &&
+      p2Reloaded.tyreWear === 0 &&
+      p2Reloaded.storedWeather === "overcast" &&
+      p2Reloaded.storedTyre === "hard" &&
+      p2Reloaded.assistPreset === "casual" &&
+      p2AssistsEqual(p2Reloaded.assists, p2ClampedAssists) &&
+      p2AssistsEqual(p2Reloaded.snapshotAssists, p2ClampedAssists) &&
+      p2Reloaded.assistsLocked === false &&
+      p2Reloaded.storedRealism === "casual" &&
+      p2Reloaded.storedAssists ===
+        '{"tc":0.42,"abs":1,"steering":0.65,"pedals":0}' &&
+      p2UiMatches(p2ReloadedUi, "casual", p2ClampedAssists, false) &&
+      p2MatchesFactors(p2Reloaded, "overcast", "hard", 0, "casual"),
+    `p2AssistPersist: ${JSON.stringify({ p2Reloaded, p2ReloadedUi })}`
+  );
+
+  // Malformed stored preset/assists fall back to Standard without rewriting
+  // the raw player data.
+  await page.evaluate(() => {
+    localStorage.setItem("tarmac.realism", "hypercasual");
+    localStorage.setItem("tarmac.assists", "{broken json");
+  });
+  await reloadPage();
+  await p2OpenTuneTab();
+  const p2Malformed = await page.evaluate(readP2State);
+  const p2MalformedUi = await page.evaluate(readAssistUi);
+  check(
+    "p2MalformedFallback",
+    p2Malformed.mode === "hotlap" &&
+      p2Malformed.running === false &&
+      p2Malformed.assistPreset === DEFAULT_REALISM &&
+      p2AssistsEqual(p2Malformed.assists, P2_ZERO) &&
+      p2AssistsEqual(p2Malformed.snapshotAssists, P2_ZERO) &&
+      p2Malformed.storedRealism === "hypercasual" &&
+      p2Malformed.storedAssists === "{broken json" &&
+      p2Malformed.assistsLocked === false &&
+      p2UiMatches(p2MalformedUi, "standard", P2_ZERO, false) &&
+      matchesFactors(p2Malformed, "overcast", "hard", 0) &&
+      p2MatchesFactors(p2Malformed, "overcast", "hard", 0, "standard"),
+    `p2Malformed: ${JSON.stringify({ p2Malformed, p2MalformedUi })}`
+  );
+
+  // Partial assist blobs inherit the preset's per-field fallbacks, and a
+  // legacy paint/tune save without assist/profile fields still loads.
+  const p2LegacyCustom = {
+    colors: { primary: 0x112233, secondary: 0x445566, accent: 0x778899 },
+    rims: 0xabcdef,
+    calipers: 0x123456,
+    tint: 0.25,
+    finish: "satin",
+    wheelScale: 1.1,
+    stance: -0.04,
+    tune: { power: 1.2, grip: 0.9, brakes: 1.05 },
+    preset: null,
+  };
+  const p2ExpectedLegacyCustom = {
+    ...p2LegacyCustom,
+    colors: { ...p2LegacyCustom.colors },
+    tune: { power: 1.2, grip: 0.9, brakes: 1.05, steering: 1 },
+  };
+  const p2RawAssists = JSON.stringify({
+    tc: 0.25,
+    abs: null,
+    steering: "0.4",
+    pedals: "oops",
+  });
+  await page.evaluate(
+    ({ carId, rawAssists, legacyCustom }) => {
+      localStorage.setItem("tarmac.realism", "casual");
+      localStorage.setItem("tarmac.assists", rawAssists);
+      localStorage.setItem(`tarmac.custom.${carId}`, JSON.stringify(legacyCustom));
+    },
+    { carId: p2Baseline.car, rawAssists: p2RawAssists, legacyCustom: p2LegacyCustom }
+  );
+  await reloadPage();
+  await p2OpenTuneTab();
+  const p2Legacy = await page.evaluate(readP2State);
+  const p2LegacyUi = await page.evaluate(readAssistUi);
+  const p2LegacyCustomState = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      custom: t.custom,
+      tune: t.snapshot().tune,
+      sliders: {
+        power: document.getElementById("tune-power").value,
+        grip: document.getElementById("tune-grip").value,
+        brakes: document.getElementById("tune-brakes").value,
+        steering: document.getElementById("tune-steering").value,
+      },
+    };
+  });
+  const p2PartialAssists = { tc: 0.25, abs: 0.82, steering: 0.4, pedals: 0.7 };
+  check(
+    "p2PartialAssistDecode",
+    p2Legacy.assistPreset === "casual" &&
+      p2AssistsEqual(p2Legacy.assists, p2PartialAssists) &&
+      p2AssistsEqual(p2Legacy.snapshotAssists, p2PartialAssists) &&
+      p2Legacy.storedRealism === "casual" &&
+      p2Legacy.storedAssists === p2RawAssists &&
+      p2Legacy.storedWeather === "overcast" &&
+      p2Legacy.storedTyre === "hard" &&
+      p2Legacy.weather === "overcast" &&
+      p2Legacy.tyre === "hard" &&
+      p2Legacy.tyreWear === 0 &&
+      p2UiMatches(p2LegacyUi, "casual", p2PartialAssists, false) &&
+      p2MatchesFactors(p2Legacy, "overcast", "hard", 0, "casual"),
+    `p2Legacy: ${JSON.stringify({ p2Legacy, p2LegacyUi })}`
+  );
+  checkDeep("p2LegacyCustom", p2ExpectedLegacyCustom, p2LegacyCustomState.custom);
+  checkDeep(
+    "p2LegacyTune",
+    { power: 1.2, grip: 0.9, brakes: 1.05, steering: 1 },
+    p2LegacyCustomState.tune
+  );
+  check(
+    "p2LegacyTuneUi",
+    p2LegacyCustomState.sliders.power === "120" &&
+      p2LegacyCustomState.sliders.grip === "90" &&
+      p2LegacyCustomState.sliders.brakes === "105" &&
+      p2LegacyCustomState.sliders.steering === "100",
+    `p2LegacyTuneUi: ${JSON.stringify(p2LegacyCustomState.sliders)}`
+  );
+
+  // Every car exposes its frozen profile and unknown/prototype-named ids fall
+  // back to the procedural profile.
+  const p2Profiles = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const ids = Array.from(t.cars);
+    return {
+      ids,
+      profiles: Object.fromEntries(ids.map((id) => [id, t.carProfileFor(id)])),
+      unknown: t.carProfileFor("not-a-car"),
+      proto: t.carProfileFor("__proto__"),
+      nil: t.carProfileFor(null),
+      currentProfile: t.carProfile,
+      currentId: t.carId,
+      hookType: typeof t.carProfileFor,
+    };
+  });
+  check(
+    "p2ProfileHookIds",
+    p2Profiles.hookType === "function" &&
+      p2Profiles.ids.join(",") === CAR_IDS.join(",") &&
+      p2Profiles.ids.join(",") === CAR_PROFILE_IDS.join(",") &&
+      p2Profiles.currentId === p2Baseline.car,
+    `p2ProfileHookIds: ${JSON.stringify(p2Profiles.ids)}`
+  );
+  for (const id of CAR_PROFILE_IDS) {
+    checkDeep(`p2Profile_${id}`, CAR_PROFILES[id], p2Profiles.profiles[id]);
+  }
+  checkDeep("p2ProfileCurrent", CAR_PROFILES[p2Profiles.currentId], p2Profiles.currentProfile);
+  checkDeep("p2ProfileUnknown", PROCEDURAL_PROFILE, p2Profiles.unknown);
+  checkDeep("p2ProfileProto", PROCEDURAL_PROFILE, p2Profiles.proto);
+  checkDeep("p2ProfileNull", PROCEDURAL_PROFILE, p2Profiles.nil);
+  const p2F26Factors = profileFactors("f26", 0);
+  check(
+    "p2ProfileDistinct",
+    Object.keys(p2F26Factors).length === 9 &&
+      Object.values(p2F26Factors).every((value) => value === 1) &&
+      new Set(CAR_PROFILE_IDS.map((id) => JSON.stringify(CAR_PROFILES[id]))).size === 12 &&
+      new Set(
+        CAR_PROFILE_IDS.map((id) => JSON.stringify(profileFactors(CAR_PROFILES[id], 60)))
+      ).size === 12 &&
+      PROCEDURAL_PROFILE.procedural === true &&
+      CAR_PROFILE_IDS.every((id) => CAR_PROFILES[id].procedural === undefined),
+    "p2ProfileDistinct"
+  );
+
+  // Challenge rounds lock all four sliders and preset buttons, ignore dev
+  // setters, leave stored preferences alone and restore them on quit.
+  await page.evaluate(() => {
+    window.__tarmac.startChallenge(window.__tarmac.daily());
+  });
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac?.snapshot();
+      return snap && snap.mode === "challenge" && snap.running === true;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  const p2Challenge = await page.evaluate(readP2State);
+  const p2ChallengeUi = await page.evaluate(readAssistUi);
+  check(
+    "p2ChallengeLock",
+    p2Challenge.mode === "challenge" &&
+      p2Challenge.running === true &&
+      p2Challenge.assistsLocked === true &&
+      p2Challenge.assistPreset === "casual" &&
+      p2AssistsEqual(p2Challenge.assists, p2PartialAssists) &&
+      p2AssistsEqual(p2Challenge.snapshotAssists, p2PartialAssists) &&
+      p2UiMatches(p2ChallengeUi, "casual", p2PartialAssists, true, false) &&
+      p2Challenge.storedRealism === "casual" &&
+      p2Challenge.storedAssists === p2RawAssists &&
+      p2Challenge.storedWeather === "overcast" &&
+      p2Challenge.storedTyre === "hard",
+    `p2ChallengeLock: ${JSON.stringify({ p2Challenge, p2ChallengeUi })}`
+  );
+  const p2ChallengeRejects = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const snapshot = () => ({
+      assists: t.assists,
+      preset: t.assistPreset,
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+    });
+    const before = snapshot();
+    const results = [
+      t.setAssist("tc", 0.9),
+      t.setAssist("abs", 0.5),
+      t.setAssistPreset("casual"),
+      t.setAssistPreset("standard"),
+    ];
+    return { before, results, after: snapshot() };
+  });
+  check(
+    "p2ChallengeRejects",
+    p2ChallengeRejects.results.length === 4 &&
+      p2ChallengeRejects.results.every((result) => result === false) &&
+      JSON.stringify(p2ChallengeRejects.before) === JSON.stringify(p2ChallengeRejects.after),
+    `p2ChallengeRejects: ${JSON.stringify(p2ChallengeRejects)}`
+  );
+  await page.evaluate(() => window.__tarmac.quitToMenu());
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac?.snapshot();
+      return snap && snap.mode === "hotlap" && snap.running === false;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await p2WaitTunePanel();
+  const p2AfterChallenge = await page.evaluate(readP2State);
+  const p2AfterChallengeUi = await page.evaluate(readAssistUi);
+  check(
+    "p2ChallengeRestore",
+    p2AfterChallenge.mode === "hotlap" &&
+      p2AfterChallenge.running === false &&
+      p2AfterChallenge.car === p2Baseline.car &&
+      p2AfterChallenge.layout === p2Baseline.layout &&
+      p2AfterChallenge.weather === "overcast" &&
+      p2AfterChallenge.tyre === "hard" &&
+      p2AfterChallenge.storedWeather === "overcast" &&
+      p2AfterChallenge.storedTyre === "hard" &&
+      p2AfterChallenge.assistsLocked === false &&
+      p2AfterChallenge.assistPreset === "casual" &&
+      p2AssistsEqual(p2AfterChallenge.assists, p2PartialAssists) &&
+      p2AfterChallenge.storedRealism === "casual" &&
+      p2AfterChallenge.storedAssists === p2RawAssists &&
+      p2UiMatches(p2AfterChallengeUi, "casual", p2PartialAssists, false) &&
+      p2MatchesFactors(p2AfterChallenge, "overcast", "hard", 0, "casual"),
+    `p2ChallengeRestore: ${JSON.stringify({ p2AfterChallenge, p2AfterChallengeUi })}`
+  );
+
+  // Race mode stays editable; FULL lowers grip and raises wear through its
+  // 1.2 weather severity / 1.25 wear scale, and slider edits persist.
+  await page.evaluate(() => window.__tarmac.setMode("race"));
+  await page.waitForFunction(
+    () => {
+      const t = window.__tarmac;
+      return t?.snapshot().mode === "race" && t.assistsLocked === false;
+    },
+    null,
+    { timeout: 5000 }
+  );
+  await p2WaitTunePanel();
+  const p2Race = await page.evaluate(readP2State);
+  const p2RaceUi = await page.evaluate(readAssistUi);
+  check(
+    "p2RaceEditable",
+    p2Race.mode === "race" &&
+      p2Race.storedMode === "race" &&
+      p2Race.running === false &&
+      p2Race.assistsLocked === false &&
+      p2Race.assistPreset === "casual" &&
+      p2AssistsEqual(p2Race.assists, p2PartialAssists) &&
+      p2UiMatches(p2RaceUi, "casual", p2PartialAssists, false),
+    `p2RaceEditable: ${JSON.stringify({ p2Race, p2RaceUi })}`
+  );
+  const p2RaceEdits = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const read = () => ({
+      preset: t.assistPreset,
+      assists: t.assists,
+      storedRealism: localStorage.getItem("tarmac.realism"),
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      realism: t.realism,
+      handling: t.handling,
+      stats: t.stats,
+      info: t.weatherInfo,
+      weatherGrip: document.getElementById("weather-grip").textContent,
+    });
+    const presetResult = t.setAssistPreset("full");
+    const afterPreset = read();
+    const assistResult = t.setAssist("pedals", 0.45);
+    const afterAssist = read();
+    return { presetResult, assistResult, afterPreset, afterAssist };
+  });
+  const p2RaceUiAfter = await page.evaluate(readAssistUi);
+  const p2FullPreset = p2PresetCopy("full");
+  const p2FullAssists = { tc: 0, abs: 0, steering: 0, pedals: 0 };
+  const p2FullPedals = { tc: 0, abs: 0, steering: 0, pedals: 0.45 };
+  const p2FullFactors = conditionFactors("overcast", "hard", 0, p2FullPreset.weatherSeverity);
+  const p2RaceAfterPresetState = {
+    weather: "overcast",
+    tyre: "hard",
+    stats: p2RaceEdits.afterPreset.stats,
+    handling: p2RaceEdits.afterPreset.handling,
+    info: p2RaceEdits.afterPreset.info,
+    weatherGrip: p2RaceEdits.afterPreset.weatherGrip,
+  };
+  const p2RaceAfterAssistState = {
+    weather: "overcast",
+    tyre: "hard",
+    stats: p2RaceEdits.afterAssist.stats,
+    handling: p2RaceEdits.afterAssist.handling,
+    info: p2RaceEdits.afterAssist.info,
+    weatherGrip: p2RaceEdits.afterAssist.weatherGrip,
+  };
+  check(
+    "p2RacePresetEdit",
+    p2RaceEdits.presetResult === true &&
+      p2RaceEdits.assistResult === true &&
+      p2RaceEdits.afterPreset.preset === "full" &&
+      p2AssistsEqual(p2RaceEdits.afterPreset.assists, p2FullAssists) &&
+      p2RaceEdits.afterPreset.storedRealism === "full" &&
+      p2RaceEdits.afterPreset.storedAssists === encodeAssists(p2FullAssists) &&
+      p2RaceEdits.afterPreset.storedAssists ===
+        '{"tc":0,"abs":0,"steering":0,"pedals":0}' &&
+      isDeepStrictEqual(p2RaceEdits.afterPreset.realism, p2FullPreset) &&
+      isDeepStrictEqual(p2RaceEdits.afterPreset.info.realism, p2FullPreset) &&
+      p2MatchesFactors(p2RaceAfterPresetState, "overcast", "hard", 0, "full") &&
+      Math.abs(p2FullFactors.grip - standardFactors.grip) > 1e-6 &&
+      p2FullFactors.grip < standardFactors.grip &&
+      Math.abs(
+        p2FullFactors.grip - (1 - (1 - standardFactors.grip) * 1.2)
+      ) < 1e-12 &&
+      p2RaceEdits.afterPreset.info.gripFactor < p2AfterChallenge.info.gripFactor &&
+      p2RaceEdits.afterAssist.preset === "full" &&
+      p2AssistsEqual(p2RaceEdits.afterAssist.assists, p2FullPedals) &&
+      p2RaceEdits.afterAssist.storedRealism === "full" &&
+      p2RaceEdits.afterAssist.storedAssists === encodeAssists(p2FullPedals) &&
+      p2RaceEdits.afterAssist.storedAssists ===
+        '{"tc":0,"abs":0,"steering":0,"pedals":0.45}' &&
+      isDeepStrictEqual(p2RaceEdits.afterAssist.info.realism, p2FullPreset) &&
+      p2MatchesFactors(p2RaceAfterAssistState, "overcast", "hard", 0, "full") &&
+      Math.abs(
+        p2RaceEdits.afterAssist.info.wearPerLap - standardFactors.wearPerLap * 1.25
+      ) < 1e-12 &&
+      p2UiMatches(p2RaceUiAfter, "full", p2FullPedals, false),
+    `p2RaceEdits: ${JSON.stringify({ p2RaceEdits, p2RaceUiAfter })}`
+  );
+  await page.evaluate(() => window.__tarmac.setMode("hotlap"));
+  await page.waitForFunction(
+    () => {
+      const t = window.__tarmac;
+      return t?.snapshot().mode === "hotlap" && t.assistsLocked === false;
+    },
+    null,
+    { timeout: 5000 }
+  );
+  await p2WaitTunePanel();
+  const p2BackHotlap = await page.evaluate(readP2State);
+  check(
+    "p2BackToHotlap",
+    p2BackHotlap.mode === "hotlap" &&
+      p2BackHotlap.storedMode === "hotlap" &&
+      p2BackHotlap.running === false &&
+      p2BackHotlap.assistPreset === "full" &&
+      p2AssistsEqual(p2BackHotlap.assists, p2FullPedals) &&
+      p2BackHotlap.storedRealism === "full" &&
+      p2BackHotlap.storedAssists === encodeAssists(p2FullPedals) &&
+      p2MatchesFactors(p2BackHotlap, "overcast", "hard", 0, "full"),
+    `p2BackToHotlap: ${JSON.stringify(p2BackHotlap)}`
+  );
+
+  // Career rounds lock the same controls, leave stored prefs/weather/tyre
+  // untouched and restore them on quit.
+  const p2CareerStart = await page.evaluate(() => ({
+    result: window.__tarmac.startCareerRound(0),
+  }));
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac?.snapshot();
+      return snap && snap.mode === "career" && snap.running === true;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  const p2Career = await page.evaluate(readP2State);
+  const p2CareerUi = await page.evaluate(readAssistUi);
+  check(
+    "p2CareerLock",
+    p2CareerStart.result === true &&
+      p2Career.mode === "career" &&
+      p2Career.running === true &&
+      p2Career.assistsLocked === true &&
+      p2Career.assistPreset === "full" &&
+      p2AssistsEqual(p2Career.assists, p2FullPedals) &&
+      p2UiMatches(p2CareerUi, "full", p2FullPedals, true, false) &&
+      p2Career.storedRealism === "full" &&
+      p2Career.storedAssists === encodeAssists(p2FullPedals) &&
+      p2Career.storedWeather === "overcast" &&
+      p2Career.storedTyre === "hard" &&
+      p2Career.storedCareer !== null &&
+      p2Career.storedCareer !== p2Baseline.storedCareer,
+    `p2CareerLock: ${JSON.stringify({ p2CareerStart, p2Career, p2CareerUi })}`
+  );
+  const p2CareerRejects = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const snapshot = () => ({
+      assists: t.assists,
+      preset: t.assistPreset,
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+    });
+    const before = snapshot();
+    const results = [t.setAssist("tc", 0.5), t.setAssistPreset("casual")];
+    return { before, results, after: snapshot() };
+  });
+  check(
+    "p2CareerRejects",
+    p2CareerRejects.results.length === 2 &&
+      p2CareerRejects.results.every((result) => result === false) &&
+      JSON.stringify(p2CareerRejects.before) === JSON.stringify(p2CareerRejects.after),
+    `p2CareerRejects: ${JSON.stringify(p2CareerRejects)}`
+  );
+  await page.evaluate(() => window.__tarmac.quitToMenu());
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac?.snapshot();
+      return snap && snap.mode === "hotlap" && snap.running === false;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  await p2WaitTunePanel();
+  const p2AfterCareer = await page.evaluate(readP2State);
+  const p2AfterCareerUi = await page.evaluate(readAssistUi);
+  check(
+    "p2CareerRestore",
+    p2AfterCareer.mode === "hotlap" &&
+      p2AfterCareer.running === false &&
+      p2AfterCareer.car === p2Baseline.car &&
+      p2AfterCareer.layout === p2Baseline.layout &&
+      p2AfterCareer.weather === "overcast" &&
+      p2AfterCareer.tyre === "hard" &&
+      p2AfterCareer.storedWeather === "overcast" &&
+      p2AfterCareer.storedTyre === "hard" &&
+      p2AfterCareer.assistsLocked === false &&
+      p2AfterCareer.assistPreset === "full" &&
+      p2AssistsEqual(p2AfterCareer.assists, p2FullPedals) &&
+      p2AfterCareer.storedRealism === "full" &&
+      p2AfterCareer.storedAssists === encodeAssists(p2FullPedals) &&
+      p2UiMatches(p2AfterCareerUi, "full", p2FullPedals, false) &&
+      p2MatchesFactors(p2AfterCareer, "overcast", "hard", 0, "full"),
+    `p2CareerRestore: ${JSON.stringify({ p2AfterCareer, p2AfterCareerUi })}`
+  );
+
+  // Driving probes: remote analog steering/throttle bypasses steering assist
+  // and pedal modulation, while keyboard KeyD/KeyW steering ramps and gets
+  // steering assist + pedal modulation telemetry.
+  const p2ProbePreset = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      result: t.setAssistPreset("casual"),
+      preset: t.assistPreset,
+      assists: t.assists,
+    };
+  });
+  check(
+    "p2ProbePreset",
+    p2ProbePreset.result === true &&
+      p2ProbePreset.preset === "casual" &&
+      p2AssistsEqual(p2ProbePreset.assists, casualAssists),
+    `p2ProbePreset: ${JSON.stringify(p2ProbePreset)}`
+  );
+
+  const p2AnalogProbe = await page.evaluate(async () => {
+    const t = window.__tarmac;
+    document.activeElement?.blur?.();
+    t.input.clearRemoteState();
+    t.armLap();
+    const s = t.carState;
+    const heading = s.heading;
+    s.vx = Math.sin(heading) * 55;
+    s.vz = Math.cos(heading) * 55;
+    s.speed = 55;
+    s.vF = 55;
+    s.vR = 0;
+    s.steer = 0;
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const rows = [];
+    for (let i = 0; i < 12; i += 1) {
+      t.input.setRemoteState({ steer: 0.9, throttle: 1, brake: 0 });
+      await frame();
+      t.input.setRemoteState({ steer: 0.9, throttle: 1, brake: 0 });
+      const controls = t.controls;
+      rows.push({
+        steer: s.steer,
+        speed: s.speed,
+        vF: s.vF,
+        steerAssist: s.steerAssist,
+        steerAssistActive: s.steerAssistActive,
+        pedalThrottle: s.pedalThrottle,
+        pedalThrottleKey: s.pedalThrottleKey,
+        pedalBrake: s.pedalBrake,
+        mergedSteer: controls.merged.steer,
+        steerAnalog: controls.merged.steerAnalog,
+        mergedThrottle: controls.merged.throttle,
+        keyboard: controls.keyboard,
+        running: t.snapshot().running,
+      });
+    }
+    t.input.clearRemoteState();
+    return rows;
+  });
+  const p2AnalogTail = p2AnalogProbe.slice(-4);
+  check(
+    "p2AnalogBypass",
+    p2AnalogProbe.length === 12 &&
+      p2AnalogTail.every(
+        (row) =>
+          row.running === true &&
+          row.steerAnalog === true &&
+          Math.abs(row.mergedSteer - 0.9) < 1e-9 &&
+          Math.abs(row.steer - 0.9) < 1e-9 &&
+          row.steerAssistActive === false &&
+          row.steerAssist === 0 &&
+          row.mergedThrottle === 1 &&
+          row.pedalThrottle === 1 &&
+          row.pedalThrottleKey === false &&
+          row.keyboard.steer === 0 &&
+          row.keyboard.throttle === 0
+      ),
+    `p2AnalogBypass: ${JSON.stringify(p2AnalogProbe)}`
+  );
+
+  const p2KeyboardProbe = await page.evaluate(async () => {
+    const t = window.__tarmac;
+    document.activeElement?.blur?.();
+    t.input.clearRemoteState();
+    t.armLap();
+    const s = t.carState;
+    const heading = s.heading;
+    s.vx = Math.sin(heading) * 55;
+    s.vz = Math.cos(heading) * 55;
+    s.speed = 55;
+    s.vF = 55;
+    s.vR = 0;
+    s.steer = 0;
+    const fire = (type, code, key) =>
+      window.dispatchEvent(
+        new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true })
+      );
+    fire("keydown", "KeyD", "d");
+    fire("keydown", "KeyW", "w");
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const rows = [];
+    for (let i = 0; i < 60; i += 1) {
+      await frame();
+      const controls = t.controls;
+      rows.push({
+        steer: s.steer,
+        speed: s.speed,
+        vF: s.vF,
+        steerAssist: s.steerAssist,
+        steerAssistActive: s.steerAssistActive,
+        pedalThrottle: s.pedalThrottle,
+        pedalThrottleKey: s.pedalThrottleKey,
+        mergedSteer: controls.merged.steer,
+        steerAnalog: controls.merged.steerAnalog,
+        mergedThrottle: controls.merged.throttle,
+        keyboard: controls.keyboard,
+        running: t.snapshot().running,
+      });
+      if (
+        s.steer >= 0.899 &&
+        s.steerAssistActive === true &&
+        s.steerAssist > 0 &&
+        s.pedalThrottle >= 0.99
+      ) {
+        break;
+      }
+    }
+    fire("keyup", "KeyD", "d");
+    fire("keyup", "KeyW", "w");
+    const activeTag = document.activeElement?.tagName ?? null;
+    t.quitToMenu();
+    return { rows, activeTag };
+  });
+  const p2KeyboardRows = p2KeyboardProbe.rows;
+  const p2KeyboardFirst = p2KeyboardRows.find((row) => row.steer > 0);
+  const p2KeyboardLast = p2KeyboardRows[p2KeyboardRows.length - 1];
+  check(
+    "p2KeyboardAssist",
+    p2KeyboardRows.length >= 2 &&
+      p2KeyboardProbe.activeTag !== "INPUT" &&
+      p2KeyboardProbe.activeTag !== "BUTTON" &&
+      Boolean(p2KeyboardFirst) &&
+      p2KeyboardFirst.steer < 0.9 &&
+      p2KeyboardFirst.steerAnalog === false &&
+      p2KeyboardFirst.mergedSteer === 1 &&
+      p2KeyboardFirst.keyboard.steer === 1 &&
+      p2KeyboardFirst.keyboard.throttle === 1 &&
+      p2KeyboardFirst.pedalThrottleKey === true &&
+      p2KeyboardFirst.pedalThrottle > 0 &&
+      p2KeyboardFirst.pedalThrottle < 1 &&
+      p2KeyboardFirst.running === true &&
+      p2KeyboardLast.steer >= 0.899 &&
+      p2KeyboardLast.steerAssistActive === true &&
+      p2KeyboardLast.steerAssist > 0 &&
+      p2KeyboardLast.steerAnalog === false &&
+      p2KeyboardLast.keyboard.steer === 1 &&
+      p2KeyboardLast.keyboard.throttle === 1 &&
+      p2KeyboardLast.pedalThrottle >= 0.99 &&
+      p2KeyboardLast.pedalThrottleKey === true &&
+      p2KeyboardLast.running === true,
+    `p2KeyboardAssist: ${JSON.stringify({
+      activeTag: p2KeyboardProbe.activeTag,
+      count: p2KeyboardRows.length,
+      first: p2KeyboardFirst,
+      last: p2KeyboardLast,
+    })}`
+  );
+  await page.waitForFunction(
+    () => {
+      const snap = window.__tarmac?.snapshot();
+      return snap && snap.mode === "hotlap" && snap.running === false;
+    },
+    null,
+    { timeout: 15000 }
+  );
+  const p2AfterProbe = await page.evaluate(() => {
+    const t = window.__tarmac;
+    return {
+      keyboard: t.controls.keyboard,
+      merged: t.controls.merged,
+      assists: t.assists,
+      preset: t.assistPreset,
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+      mode: t.snapshot().mode,
+      running: t.snapshot().running,
+    };
+  });
+  check(
+    "p2ProbeReleased",
+    p2AfterProbe.mode === "hotlap" &&
+      p2AfterProbe.running === false &&
+      p2AfterProbe.keyboard.steer === 0 &&
+      p2AfterProbe.keyboard.throttle === 0 &&
+      p2AfterProbe.keyboard.brake === 0 &&
+      p2AfterProbe.merged.steer === 0 &&
+      p2AfterProbe.merged.throttle === 0 &&
+      p2AfterProbe.merged.steerAnalog === false &&
+      p2AfterProbe.preset === "casual" &&
+      p2AssistsEqual(p2AfterProbe.assists, casualAssists) &&
+      p2AfterProbe.storedRealism === "casual" &&
+      p2AfterProbe.storedAssists === encodeAssists(casualAssists),
+    `p2ProbeReleased: ${JSON.stringify(p2AfterProbe)}`
+  );
+
+  // Restore the exact pre-Phase-2 storage snapshot and verify the condition
+  // helpers and defaults still read the overcast/hard garage state.
+  await page.evaluate((storage) => {
+    localStorage.clear();
+    for (const [key, value] of Object.entries(storage)) {
+      localStorage.setItem(key, value);
+    }
+  }, p2Baseline.storage);
+  await reloadPage();
+  const p2CleanupState = await page.evaluate(() => {
+    const t = window.__tarmac;
+    const snap = t.snapshot();
+    const storage = {};
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key !== null) storage[key] = localStorage.getItem(key);
+    }
+    return {
+      mode: snap.mode,
+      running: snap.running,
+      car: snap.car,
+      layout: snap.layout,
+      weather: t.weather,
+      tyre: t.tyre,
+      tyreWear: t.tyreWear,
+      storedWeather: localStorage.getItem("tarmac.weather"),
+      storedTyre: localStorage.getItem("tarmac.tyre"),
+      storedRealism: localStorage.getItem("tarmac.realism"),
+      storedAssists: localStorage.getItem("tarmac.assists"),
+      storedCareer: localStorage.getItem("tarmac.career"),
+      storedMode: localStorage.getItem("tarmac.mode"),
+      storedDriver: localStorage.getItem("tarmac.driver"),
+      storedHelmet: localStorage.getItem("tarmac.helmet"),
+      career: t.career,
+      assistPreset: t.assistPreset,
+      assists: t.assists,
+      assistsLocked: t.assistsLocked,
+      custom: t.custom,
+      tune: snap.tune,
+      storage,
+    };
+  });
+  const p2CleanupConditions = await page.evaluate(readConditions);
+  await p2OpenTuneTab();
+  const p2CleanupUi = await page.evaluate(readAssistUi);
+  const p2CleanupInfo = await page.evaluate(readP2State);
+  check(
+    "p2CleanupState",
+    p2CleanupState.mode === "hotlap" &&
+      p2CleanupState.mode === p2Baseline.mode &&
+      p2CleanupState.running === false &&
+      p2CleanupState.car === p2Baseline.car &&
+      p2CleanupState.layout === p2Baseline.layout &&
+      p2CleanupState.weather === "overcast" &&
+      p2CleanupState.tyre === "hard" &&
+      p2CleanupState.tyreWear === 0 &&
+      p2CleanupState.storedWeather === "overcast" &&
+      p2CleanupState.storedTyre === "hard" &&
+      p2CleanupState.storedRealism === null &&
+      p2CleanupState.storedAssists === null &&
+      p2CleanupState.storedCareer === null &&
+      p2CleanupState.storedMode === "hotlap" &&
+      p2CleanupState.storedDriver === null &&
+      p2CleanupState.storedHelmet === null &&
+      p2CleanupState.career === null &&
+      p2CleanupState.assistPreset === DEFAULT_REALISM &&
+      p2AssistsEqual(p2CleanupState.assists, P2_ZERO) &&
+      p2CleanupState.assistsLocked === false &&
+      isDeepStrictEqual(p2CleanupState.storage, p2Baseline.storage) &&
+      isDeepStrictEqual(p2CleanupState.custom, p2Baseline.custom) &&
+      isDeepStrictEqual(p2CleanupState.tune, p2Baseline.tune) &&
+      p2MatchesFactors(p2CleanupInfo, "overcast", "hard", 0, "standard") &&
+      p2UiMatches(p2CleanupUi, "standard", P2_ZERO, false),
+    `p2CleanupState: ${JSON.stringify({ p2Baseline, p2CleanupState, p2CleanupUi })}`
+  );
+  check(
+    "p2CleanupConditions",
+    p2CleanupConditions.mode === "hotlap" &&
+      p2CleanupConditions.running === false &&
+      p2CleanupConditions.car === p2Baseline.car &&
+      p2CleanupConditions.layout === p2Baseline.layout &&
+      p2CleanupConditions.weather === "overcast" &&
+      p2CleanupConditions.tyre === "hard" &&
+      p2CleanupConditions.tyreWear === 0 &&
+      p2CleanupConditions.weatherLabel === "OVERCAST" &&
+      p2CleanupConditions.weatherGrip === "92% GRIP" &&
+      matchesFactors(p2CleanupConditions, "overcast", "hard", 0) &&
+      matchesConditionUi(p2CleanupConditions, "overcast", "hard", 0) &&
+      matchesScene(p2CleanupConditions, "overcast") &&
+      matchesWeatherBody(p2CleanupConditions, "overcast") &&
+      matchesTyreBody(p2CleanupConditions, "hard", 0),
+    `p2CleanupConditions: ${JSON.stringify(p2CleanupConditions)}`
   );
 
   // ------------------------------------------- characters, radio and career

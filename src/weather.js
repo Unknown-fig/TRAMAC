@@ -289,8 +289,12 @@ export function wearGripFactor(tyreId, wear) {
 }
 
 // Multipliers applied on top of the car's tuned base stats, plus the wear
-// accrued per lap in the current conditions.
-export function conditionFactors(weatherId, tyreId, wear = 0) {
+// accrued per lap in the current conditions. `severity` scales how much the
+// weather moves the four handling factors: 1 is the unchanged forecast, lower
+// values soften it (Casual), higher values sharpen it (Full). Tyre grip,
+// grip ratio and wear per lap stay tied to the actual conditions so the tyre
+// readouts still describe the track honestly.
+export function conditionFactors(weatherId, tyreId, wear = 0, severity = 1) {
   const weather = weatherFor(weatherId);
   const tyre = tyreFor(tyreId);
   const wetness = weather.wetness;
@@ -301,14 +305,31 @@ export function conditionFactors(weatherId, tyreId, wear = 0) {
   // Wrong tyres for the conditions also spin up under throttle and lock up
   // under braking because the contact patch has far less grip to work with.
   const shortfall = Math.max(0, 0.9 - ratio);
-  return {
+  const power = weather.powerScale * tyre.powerScale * (1 - shortfall * 1.1);
+  const brakes = weather.brakeScale * (1 - shortfall * 0.9);
+  const steering = weather.steerScale;
+  const base = {
     grip,
-    power: weather.powerScale * tyre.powerScale * (1 - shortfall * 1.1),
-    brakes: weather.brakeScale * (1 - shortfall * 0.9),
-    steering: weather.steerScale,
+    power,
+    brakes,
+    steering,
     tyreGrip: rawGrip,
     gripRatio: ratio,
     wearPerLap: weatherWearFactor(tyre.id, weather.id) / tyre.wearLaps,
+  };
+  if (severity === 1) return base;
+  const scale =
+    typeof severity === "number" && Number.isFinite(severity)
+      ? clamp(severity, 0, 2)
+      : 1;
+  if (scale === 1) return base;
+  const soften = (value) => 1 - (1 - value) * scale;
+  return {
+    ...base,
+    grip: soften(grip),
+    power: soften(power),
+    brakes: soften(brakes),
+    steering: soften(steering),
   };
 }
 

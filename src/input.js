@@ -318,6 +318,11 @@ function mergeStates(keyboard, pad, remote) {
     steer,
     steerAnalog,
     handbrake: keyboard.handbrake || pad.handbrake || remote.handbrake,
+    keyboard: {
+      throttle: keyboard.throttle,
+      brake: keyboard.brake,
+      steer: keyboard.steer,
+    },
   };
 }
 
